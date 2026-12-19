@@ -473,7 +473,7 @@ const accountSortChoices = [
 type AccountSortKey = typeof accountSortChoices[number][0]
 const categorySort: Record<typeof overviewCategories[number][0], AccountSortKey> = {
   '': 'last_used_at',
-  available: 'remaining_7d',
+  available: 'last_used_at',
   exhausted_5h: 'reset_5h',
   exhausted_7d: 'reset_7d',
   restricted: 'restriction_reset',

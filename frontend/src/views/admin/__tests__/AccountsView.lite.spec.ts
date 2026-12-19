@@ -460,7 +460,7 @@ describe('Lite account cards', () => {
     expect((sort.element as HTMLSelectElement).value).toBe('auto')
     expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ sort_by: 'last_used_at', sort_order: 'desc' })
     for (const [category, field, order] of [
-      ['exhausted_5h', 'reset_5h', 'asc'], ['available', 'remaining_7d', 'desc'],
+      ['exhausted_5h', 'reset_5h', 'asc'], ['available', 'last_used_at', 'desc'],
       ['paused', 'disabled_at', 'desc'], ['degraded', 'audio_checked_at', 'desc'],
       ['verification', 'access_confirmed_at', 'desc'], ['deleted', 'access_confirmed_at', 'desc'],
       ['exhausted_7d', 'reset_7d', 'asc']
