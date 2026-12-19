@@ -60,12 +60,11 @@
             @click="toggleShopFlag(favorites, shop.id)">
             <Icon name="star" :class="{ 'fill-current': favorites.has(shop.id) }" />
           </button>
-          <h3 class="min-w-0 flex-1 text-sm font-semibold text-gray-900 dark:text-gray-100" :title="shop.name"
-            :class="shop.name !== shop.currentName || shop.previousNames.length ? 'break-words' : 'truncate'">
+          <h3 class="min-w-0 flex-1 truncate text-sm font-semibold text-gray-900 dark:text-gray-100" :title="shop.title">
             <a v-if="shop.url" :href="shop.url" target="_blank" rel="noopener noreferrer" class="hover:text-primary-600">
-              {{ shop.name }} <Icon name="externalLink" size="xs" class="inline text-gray-400" />
+              {{ shop.title }} <Icon name="externalLink" size="xs" class="inline text-gray-400" />
             </a>
-            <template v-else>{{ shop.name }}</template>
+            <template v-else>{{ shop.title }}</template>
           </h3>
           <button v-if="shop.offers.length > 1" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg bg-gray-100 px-2 py-1 text-xs text-gray-600 hover:text-primary-700 dark:bg-dark-700 dark:text-gray-200"
             :aria-expanded="expanded.has(shop.id)" @click="toggleShopFlag(expanded, shop.id)">
@@ -80,18 +79,6 @@
             <Icon name="ban" size="sm" :stroke-width="blocked.has(shop.id) ? 2.5 : 1.7" />
           </button>
         </header>
-        <p v-if="shop.name !== shop.currentName" class="mt-1 break-words text-xs leading-5 text-gray-700 dark:text-gray-200">
-          <span class="mr-1.5 text-gray-500 dark:text-gray-400">{{ t('procurement.currentName') }}</span>
-          <a v-if="shop.url" :href="shop.url" target="_blank" rel="noopener noreferrer" class="hover:underline">{{ shop.currentName }}</a>
-          <template v-else>{{ shop.currentName }}</template>
-        </p>
-        <p v-if="shop.previousNames.length" class="mt-1 flex flex-wrap gap-x-1.5 gap-y-1 text-xs leading-5">
-          <span class="text-gray-500 dark:text-gray-400">{{ t('procurement.previousNames') }}</span>
-          <component :is="shop.url ? 'a' : 'span'" v-for="name in shop.previousNames" :key="name"
-            :href="shop.url || undefined" :target="shop.url ? '_blank' : undefined" :rel="shop.url ? 'noopener noreferrer' : undefined"
-            :class="{ 'hover:underline': shop.url }"
-            class="min-w-0 break-words rounded bg-gray-100 px-1.5 text-gray-700 dark:bg-dark-700 dark:text-gray-200">{{ name }}</component>
-        </p>
         <p v-if="shop.summary" class="mt-1 text-xs tabular-nums text-gray-600 dark:text-gray-300 [&>span]:whitespace-nowrap">
           <span>已购 <Metric :value="shop.summary.purchased" /></span>
           <template v-if="product === 'chatgpt-plus'">
@@ -221,7 +208,11 @@ const error = ref('')
 const expanded = ref(new Set<string>())
 const summaries = shallowRef<ReturnType<typeof offerSummaries>>()
 const merchants = computed(() => groupMerchants(offers.value, search.value, merchantNames.value)
-  .map(shop => ({ ...shop, summary: summaries.value?.get(shop.id) })))
+  .map(shop => ({
+    ...shop,
+    title: shop.name === shop.currentName ? shop.name : `${shop.name}（${shop.currentName}）`,
+    summary: summaries.value?.get(shop.id)
+  })))
 const hasMore = computed(() => nextOffset.value > 0 && nextOffset.value <= 300 && nextOffset.value < total.value)
 
 function resetFilters() {
