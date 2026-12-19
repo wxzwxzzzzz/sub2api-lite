@@ -25,12 +25,12 @@ type LiteLogin struct {
 var ErrLiteLoginChanged = errors.New("login_changed")
 
 func (j LiteLogin) RetryDelay(reason string) int {
-	if j.Retries < 0 || j.Retries >= 3 {
+	if j.Retries < 0 || j.Retries >= 2 {
 		return 0
 	}
 	switch reason {
 	case "network", "dns", "timeout", "transport", "tls", "interrupted", "throttled", "proxy", "proxy_unreachable", "upstream", "login_runtime":
-		return [...]int{30, 120, 600}[j.Retries]
+		return 30
 	}
 	return 0
 }
@@ -157,6 +157,12 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 	}
 	ctx, cancel := context.WithTimeout(parent, 12*time.Minute)
 	defer cancel()
+	validate := func(checkCtx context.Context) error { return store.LoginProgress(checkCtx, j, "") }
+	defer s.loginSessions.track(j.ID, cancel, validate)()
+	// 注册取消入口后复核持久状态，覆盖领取任务与用户取消同时发生的情况。
+	if validate(ctx) != nil {
+		return true
+	}
 	defer s.loginSessions.remove(j.ID)
 	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
 	heartbeatDone := make(chan struct{})
@@ -184,7 +190,7 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 		if e.Step == "login_manual" {
 			manualReason = e.Reason
 			s.loginSessions.register(j.ID, &liteLoginSession{port: e.Port, token: manualToken, ctx: ctx,
-				validate: func(checkCtx context.Context) error { return store.LoginProgress(checkCtx, j, "") }})
+				validate: validate})
 		} else if e.Step == "login_manual_resume" || e.Step == "login_manual_end" {
 			s.loginSessions.remove(j.ID)
 		}

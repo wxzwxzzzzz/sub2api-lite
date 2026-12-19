@@ -24,11 +24,11 @@ func TestLiteLoginMaterial(t *testing.T) {
 
 func TestLiteLoginRetries(t *testing.T) {
 	for _, reason := range []string{"network", "dns", "timeout", "proxy_unreachable", "upstream", "login_runtime"} {
-		for i, delay := range []int{30, 120, 600, 0} {
+		for i, delay := range []int{30, 30, 0, 0} {
 			require.Equal(t, delay, (LiteLogin{Retries: i}).RetryDelay(reason), reason)
 		}
 	}
-	for _, reason := range []string{"account_deleted", "account_deactivated", "phone_verification_required", "email_verification_required", "security_check", "login_forbidden", "totp_rejected", "password_rejected", "identity", "changed"} {
+	for _, reason := range []string{"account_deleted", "account_deactivated", "phone_verification_required", "email_verification_required", "security_check", "login_forbidden", "totp_rejected", "password_rejected", "identity", "changed", "login_cancelled"} {
 		require.Zero(t, (LiteLogin{}).RetryDelay(reason), reason)
 	}
 }

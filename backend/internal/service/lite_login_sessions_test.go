@@ -61,3 +61,29 @@ func TestLiteLoginHandoff(t *testing.T) {
 	_, _, err = sessions.Forward(context.Background(), 17, nil)
 	require.True(t, errors.Is(err, ErrLiteLoginGone))
 }
+
+func TestLiteLoginCancellation(t *testing.T) {
+	sessions := NewLiteLoginSessions()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var validation error
+	release := sessions.track(17, cancel, func(context.Context) error { return validation })
+	sessions.CancelInactive(context.Background(), 17)
+	require.NoError(t, ctx.Err(), "有效的新登录不能被迟到的取消信号中止")
+	validation = errors.New("database unavailable")
+	sessions.CancelInactive(context.Background(), 17)
+	require.NoError(t, ctx.Err(), "读取失败不能当作用户取消")
+	validation = ErrLiteLoginChanged
+	sessions.CancelInactive(context.Background(), 17)
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+
+	next, cancelNext := context.WithCancel(context.Background())
+	defer cancelNext()
+	releaseNext := sessions.track(17, cancelNext, func(context.Context) error { return ErrLiteLoginChanged })
+	defer releaseNext()
+	release()
+	sessions.CancelInactive(context.Background(), 17)
+	require.ErrorIs(t, next.Err(), context.Canceled, "旧任务退出不能删除新任务的取消入口")
+	sessions.CancelInactive(context.Background(), 999)
+	(*LiteLoginSessions)(nil).CancelInactive(context.Background(), 17)
+}

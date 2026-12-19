@@ -7,6 +7,12 @@ const owner = { id: 7, status: 'error' } as Owner
 const job = { status: 'failed', reason: 'network' } as Job
 
 describe('自动登录选择与归类', () => {
+  it('已取消任务可以主动重登，既有二验隔离继续保留', () => {
+    const cancelled = { ...job, reason: 'login_cancelled', phase: 'login_cancelled' }
+    expect(inventoryStatus(stock, cancelled)).toBe('cancelled')
+    expect(inventoryCanLogin(stock, owner, cancelled)).toBe(true)
+    expect(inventoryStatus(stock, { ...cancelled, verification_reason: 'phone_verification_required' })).toBe('verification')
+  })
   it('待登录和失败任务统一使用登录入口', () => {
     expect(inventoryCanLogin({ ...stock, state: 'ready', account_id: null })).toBe(true)
     expect(inventoryCanLogin({ ...stock, state: 'reserved', account_id: null }, undefined, { ...job, status: 'paused' })).toBe(true)

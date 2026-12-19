@@ -29,6 +29,44 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('账号自动重新登录', () => {
+  it.each([
+    { status: 'login', phase: 'login_queued' },
+    { status: 'login', phase: 'login_retry' },
+    { status: 'checking', phase: 'login_password' },
+    { status: 'checking', phase: 'login_manual' }
+  ])('可取消 $phase 并由服务端状态停止后续重试', async state => {
+    books.jobs = [{ ...queued, ...state, attempts: 2 }]
+    vi.mocked(bookAPI.save).mockImplementation(async action => {
+      expect(action).toBe('cancel_login')
+      books.jobs = [{ ...queued, status: 'failed', phase: 'login_cancelled', reason: 'login_cancelled' }]
+      return queued.id
+    })
+    const view = mountDialog()
+    await flushPromises()
+    if (state.phase === 'login_manual') await view.get('[data-testid="browser"] button').trigger('click')
+    await view.findAll('button').find(b => b.text() === '取消登录')!.trigger('click')
+    await flushPromises()
+    expect(bookAPI.save).toHaveBeenCalledWith('cancel_login', { job_id: queued.id })
+    expect(view.text()).toContain('已取消登录')
+    expect(view.findAll('button').some(b => b.text() === '取消登录')).toBe(false)
+    await vi.advanceTimersByTimeAsync(30000)
+    await flushPromises()
+    expect(bookAPI.save).toHaveBeenCalledTimes(1)
+    expect(view.emitted('complete')).toBeUndefined()
+  })
+
+  it('取消失败显示原因并保留任务状态', async () => {
+    books.jobs = [queued]
+    vi.mocked(bookAPI.save).mockRejectedValueOnce(new Error('暂时无法取消'))
+    const view = mountDialog()
+    await flushPromises()
+    await view.findAll('button').find(b => b.text() === '取消登录')!.trigger('click')
+    await flushPromises()
+    expect(view.get('[role="alert"]').text()).toContain('暂时无法取消')
+    expect(view.text()).toContain('排队登录')
+    expect(view.findAll('button').some(b => b.text() === '取消登录')).toBe(true)
+  })
+
   it('默认使用已存资料启动现有登录队列', async () => {
     const view = mountDialog()
     await flushPromises()

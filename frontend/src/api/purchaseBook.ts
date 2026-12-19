@@ -181,6 +181,7 @@ export const names: Record<string, string> = {
   login_manual: '等待用户操作', login_manual_resume: '继续自动登录',
   login_manual_timeout: '等待用户操作超时', login_manual_cancelled: '已结束本次登录',
   login_manual_end: '已结束本次登录',
+  cancel_login: '取消登录', login_cancelled: '已取消登录',
   login_credentials_missing: '缺少登录资料，请补充邮箱----密码----2FA', login_runtime: '登录执行器未就绪',
   password_rejected: '密码不正确', totp_rejected: '2FA 验证失败', totp_missing: '缺少 2FA 密钥', invalid_totp: '2FA 密钥格式有误',
   phone_verification_required: '需要短信验证', email_verification_required: '需要邮箱验证码',

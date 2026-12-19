@@ -41,6 +41,7 @@ func TestLiteBookResult(t *testing.T) {
 		{id + "?action=restore_purchase", 200, `"committed":false`},
 		{id + "?action=purge_purchase", 200, `"committed":false`},
 		{id + "?action=deliver", 200, `"committed":false`},
+		{id + "?action=cancel_login", 200, `"committed":false`},
 		{uuid.NewString() + "?action=record_purchase", 200, `"committed":false`},
 		{id + "?action=create_account", 400, "请核对"},
 		{id + "?action=create_account&job=8", 200, `"committed":false`},

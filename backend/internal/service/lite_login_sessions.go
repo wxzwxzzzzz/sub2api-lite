@@ -25,17 +25,54 @@ type liteLoginSession struct {
 type LiteLoginSessions struct {
 	mu       sync.RWMutex
 	sessions map[int64]*liteLoginSession
+	running  map[int64]*liteLoginRun
 	client   *http.Client
+}
+
+type liteLoginRun struct {
+	cancel   context.CancelFunc
+	validate func(context.Context) error
 }
 
 func NewLiteLoginSessions() *LiteLoginSessions {
 	return &LiteLoginSessions{
 		sessions: make(map[int64]*liteLoginSession),
+		running:  make(map[int64]*liteLoginRun),
 		client: &http.Client{
 			Timeout:       8 * time.Second,
 			Transport:     &http.Transport{Proxy: nil},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
+	}
+}
+
+func (s *LiteLoginSessions) track(id int64, cancel context.CancelFunc, validate func(context.Context) error) func() {
+	if s == nil {
+		return func() {}
+	}
+	run := &liteLoginRun{cancel: cancel, validate: validate}
+	s.mu.Lock()
+	s.running[id] = run
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		if s.running[id] == run {
+			delete(s.running, id)
+		}
+		s.mu.Unlock()
+	}
+}
+
+// 持久取消提交后再终止执行器。重新核对同一执行，避免取消请求的迟到响应影响用户后来发起的登录。
+func (s *LiteLoginSessions) CancelInactive(ctx context.Context, id int64) {
+	if s == nil {
+		return
+	}
+	s.mu.RLock()
+	run := s.running[id]
+	s.mu.RUnlock()
+	if run != nil && errors.Is(run.validate(ctx), ErrLiteLoginChanged) {
+		run.cancel()
 	}
 }
 

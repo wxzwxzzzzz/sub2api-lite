@@ -25,6 +25,9 @@
     <template #footer>
       <button v-if="account.id" class="btn btn-secondary mr-auto" :disabled="submitting" @click="emit('manual')">手动授权</button>
       <button class="btn btn-secondary" @click="emit('close')">{{ running ? '稍后查看' : '关闭' }}</button>
+      <button v-if="running" class="btn btn-secondary text-rose-600" :disabled="submitting" @click="cancelLogin">
+        {{ submitting ? '提交中…' : '取消登录' }}
+      </button>
       <button v-if="!running && current?.status !== 'done'" class="btn btn-primary"
         :disabled="loading || submitting || !books || ((!hasMaterial || editing) && !content.trim())" @click="start">
         {{ submitting ? '提交中…' : '开始自动登录' }}
@@ -123,6 +126,19 @@ async function start() {
     await refresh()
   } catch (e) {
     if (alive) error.value = (e as Error).message || '无法启动自动登录'
+  } finally {
+    submitting.value = false
+  }
+}
+async function cancelLogin() {
+  if (submitting.value || !current.value || !running.value) return
+  submitting.value = true
+  error.value = ''
+  try {
+    await bookAPI.save('cancel_login', { job_id: current.value.id })
+    await refresh()
+  } catch (e) {
+    if (alive) error.value = (e as Error).message || '无法取消登录，请刷新核对'
   } finally {
     submitting.value = false
   }

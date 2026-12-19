@@ -159,6 +159,7 @@
                   </td>
                   <td class="space-x-3 text-right">
                     <button v-if="job?.status === 'checking' && job.phase === 'login_manual'" class="font-semibold" @click="manualJob = job">打开浏览器</button>
+                    <button v-if="job && ['login','checking','renew','verify'].includes(job.status)" :disabled="cancellingJobs.has(job.id)" @click="cancelLogin(job)">取消登录</button>
                     <button v-if="canLogin(s)" :disabled="busy || startingLogin !== undefined" @click="loginFromStock(s)">
                       {{ startingLogin === s.id ? '提交中…' : state === 'verification' ? '重新登录' : '登录' }}
                     </button>
@@ -228,12 +229,13 @@
           <div v-for="j in standalone" :key="j.id" class="mt-3 flex items-center gap-4">
             <button v-if="owner(j.account_id)" @click="review = owner(j.account_id)">{{ owner(j.account_id)?.name }}</button>
             <span v-else>{{ j.proposed_name || '#' + j.id }}</span>
-            <span>{{ names[jobIssue(j) || j.status] }}</span>
+            <span>{{ names[jobIssue(j) || (j.reason === 'login_cancelled' ? 'cancelled' : j.status)] }}</span>
             <span v-if="j.reason">{{ names[j.reason] || j.reason }}</span>
             <span>{{ dateTime(j.updated_at) }}</span>
             <button v-if="owner(j.account_id)?.status === 'error' && !owner(j.account_id)?.upstream_at && !owner(j.account_id)?.removed_at && jobIssue(j) !== 'banned' && !['login','checking','renew','verify'].includes(j.status)"
               @click="loginUnit = undefined; loginOwner = owner(j.account_id)">重新登录</button>
             <button v-if="j.status === 'checking' && j.phase === 'login_manual'" @click="manualJob = j">打开浏览器</button>
+            <button v-if="['login','checking','renew','verify'].includes(j.status)" :disabled="cancellingJobs.has(j.id)" @click="cancelLogin(j)">取消登录</button>
             <a class="ml-auto text-primary-600 hover:underline" :href="'/operations?job=' + j.id" target="_blank" rel="noopener">日志</a>
           </div>
         </details>
@@ -339,6 +341,20 @@ const search = ref(''),
   period = ref(dateRange('all'))
 const busy = ref(false),
   error = ref('')
+const cancellingJobs = ref(new Set<number>())
+
+async function cancelLogin(job: Job) {
+  if (cancellingJobs.value.has(job.id)) return
+  cancellingJobs.value.add(job.id)
+  try {
+    await bookAPI.save('cancel_login', { job_id: job.id })
+    await load()
+  } catch (e) {
+    app.showError((e as Error).message || '无法取消登录，请刷新核对')
+  } finally {
+    cancellingJobs.value.delete(job.id)
+  }
+}
 const expanded = ref<number>()
 const jobs = computed(() => books.value ? inventoryJobs(books.value) : { byUnit: new Map<number, Job[]>(), standalone: [] as Job[] })
 const filterOrder = computed(() => Number(route.query.order) || 0)

@@ -101,7 +101,7 @@ func LiteActionScope(op string) string {
 		return "purchase"
 	case "deliver", "consume", "hold_phone", "release_phone", "spent_phone", "uncertain_phone", "review_phone", "bind", "rebind":
 		return "inventory"
-	case "reserve", "login", "relogin", "login_material", "pause", "resume", "skip", "retry":
+	case "reserve", "login", "relogin", "cancel_login", "login_material", "pause", "resume", "skip", "retry":
 		return "authorization"
 	case "correct":
 		return "finance"

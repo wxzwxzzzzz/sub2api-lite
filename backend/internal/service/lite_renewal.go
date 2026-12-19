@@ -113,6 +113,15 @@ func (s *AccountUsageService) handleRenewal(parent context.Context, j LiteRenewa
 	const budget = 75 * time.Second
 	ctx, cancel := context.WithTimeout(parent, budget)
 	defer cancel()
+	if store, ok := s.accountRepo.(liteLoginStore); ok {
+		validate := func(checkCtx context.Context) error {
+			return store.LoginProgress(checkCtx, LiteLogin{ID: j.ID, Attempt: j.Attempt}, "")
+		}
+		defer s.loginSessions.track(j.ID, cancel, validate)()
+		if validate(ctx) != nil {
+			return "failed", "changed"
+		}
+	}
 	origin := "verify"
 	if j.Renew {
 		origin = "renew"
@@ -229,10 +238,10 @@ func (s *AccountUsageService) handleRenewal(parent context.Context, j LiteRenewa
 // known to precede credential rotation. After an ambiguous network failure,
 // verify the durable credentials before asking the user to sign in again.
 func (j LiteRenewal) NextAttempt(status, reason string) (string, int) {
-	if status != "failed" || j.Retries < 0 || j.Retries >= 3 {
+	if status != "failed" || j.Retries < 0 || j.Retries >= 2 {
 		return status, 0
 	}
-	delay := [...]int{30, 120, 600}[j.Retries]
+	const delay = 30
 	switch reason {
 	case "busy":
 		if j.Renew {

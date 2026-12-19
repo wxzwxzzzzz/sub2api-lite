@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
@@ -146,6 +147,10 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 		}
 		input.Data = data
 	}
+	if op == "cancel_login" && event.JobID == 0 {
+		response.BadRequest(c, "请选择需要取消的登录任务")
+		return
+	}
 	raw, err := json.Marshal(input.Data)
 	if err != nil {
 		response.BadRequest(c, "请核对提交内容")
@@ -162,6 +167,11 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 		}
 		response.InternalError(c, "登记失败，请刷新核对原记录")
 		return
+	}
+	if op == "cancel_login" {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
+		h.logins.CancelInactive(ctx, id)
+		cancel()
 	}
 	event.Outcome = "ok"
 	response.Success(c, gin.H{"id": id})

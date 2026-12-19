@@ -85,7 +85,7 @@ func TestLiteFailureClassifiesWrappedErrors(t *testing.T) {
 
 func TestLiteRecoveryQueuePolicy(t *testing.T) {
 	j := LiteRenewal{Renew: true}
-	for i, delay := range []int{30, 120, 600, 0} {
+	for i, delay := range []int{30, 30, 0, 0} {
 		j.Retries = i
 		stage, seconds := j.NextAttempt("failed", "busy")
 		if seconds != delay || (seconds > 0 && stage != "renew") {

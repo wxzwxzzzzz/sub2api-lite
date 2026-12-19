@@ -33,6 +33,7 @@ export function inventoryStatus(s: Stock, job?: Job, banned = false) {
     if (['checking', 'login', 'renew', 'verify'].includes(job.status)) return 'processing'
     const issue = jobIssue(job)
     if (issue) return issue
+    if (job.reason === 'login_cancelled') return 'cancelled'
     if (job.status === 'failed') return 'failed'
     if (job.status === 'paused' || job.status === 'waiting') return 'waiting'
   }
@@ -43,7 +44,7 @@ export function inventoryStatus(s: Stock, job?: Job, banned = false) {
 
 export const inventoryLabels: Record<string, string> = {
   waiting: '待登录', processing: '登录中', linked: '已登录',
-  failed: '登录失败', verification: '需二验', banned: '已封禁',
+  failed: '登录失败', verification: '需二验', banned: '已封禁', cancelled: '已取消',
   ready: '可用', reserved: '已预留', used: '已使用', pending: '待入库', expired: '已过期', void: '已作废'
 }
 
