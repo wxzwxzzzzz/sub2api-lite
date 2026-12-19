@@ -48,6 +48,17 @@ func (r *personalRepository) DeliveryByUnit(ctx context.Context, id int64) (stri
 	return sealed, err
 }
 
+// Keep messages from existing database functions consistent with the purchase UI.
+var bookErrorText = strings.NewReplacer(
+	"接码权益", "接码",
+	"未交付", "未收到卡密",
+	"待交付", "待发卡密",
+	"不再交付", "不再发放卡密",
+	"交付时间", "收到卡密的时间",
+	"交付不能退回", "卡密状态不能改回",
+	"交付", "卡密",
+)
+
 func (r *personalRepository) BookCommand(ctx context.Context, request, op string, data json.RawMessage) (int64, error) {
 	var id int64
 	var err error
@@ -67,10 +78,10 @@ func (r *personalRepository) BookCommand(ctx context.Context, request, op string
 	if errors.As(err, &pg) {
 		switch pg.Code {
 		case "P0001":
-			return 0, service.BookError(strings.ReplaceAll(pg.Message, "接码权益", "接码"))
+			return 0, service.BookError(bookErrorText.Replace(pg.Message))
 		case "23505":
 			if pg.Constraint == "lite_delivery_items_fingerprint_key" {
-				return 0, service.BookError("交付内容已登记，请检查库存和「已删除」。已删除的采购可恢复，也可彻底删除后重新登记")
+				return 0, service.BookError("卡密已登记，请检查库存和「已删除」。已删除的采购可恢复，也可彻底删除后重新登记")
 			}
 			return 0, service.BookError("商家订单、交易号或库存已登记，未重复处理")
 		case "23502", "23514", "23503", "P0002", "22007", "22P02", "22003":

@@ -75,14 +75,14 @@ describe('购后登记', () => {
     expect(w.find('input[type=number]').exists()).toBe(false)
     await w.get('form').trigger('submit')
     expect(save).not.toHaveBeenCalled()
-    expect(w.text()).toContain('未识别到有效交付内容')
+    expect(w.text()).toContain('未识别到有效卡密')
     await w.get('textarea').setValue('a----b----c')
     await w.get('form').trigger('submit')
     expect(save).toHaveBeenCalledWith('record_purchase', expect.objectContaining({
       product: 'account', quantity: 1, amount: 100, items: ['a----b----c']
     }), expect.any(String))
   })
-  it('已扣费仍可单独标记未交付，带上前次核对版本和服务流水号', async () => {
+  it('已扣费仍可单独标记未收到卡密，带上前次核对版本和服务流水号', async () => {
     const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(11)
     const w = mount(BookAction, { props: {
       edit: { action: 'spent_phone', job: { id: 3 }, hold: { id: 11, unit_id: 20 } } as any,
@@ -91,7 +91,7 @@ describe('购后登记', () => {
       ] } as any
     } })
     await w.findAll('select')[0].setValue('missing')
-    expect(w.text()).toContain('交付异常单独保留')
+    expect(w.text()).toContain('卡密异常单独保留')
     await w.get('form').trigger('submit')
     await flushPromises()
     expect(save).toHaveBeenCalledWith('spent_phone', expect.objectContaining({
@@ -100,7 +100,7 @@ describe('购后登记', () => {
     }), expect.any(String))
     save.mockRestore()
   })
-  it('任务结束后补记迟到交付，锁定原扣费流水，不再提交消耗操作', async () => {
+  it('任务结束后补记延迟收到的卡密，锁定原扣费流水，不再提交消耗操作', async () => {
     const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(11)
     const w = mount(BookAction, { props: {
       edit: { action: 'review_phone', job: { id: 3, status: 'done' }, hold: { id: 11, unit_id: 20, state: 'used' } } as any,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseDelivery, purchaseDestination } from '../purchaseDelivery'
 
-describe('整段交付内容', () => {
+describe('整段卡密', () => {
   it('无标题的十份账号只按四个横线识别，忽略空行和末尾教程', () => {
     const lines = Array.from({length: 10}, (_, i) => 'sample-' + i + '----second----third')
     const text = '"' + lines.join('\r\n\r\n') + '\r\n发货格式是：邮箱----密码----2fa 教程: 示例"'

@@ -80,6 +80,7 @@ const OAuthAuthorizationFlowStub = defineComponent({
   name: 'OAuthAuthorizationFlow',
   props: {
     showManualOption: Boolean,
+    showEmailPasswordOption: Boolean,
     showCodexSessionImportOption: Boolean,
     showAgentIdentityOption: Boolean,
     showCodexPatOption: Boolean,
@@ -525,6 +526,7 @@ describe('CreateAccountModal OpenAI', () => {
 
     const flow = wrapper.getComponent(OAuthAuthorizationFlowStub)
     expect(flow.props('showManualOption')).toBe(true)
+    expect(flow.props('showEmailPasswordOption')).toBe(false)
     expect(flow.props('showCodexSessionImportOption')).toBe(true)
     expect(flow.props('showAgentIdentityOption')).toBe(true)
     expect(flow.props('showCodexPatOption')).toBe(true)

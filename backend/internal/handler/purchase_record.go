@@ -58,12 +58,12 @@ func (h *WorkspaceHandler) preparePurchase(data map[string]any) (map[string]any,
 	}
 	raw, err := json.Marshal(data)
 	if err != nil || json.Unmarshal(raw, &p) != nil {
-		return nil, errors.New("请核对交付内容和实付总额")
+		return nil, errors.New("请核对卡密和实付总额")
 	}
 	for _, v := range []*string{&p.Shop, &p.Source, &p.Title} {
 		*v = strings.TrimSpace(*v)
 		if len(*v) > 2048 || strings.IndexFunc(*v, unicode.IsControl) >= 0 {
-			return nil, errors.New("请核对商家和商品，交付内容请单独粘贴")
+			return nil, errors.New("请核对商家和商品，卡密请单独粘贴")
 		}
 	}
 	if p.Shop == "" || (p.Product != "account" && p.Product != "phone") {
@@ -93,10 +93,10 @@ func (h *WorkspaceHandler) preparePurchase(data map[string]any) (map[string]any,
 		return nil, errors.New("请填写实际支付的整单总额")
 	}
 	if len(p.Items) == 0 {
-		return nil, errors.New("请粘贴商家交付的内容")
+		return nil, errors.New("请粘贴商家提供的卡密")
 	}
 	if p.Quantity < 1 || p.Quantity > 10000 || p.Quantity != len(p.Items) {
-		return nil, errors.New("请核对交付内容和份数")
+		return nil, errors.New("请核对卡密和份数")
 	}
 	out := map[string]any{"shop": p.Shop, "source_id": p.Source, "product": p.Product, "title": p.Title, "url": p.URL,
 		"platform": platform, "unit_price": p.Unit, "quantity": p.Quantity, "amount": *p.Amount, "currency": p.Currency}
@@ -106,7 +106,7 @@ func (h *WorkspaceHandler) preparePurchase(data map[string]any) (map[string]any,
 	for i, line := range p.Items {
 		line = strings.TrimSpace(line)
 		if !validPurchaseLine(p.Product, line) {
-			return nil, fmt.Errorf("请核对第 %d 份交付内容", i+1)
+			return nil, fmt.Errorf("请核对第 %d 份卡密", i+1)
 		}
 		sum := sha256.Sum256([]byte(line))
 		if prev := seen[sum]; prev > 0 {
@@ -119,7 +119,7 @@ func (h *WorkspaceHandler) preparePurchase(data map[string]any) (map[string]any,
 		}
 		sealed[i], err = h.cipher.Encrypt(line)
 		if err != nil || sealed[i] == "" {
-			return nil, errors.New("交付内容加密失败，未登记")
+			return nil, errors.New("卡密加密失败，未登记")
 		}
 	}
 	out["sealed"], out["fingerprints"] = sealed, fingerprints
@@ -132,17 +132,17 @@ func (h *WorkspaceHandler) ReadDelivery(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	repo, ok := h.repo.(service.LiteDeliveryReader)
 	if err != nil || id < 1 || !ok || h.cipher == nil || c.GetHeader("X-Lite-Console") != "1" {
-		response.BadRequest(c, "请从库存查看交付内容")
+		response.BadRequest(c, "请从库存查看卡密")
 		return
 	}
 	sealed, err := repo.DeliveryByUnit(c.Request.Context(), id)
 	if err != nil {
-		response.NotFound(c, "该份库存没有保存交付内容")
+		response.NotFound(c, "这份库存未保存卡密")
 		return
 	}
 	value, err := h.cipher.Decrypt(sealed)
 	if err != nil {
-		response.InternalError(c, "无法解密交付内容，请核对本机密钥")
+		response.InternalError(c, "无法解密卡密，请核对本机密钥")
 		return
 	}
 	response.Success(c, gin.H{"content": value})

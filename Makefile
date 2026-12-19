@@ -1,26 +1,5 @@
 .PHONY: build build-backend build-frontend test test-backend test-frontend test-frontend-critical
 
-FRONTEND_CRITICAL_VITEST := \
-	src/router/__tests__/guards.spec.ts \
-	src/components/layout/__tests__/AppSidebar.spec.ts \
-	src/views/admin/__tests__/DashboardView.spec.ts \
-	src/i18n/__tests__/localeKeyCompleteness.spec.ts \
-	src/api/__tests__/client.spec.ts \
-	src/api/__tests__/keys.bulkUpdate.spec.ts \
-	src/composables/__tests__/useModelWhitelist.spec.ts \
-	src/components/account/__tests__/OpenAIReferralCell.spec.ts \
-	src/components/account/__tests__/OpenAIReferralCell.transport.spec.ts \
-	src/components/account/__tests__/OpenAIQuotaResetCell.spark_shadow.spec.ts \
-	src/constants/__tests__/platforms.spec.ts \
-	src/components/account/__tests__/credentialsBuilder.platformCatalog.spec.ts \
-	src/components/account/__tests__/CNProviderQuotaCell.spec.ts \
-	src/components/account/__tests__/CreateAccountModal.spec.ts \
-	src/components/account/__tests__/EditAccountModal.spec.ts \
-	src/components/account/__tests__/credentialsBuilder.spec.ts \
-	src/components/account/__tests__/OpenCodeGoProtocolRulesEditor.spec.ts \
-	src/components/keys/__tests__/BulkEditKeysModal.spec.ts \
-	src/views/user/__tests__/KeysView.spec.ts
-
 # 一键编译前后端
 build: build-backend build-frontend
 
@@ -44,4 +23,4 @@ test-frontend:
 	@$(MAKE) test-frontend-critical
 
 test-frontend-critical:
-	@pnpm --dir frontend exec vitest run $(FRONTEND_CRITICAL_VITEST)
+	@pnpm --dir frontend exec vitest run

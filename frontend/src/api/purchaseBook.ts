@@ -82,7 +82,7 @@ export const phoneDelivery = {
   unknown: '尚未确认', received: '已收到', missing: '未收到', expired: '已失效'
 }
 export const phoneReason = {
-  manual_review: '人工核对', no_delivery: '未收到交付', timeout: '等待超时', network: '网络中断',
+  manual_review: '人工核对', no_delivery: '未收到卡密', timeout: '等待超时', network: '网络中断',
   rejected: '服务方拒绝', expired: '超过有效期', unexpected: '其他异常'
 }
 export interface PhoneReview {
@@ -155,13 +155,13 @@ export const names: Record<string, string> = {
   release_phone: '确认未扣费并释放',
   uncertain_phone: '标记扣费待核对',
   spent_phone: '确认已消耗',
-  review_phone: '补记交付结果',
-  phone_pending: '已扣费待交付核对',
+  review_phone: '补记卡密状态',
+  phone_pending: '已扣费，待核对卡密',
   uncertain: '扣费待核对',
   released: '已释放',
   cancelled: '已取消',
-  paid: '待交付',
-  partial: '部分交付',
+  paid: '待发卡密',
+  partial: '已发部分卡密',
   recorded: '已记账',
   delivered: '已入库',
   ready: '可用',
@@ -202,7 +202,7 @@ export const names: Record<string, string> = {
   restore_purchase: '恢复采购',
   purge_purchase: '彻底删除采购',
   purchase_deleted: '原采购已删除',
-  deliver: '确认交付',
+  deliver: '确认收到卡密',
   reserve: '预留账号',
   bind: '关联本人账号',
   rebind: '更正归属',

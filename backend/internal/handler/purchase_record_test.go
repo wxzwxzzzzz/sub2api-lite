@@ -54,7 +54,7 @@ func TestPurchaseManual(t *testing.T) {
 	require.Equal(t, int64(0), free["amount"])
 	for _, kind := range []string{"account", "phone"} {
 		_, err = h.preparePurchase(map[string]any{"shop": "测试", "product": kind, "quantity": 3, "amount": 100})
-		require.ErrorContains(t, err, "交付")
+		require.ErrorContains(t, err, "卡密")
 	}
 	manual, err := h.preparePurchase(map[string]any{"shop": "测试", "product": "account", "quantity": 1, "amount": 100, "items": []string{"a----b----c"}})
 	require.NoError(t, err)

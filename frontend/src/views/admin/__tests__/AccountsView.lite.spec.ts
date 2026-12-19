@@ -5,6 +5,8 @@ import { defineComponent } from 'vue'
 import AccountsView from '../AccountsView.vue'
 import AccountCard from '@/components/account/AccountCard.vue'
 import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
+import AccountBulkActionsBar from '@/components/admin/account/AccountBulkActionsBar.vue'
+import BulkEditAccountModal from '@/components/account/BulkEditAccountModal.vue'
 
 const audioApi = vi.hoisted(() => ({ liveConcurrency: vi.fn(), overview: vi.fn(), overviewWithAccessStock: vi.fn(), check: vi.fn(), refreshSettings: vi.fn(), saveRefreshSettings: vi.fn() }))
 vi.mock('@/api/admin/accountAudio', () => ({ accountAudio: audioApi }))
@@ -12,6 +14,8 @@ vi.mock('@/api/admin/accountAudio', () => ({ accountAudio: audioApi }))
 const {
   listAccounts,
   listWithEtag,
+  batchRefresh,
+  duplicate,
   getById,
   getBatchTodayStats,
   getBatchUsage,
@@ -21,6 +25,8 @@ const {
 } = vi.hoisted(() => ({
   listAccounts: vi.fn(),
   listWithEtag: vi.fn(),
+  batchRefresh: vi.fn(),
+  duplicate: vi.fn(),
   getById: vi.fn(),
   getBatchTodayStats: vi.fn(),
   getBatchUsage: vi.fn(),
@@ -39,7 +45,8 @@ vi.mock('@/api/admin', () => ({
       getBatchUsage,
       delete: vi.fn(),
       batchClearError: vi.fn(),
-      batchRefresh: vi.fn(),
+      batchRefresh,
+      duplicate,
       toggleSchedulable: vi.fn(),
       update: updateAccount
     },
@@ -144,6 +151,8 @@ describe('Lite account cards', () => {
     getById.mockReset().mockResolvedValue(fullAccount)
     getBatchTodayStats.mockReset().mockResolvedValue({ stats: {} })
     getBatchUsage.mockReset().mockResolvedValue({ usage: { '42': { five_hour: { utilization: 21 }, seven_day: { utilization: 31 } } }, errors: {} })
+    batchRefresh.mockReset()
+    duplicate.mockReset()
     showError.mockReset()
     showWarning.mockReset()
   })
@@ -152,6 +161,112 @@ describe('Lite account cards', () => {
     vi.clearAllTimers()
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  async function selectFirstCard() {
+    const view = mountView()
+    await flushPromises()
+    await view.getComponent(AccountCard).get('input[type="checkbox"]').setValue(true)
+    return view
+  }
+
+  it.each([
+    { result: { success: 1, failed: 1, errors: [{ account_id: 43 }] }, selected: [43] },
+    { result: { success: 2, failed: 0 }, selected: [] },
+    { result: { success: 1, failed: 1 }, selected: [42, 43] }
+  ])('keeps the correct selection after bulk token refresh ($selected)', async ({ result, selected }) => {
+    const items = [listRow, { ...listRow, id: 43 }]
+    listAccounts.mockResolvedValue({ items, total: 2, page: 1, page_size: 20, pages: 1 })
+    batchRefresh.mockResolvedValue(result)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const view = await selectFirstCard()
+    const bar = view.getComponent(AccountBulkActionsBar)
+    bar.vm.$emit('select-page')
+    bar.vm.$emit('refresh-token')
+    await flushPromises()
+    expect(batchRefresh).toHaveBeenCalledWith([42, 43])
+    expect(listAccounts).toHaveBeenCalledTimes(2)
+    expect(view.findAllComponents(AccountCard).map(c => c.props('selected'))).toEqual(items.map(a => selected.includes(a.id)))
+    if (result.failed) {
+      expect(showError).toHaveBeenCalledWith('admin.accounts.bulkActions.partialSuccess')
+      bar.vm.$emit('refresh-token')
+      await flushPromises()
+      expect(batchRefresh).toHaveBeenLastCalledWith(selected)
+    } else {
+      expect(view.findComponent(AccountBulkActionsBar).exists()).toBe(false)
+    }
+  })
+
+  it('selects across pages, excludes restricted accounts from bulk edits and clears selection on a filter change', async () => {
+    listAccounts.mockResolvedValueOnce({ items: [listRow], total: 3, page: 1, page_size: 1, pages: 3 })
+    audioApi.overview.mockResolvedValue({
+      42: { category: 'available', schedulable: true },
+      43: { category: 'verification' },
+      44: { category: 'deleted' }
+    })
+    const view = await selectFirstCard()
+    const bar = view.getComponent(AccountBulkActionsBar)
+    listAccounts.mockResolvedValueOnce({ items: [listRow, { id: 43 }, { id: 44 }], total: 3, pages: 1 })
+    bar.vm.$emit('select-all-results')
+    await flushPromises()
+    expect(listAccounts).toHaveBeenCalledWith(1, 1000, expect.objectContaining({ lite: '1', include_scheduler_score: '0' }))
+    expect(bar.props('selectedIds')).toEqual([42, 43, 44])
+    expect(bar.props('allResultsSelected')).toBe(true)
+    bar.vm.$emit('edit-selected')
+    await flushPromises()
+    const modal = view.getComponent(BulkEditAccountModal)
+    expect(modal.props('target')).toMatchObject({ mode: 'selected', accountIds: [42] })
+    modal.vm.$emit('close')
+    view.getComponent(AccountTableFilters).vm.$emit('change')
+    await flushPromises()
+    expect(view.findComponent(AccountBulkActionsBar).exists()).toBe(false)
+  })
+
+  it('preserves selected cards if fetching all matching IDs fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    listAccounts.mockResolvedValueOnce({ items: [listRow], total: 45, page: 1, page_size: 20, pages: 3 })
+    const view = await selectFirstCard()
+    const bar = view.getComponent(AccountBulkActionsBar)
+    listAccounts.mockRejectedValueOnce(new Error('offline'))
+    bar.vm.$emit('select-all-results')
+    await flushPromises()
+    expect(bar.props('selectedIds')).toEqual([42])
+    expect(bar.props('allResultsSelected')).toBe(false)
+    expect(showError).toHaveBeenCalledWith('admin.accounts.bulkActions.selectAllFailed')
+  })
+
+  it('opens filtered bulk edit with the current search and preview count', async () => {
+    const view = mountView()
+    await flushPromises()
+    view.getComponent(AccountTableFilters).vm.$emit('update:searchQuery', 'compact')
+    await vi.advanceTimersByTimeAsync(350)
+    await view.getComponent(AccountCard).get('input[type="checkbox"]').setValue(true)
+    view.getComponent(AccountBulkActionsBar).vm.$emit('edit-filtered')
+    await flushPromises()
+    const modal = view.getComponent(BulkEditAccountModal)
+    expect(modal.props('show')).toBe(true)
+    expect(modal.props('target')).toMatchObject({ mode: 'filtered', filters: { search: 'compact' }, previewCount: 1 })
+  })
+
+  it('ignores duplicate clicks while copying an API key account and reloads after success', async () => {
+    listAccounts.mockResolvedValue({ items: [{ ...listRow, type: 'apikey' }], total: 1, page: 1, page_size: 20, pages: 1 })
+    const view = mountView()
+    await flushPromises()
+    let finish!: () => void
+    duplicate.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve({ name: 'copy' }) }))
+    const button = view.get('[title="admin.accounts.duplicateAccount"]')
+    await button.trigger('click')
+    await button.trigger('click')
+    expect(duplicate).toHaveBeenCalledTimes(1)
+    expect(duplicate).toHaveBeenCalledWith(42)
+    finish()
+    await flushPromises()
+    expect(listAccounts).toHaveBeenCalledTimes(2)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    duplicate.mockRejectedValueOnce(new Error('copy failed'))
+    await button.trigger('click')
+    await flushPromises()
+    expect(showError).toHaveBeenCalledWith('copy failed')
   })
 
   it('keeps daily token totals before the cost and actions visible in both modes', async () => {

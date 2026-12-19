@@ -3,7 +3,7 @@
     class="mb-4 rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 text-sm dark:border-amber-800 dark:bg-amber-950/20">
     <header class="mb-1 flex items-baseline gap-3">
       <b>中断操作核对</b>
-      <span class="text-xs text-gray-500">这里只核对 Lite 保存结果。商家收款和交付请查原单。</span>
+      <span class="text-xs text-gray-500">这里只核对 Lite 保存结果。请在原订单中核对商家收款和卡密发放情况。</span>
       <button class="ml-auto text-primary-600" :disabled="checking" @click="refresh">
         {{ checking ? '核对中…' : '重新核对' }}
       </button>

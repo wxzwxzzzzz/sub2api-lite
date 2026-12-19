@@ -32,13 +32,13 @@ export const labels: Record<string, string> = {
   load_write: '保存并发采样', week_capture: '七日质量采样',
   save_profile: '保存采购资料', quota_write: '保存额度记录',
   job_state: '授权状态', claim_job: '领取授权任务', save_job: '保存授权结果', hold_state: '接码占用',
-  phone_review: '接码扣费与交付核对', owner: '本人核对', manual_review: '人工核对', no_delivery: '未收到交付', rejected: '服务方拒绝', unexpected: '其他异常',
-  delivery_check: '核对收货', applied: '已核对入库', superseded: '已被新回执替代', withdrawn: '已撤回确认',
+  phone_review: '核对接码扣费与卡密状态', owner: '本人核对', manual_review: '人工核对', no_delivery: '未收到卡密', rejected: '服务方拒绝', unexpected: '其他异常',
+  delivery_check: '核对卡密', applied: '已核对入库', superseded: '已被新回执替代', withdrawn: '已撤回确认',
   checkout_state: '商家结算进度', identified: '已记录原单', not_ordered: '已核实未下单',
   import_order: '导入历史采购', import_stock: '导入历史库存', checkout_review: '结算前核对',
   browser: '浏览器', browser_request: '浏览器未收到结果', receipt_parse: '识别回执摘要',
   parsed: '已识别，待本人核对', ambiguous_receipt: '同一摘要包含不同订单信息', receipt_no_reference: '未识别到订单号或交易号',
-  receipt_too_long: '摘要过长', receipt_delivery_overflow: '交付超过成交数量', receipt_invalid: '回执识别异常',
+  receipt_too_long: '摘要过长', receipt_delivery_overflow: '卡密数量超过购买数量', receipt_invalid: '回执识别异常',
   receipt_wrong_order: '商家单号不匹配', receipt_wrong_transaction: '付款交易号不匹配',
   bill_parse: '识别单笔付款账单', bill_unpaid: '账单未确认支付成功', bill_conflict: '账单与商家回执不符',
   bill_incomplete: '缺少交易号或实付金额',
@@ -75,8 +75,8 @@ export const fieldLabels: Record<string, string> = {
   payment_state: '付款状态', page_amount: '页面金额', paid_at: '支付时间', payment_fee: '手续费',
   shop: '商家', merchant_order: '商家订单号', transaction_no: '交易号', account_name: '账号名称',
   email: '邮箱', service_ref: '服务流水号', unit_label: '库存标识',
-  observed_at: '结果发生时间', elapsed_ms: '核对用时 (ms)', billing: '扣费状态', delivery_result: '实际交付', review_id: '核对编号',
-  previous_review: '上次核对编号', previous_delivery: '上次交付状态',
+  observed_at: '结果发生时间', elapsed_ms: '核对用时 (ms)', billing: '扣费状态', delivery_result: '卡密状态', review_id: '核对编号',
+  previous_review: '上次核对编号', previous_delivery: '上次卡密状态',
   job_status: '原授权任务状态', void_at: '作废时间', expires_at: '到期时间',
   checkout_id: '结算记录编号',
   remaining_minor: '该份剩余成本（最小货币单位）',
@@ -88,7 +88,7 @@ export const fieldLabels: Record<string, string> = {
   receipt_id: '回执编号', cash_id: '流水编号', hold_id: '预留编号', count: '记录数',
   minimum: '最低购买量', maximum: '可购库存', unit_price: '单价（分）', methods: '可用支付方式',
   amount: '金额（最小货币单位）', previous_amount: '原金额（最小货币单位）', before: '原状态', after: '新状态',
-  delivery_target: '累计收货', revision: '收货确认版本', delivered: '交付份数', interval_minutes: '检测间隔（分钟）', until: '截止时间', model: '检测模型',
+  delivery_target: '累计收到卡密', revision: '卡密确认版本', delivered: '卡密份数', interval_minutes: '检测间隔（分钟）', until: '截止时间', model: '检测模型',
   version: '检测版本', lookup_trace: '商家查询记录'
 }
 
@@ -126,7 +126,7 @@ export function summary(event: OperationEntry) {
   if (v.delivery_result) parts.push(displayValue('delivery_result', v.delivery_result))
   if (event.reason) parts.push((event.step === 'phone_review' && phoneReason[event.reason as keyof typeof phoneReason]) || labels[event.reason] || event.reason)
   if (v.error_code) parts.push(String(v.error_code))
-  if (v.delivery_target != null) parts.push('累计收货 ' + v.delivery_target + ' 份')
+  if (v.delivery_target != null) parts.push('累计收到卡密 ' + v.delivery_target + ' 份')
   if (v.quantity != null) parts.push((event.step === 'delivery_check' ? '新增 ' : '') + v.quantity + ' 份')
   if (v.method) parts.push(displayValue('method', v.method))
   if (v.quoted_total) parts.push('应付 ¥' + (Number(v.quoted_total) / 100).toFixed(2))

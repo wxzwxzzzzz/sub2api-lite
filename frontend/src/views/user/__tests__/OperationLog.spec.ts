@@ -46,9 +46,9 @@ describe('操作日志', () => {
   it('按整单金额和真实次数显示查询日志', () => {
     expect(summary({ ...row, reason: '', info: { attempt: 2, quoted_total: 2009 } })).toContain('应付 ¥20.09 · 第 2 次')
   })
-  it('同名的收货等待状态不会显示为待本人授权', () => {
+  it('同名的卡密等待状态不会显示为待本人授权', () => {
     const event = { ...row, reason: '', step: 'delivery_check', info: { before: 'waiting', after: 'applied', delivery_target: 6, quantity: 2 } }
-    expect(summary(event)).toBe('待核对付款 → 已核对入库 · 累计收货 6 份 · 新增 2 份')
+    expect(summary(event)).toBe('待核对付款 → 已核对入库 · 累计收到卡密 6 份 · 新增 2 份')
   })
   it('授权错误显示定位码，字段仅显示类型名称', () => {
     expect(displayValue('missing', ['account_id', 'refresh_token'])).toBe('账号标识、续期令牌')

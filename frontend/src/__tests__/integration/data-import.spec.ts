@@ -129,12 +129,11 @@ describe('ImportDataModal', () => {
     expect(adminAPI.accounts.importData).toHaveBeenCalledWith({
       data: expect.objectContaining({
         accounts: [{ name: 'a' }]
-      }),
-      skip_default_group_bind: true
+      })
     })
   })
 
-  it('merges multiple selected JSON files before importing', async () => {
+  it('merges accounts from multiple files without importing per-account proxies', async () => {
     const { adminAPI } = await import('@/api/admin')
     vi.mocked(adminAPI.accounts.importData).mockResolvedValue({
       proxy_created: 0,
@@ -167,10 +166,9 @@ describe('ImportDataModal', () => {
 
     expect(adminAPI.accounts.importData).toHaveBeenCalledWith({
       data: expect.objectContaining({
-        proxies: [{ proxy_key: 'p' }],
+        proxies: [],
         accounts: [{ name: 'a' }, { name: 'b' }]
-      }),
-      skip_default_group_bind: true
+      })
     })
     expect(showSuccess).toHaveBeenCalledWith('admin.accounts.dataImportSuccess')
   })

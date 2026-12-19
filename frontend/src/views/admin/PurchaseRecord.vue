@@ -16,12 +16,12 @@
       </div>
       <div class="space-y-2">
         <div class="flex items-center justify-between gap-3">
-          <label for="purchase-delivery">交付内容</label>
+          <label for="purchase-delivery">卡密</label>
           <b class="text-xs tabular-nums text-primary-600 dark:text-primary-400" aria-live="polite">已识别 {{ quantity }} 份</b>
         </div>
         <textarea id="purchase-delivery" v-model="text" required rows="6" spellcheck="false"
           class="input resize-y font-mono text-sm"
-          :placeholder="kind === 'phone' ? '粘贴接码内容，每行一个' : '粘贴发货原文，每行一份，自动跳过说明和空行'" />
+          :placeholder="kind === 'phone' ? '粘贴接码卡密，每行一份' : '粘贴卡密，每行一份，自动跳过说明和空行'" />
         <p class="text-xs text-gray-500">{{ formatHint }}</p>
         <p v-if="invalidLines.length" class="text-xs text-amber-700 dark:text-amber-400">
           第 {{ invalidLines.slice(0, 6).join('、') }}{{ invalidLines.length > 6 ? ' 等' : '' }} 行格式不符，不会入库
@@ -64,7 +64,7 @@ const text = ref('')
 const amount = ref('')
 const currency = offer?.currency || 'CNY'
 const formatHint = computed(() => kind.value === 'phone'
-  ? '一行一个码，空行跳过。有「卡密内容」标题时，从下一行开始。'
+  ? '自动跳过空行。如有「卡密内容」标题，从下一行开始识别。'
   : '仅识别 a----b----c 格式，三段均不能为空')
 const parsed = computed(() => parseDelivery(text.value, kind.value))
 const items = computed(() => parsed.value.items)
@@ -87,7 +87,7 @@ async function save() {
   problem.value = ''
   try {
     const paid = minor(amount.value)
-    if (!quantity.value) throw new Error('未识别到有效交付内容。' + formatHint.value)
+    if (!quantity.value) throw new Error('未识别到有效卡密。' + formatHint.value)
     if (quantity.value > 10000)
       throw new Error('每批请登记 1 至 10000 份')
     const seen = new Map<string, number>()

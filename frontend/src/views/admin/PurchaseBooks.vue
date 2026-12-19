@@ -43,7 +43,7 @@
     <p v-if="!books && !error">读取中…</p>
     <template v-if="books">
       <template v-if="inTrash">
-        <p class="text-xs text-gray-500">已删除的采购暂不计入库存、支出和商家统计。恢复后保留原来的交付内容和登记时间。</p>
+        <p class="text-xs text-gray-500">已删除的采购暂不计入库存、支出和商家统计。恢复后保留原卡密和登记时间。</p>
         <article v-for="o in deletedOrders" :key="o.id" class="card flex flex-wrap items-center gap-4 p-4">
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-3">
@@ -156,7 +156,7 @@
                       {{ startingLogin === s.id ? '提交中…' : '登录' }}
                     </button>
                     <button v-if="s.product === 'phone' && s.state === 'ready'" @click="edit = { action: 'consume', stock: s }">登记消耗</button>
-                    <button v-if="books.delivery_units?.[s.id]" @click="viewItem(s.id)">查看交付</button>
+                    <button v-if="books.delivery_units?.[s.id]" @click="viewItem(s.id)">查看卡密</button>
                     <a v-if="job" :href="'/operations?job=' + job.id" target="_blank" rel="noopener"
                       class="text-primary-600 hover:underline dark:text-primary-400">日志</a>
                     <button :aria-expanded="expanded === s.id" @click="expanded = expanded === s.id ? undefined : s.id">{{ expanded === s.id ? '收起' : '更多' }}</button>
@@ -193,7 +193,7 @@
                         </template>
                         <template v-else-if="h.state === 'used'">
                           <button v-if="reviewsByHold.get(h.id)?.[0].delivery !== 'received' || !reviewsByHold.get(h.id)?.[0].service_ref"
-                            @click="edit = { action: 'review_phone', job: j, hold: h }">补记交付</button>
+                            @click="edit = { action: 'review_phone', job: j, hold: h }">补记卡密状态</button>
                         </template>
                         <details v-if="reviewsByHold.get(h.id)?.length" class="mt-1 text-xs text-gray-500">
                           <summary class="cursor-pointer">{{ phoneDelivery[reviewsByHold.get(h.id)![0].delivery] }} · {{ reviewsByHold.get(h.id)?.length }} 次核对</summary>
@@ -244,7 +244,7 @@
         · {{ money(removeTarget.paid, removeTarget.currency) }}
       </p>
       <p class="mt-3 text-sm leading-6 text-gray-500 dark:text-gray-400">
-        将永久删除本笔库存、交付内容和实付记录，无法撤销。
+        将永久删除本笔库存、卡密和实付记录，无法撤销。
         已添加的账号和其他采购会保留。
       </p>
       <template #footer>
@@ -252,11 +252,11 @@
         <button class="btn btn-danger" :disabled="deleting" @click="changePurchase('purge_purchase', removeTarget)">{{ deleting ? '删除中…' : '确认彻底删除' }}</button>
       </template>
     </BaseDialog>
-    <BaseDialog v-if="delivery" show :title="'库存 #' + delivery.id + ' · 交付内容'" @close="delivery = undefined">
+    <BaseDialog v-if="delivery" show :title="'库存 #' + delivery.id + ' · 卡密'" @close="delivery = undefined">
       <pre class="whitespace-pre-wrap break-all rounded-xl bg-gray-50 p-4 text-sm dark:bg-dark-800">{{ delivery.content }}</pre>
       <template #footer>
         <button class="btn btn-secondary" @click="delivery = undefined">关闭</button>
-        <button class="btn btn-primary" @click="copyToClipboard(delivery.content)">复制</button>
+        <button class="btn btn-primary" @click="copyToClipboard(delivery.content)">复制卡密</button>
       </template>
     </BaseDialog>
     <BaseDialog v-if="materialsOpen" show title="补充登录资料" @close="closeMaterials">
@@ -423,7 +423,7 @@ async function viewItem(id: number) {
   try {
     delivery.value = { id, content: await bookAPI.delivery(id) }
   } catch (e) {
-    app.showError((e as Error).message || '无法读取交付内容')
+    app.showError((e as Error).message || '无法读取卡密')
   }
 }
 async function recorded(id: number) {

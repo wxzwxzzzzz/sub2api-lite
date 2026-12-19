@@ -15,7 +15,7 @@
       </label>
       <template v-if="action === 'deliver'">
         <p v-if="receipt?.delivered != null" class="col-span-2 text-xs text-gray-500">
-          回执累计交付 {{ receipt.delivered }} 份，已入库 {{ order?.delivered }} 份。请核对本次新增数量。
+          回执显示已发卡密 {{ receipt.delivered }} 份，已入库 {{ order?.delivered }} 份。请核对本次新增数量。
         </p>
         <label class="col-span-2"
           >库存标识（选填）<textarea
@@ -55,12 +55,12 @@
             : action === 'release_phone'
               ? '确认未扣费后释放预留。已过期或作废的接码不会重新入库。'
               : action === 'review_phone'
-                ? '已扣费。本次只补记交付情况，保留原记录，库存和费用不变。'
+                ? '已扣费。本次只补记卡密状态，保留原记录，库存和费用不变。'
                 : '结果未知期间保留占用，跳过或完成任务后仍需核对。'
         }}
       </p>
       <template v-if="edit.hold">
-        <label>实际交付<select v-model="deliveryResult" class="input">
+        <label>卡密状态<select v-model="deliveryResult" class="input">
           <option v-for="(value, key) in phoneDelivery" :key="key" :value="key"
             :disabled="lastReview?.delivery === 'received' ? key !== 'received' : key === 'unknown' && !!lastReview && lastReview.delivery !== 'unknown'">{{ value }}</option>
         </select></label>
@@ -74,7 +74,7 @@
           按服务流水填写实际扣费时间，可以早于上次核对。留空时按本次登记时间记录。
         </p>
         <p v-if="action === 'spent_phone' && ['missing', 'expired'].includes(deliveryResult)"
-          class="col-span-2 text-xs text-amber-600">将登记已扣费，交付异常单独保留，便于向服务方核对。</p>
+          class="col-span-2 text-xs text-amber-600">将记录本次扣费，卡密异常单独保留，便于向服务方核对。</p>
       </template>
       <label v-if="action === 'bind' || action === 'consume' || action === 'rebind'" class="col-span-2"
         >关联账号<select v-model="accountId" class="input" required>

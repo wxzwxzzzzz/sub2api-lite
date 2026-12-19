@@ -126,7 +126,7 @@ describe('商家七日表现', () => {
     expect(charges.allocated.size).toBe(0)
     expect(charges.unassigned.get('CNY')?.amount).toBe(135)
   })
-  it('第七天区分过期和延迟交付，晚到的启用不会改写当日库存', () => {
+  it('第七天区分过期和卡密延迟发放，晚到的启用不会改写当日库存', () => {
     const { b } = sample()
     b.stock[0].used_at = day(11)
     b.stock[1].used_at = day(12)

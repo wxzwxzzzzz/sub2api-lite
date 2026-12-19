@@ -20,7 +20,7 @@
         </div>
         <div class="flex flex-wrap gap-x-5 gap-y-2 border-t pt-3 text-xs dark:border-dark-700">
           <span>购入满 7 天 {{ r.mature }} 份 · 当时已启用 {{ r.activated }} / 在库 {{ r.stored }}
-            / 未交付 {{ r.undelivered }} / 已失效 {{ r.inactive }}</span>
+            / 未收到卡密 {{ r.undelivered }} / 已失效 {{ r.inactive }}</span>
           <span
             >启用满 7 天 {{ r.week.length }} 个 · 正常 {{ r.healthy }} / 异常 {{ r.abnormal }} / 未知
             {{ r.week.length - r.healthy - r.abnormal - r.pending }}<template v-if="r.pending"> / 待采样 {{ r.pending }}</template></span
