@@ -119,7 +119,7 @@ func (s *OpenAIGatewayService) openAIStickyLegacyTTL(ttl time.Duration) time.Dur
 	return legacyTTL
 }
 
-func (s *OpenAIGatewayService) getStickySessionAccountID(ctx context.Context, groupID *int64, sessionHash string) (int64, error) {
+func (s *OpenAIGatewayService) getStickySessionAccountID(ctx context.Context, groupID *int64, sessionHash string) (id int64, readErr error) {
 	if s == nil || s.cache == nil {
 		return 0, nil
 	}
@@ -127,6 +127,11 @@ func (s *OpenAIGatewayService) getStickySessionAccountID(ctx context.Context, gr
 	primaryKey := s.openAISessionCacheKey(sessionHash)
 	if primaryKey == "" {
 		return 0, nil
+	}
+	if pending := pendingOpenAIBinding(ctx, sessionHash); pending != nil {
+		// Only the first lookup may authorize replacing a previous owner.
+		// A retry might already see another request's successful binding.
+		defer func() { pending.previous.CompareAndSwap(-1, id) }()
 	}
 
 	accountID, err := s.cache.GetSessionAccountID(ctx, derefGroupID(groupID), primaryKey)
@@ -152,7 +157,7 @@ func (s *OpenAIGatewayService) getStickySessionAccountID(ctx context.Context, gr
 }
 
 func (s *OpenAIGatewayService) setStickySessionAccountID(ctx context.Context, groupID *int64, sessionHash string, accountID int64, ttl time.Duration) error {
-	if s == nil || s.cache == nil || accountID <= 0 {
+	if s == nil || s.cache == nil || accountID <= 0 || pendingOpenAIBinding(ctx, sessionHash) != nil {
 		return nil
 	}
 	primaryKey := s.openAISessionCacheKey(sessionHash)
@@ -179,7 +184,7 @@ func (s *OpenAIGatewayService) setStickySessionAccountID(ctx context.Context, gr
 }
 
 func (s *OpenAIGatewayService) refreshStickySessionTTL(ctx context.Context, groupID *int64, sessionHash string, ttl time.Duration) error {
-	if s == nil || s.cache == nil {
+	if s == nil || s.cache == nil || pendingOpenAIBinding(ctx, sessionHash) != nil {
 		return nil
 	}
 	primaryKey := s.openAISessionCacheKey(sessionHash)
@@ -200,7 +205,7 @@ func (s *OpenAIGatewayService) refreshStickySessionTTL(ctx context.Context, grou
 }
 
 func (s *OpenAIGatewayService) deleteStickySessionAccountID(ctx context.Context, groupID *int64, sessionHash string) error {
-	if s == nil || s.cache == nil {
+	if s == nil || s.cache == nil || pendingOpenAIBinding(ctx, sessionHash) != nil {
 		return nil
 	}
 	primaryKey := s.openAISessionCacheKey(sessionHash)
