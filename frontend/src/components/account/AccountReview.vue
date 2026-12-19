@@ -21,10 +21,11 @@
         <div class="space-y-1 text-xs">
           <div v-if="!data.sources?.length" class="text-gray-500">未关联采购来源 · 成本未记录</div>
           <div v-for="s in data.sources" :key="s.id" class="flex flex-wrap items-center gap-3">
+            <MerchantName :shop="s.shop" :merchant="s.merchant" inline />
             <RouterLink
               class="text-primary-600 hover:underline"
               :to="{ path: '/admin/procurement', query: { view: 'orders', order: s.order_id } }"
-              >{{ s.shop }} · {{ names[s.product] }} #{{ s.order_id }}</RouterLink
+              >{{ names[s.product] }} #{{ s.order_id }}</RouterLink
             >
             <span>{{ s.merchant_order }}</span
             ><span>购入 {{ dateTime(s.paid_at) }}</span
@@ -181,6 +182,8 @@
 import { computed, ref, watch, onUnmounted } from 'vue'
 import AccessSnapshot from './AccessSnapshot.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import MerchantName from '@/components/common/MerchantName.vue'
+import type { ProcurementMerchant } from '@/api/workspace'
 import { apiClient } from '@/api/client'
 import { money, names, dateTime, type Stock } from '@/api/purchaseBook'
 
@@ -218,7 +221,7 @@ type Sample = {
 }
 interface Review {
   access?: import('@/api/admin/accountAudio').AccessSnapshot
-  sources: (Stock & { merchant_order: string })[]
+  sources: (Stock & { merchant_order: string; merchant?: ProcurementMerchant | null })[]
   id: number | null
   prior: string | null
   prior_verdict: string

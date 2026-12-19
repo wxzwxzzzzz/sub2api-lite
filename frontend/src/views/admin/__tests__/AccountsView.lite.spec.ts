@@ -500,13 +500,16 @@ describe('Lite account cards', () => {
     const stock = {
       id: 91, order_id: 8, job_id: 11, name: '首次登录二验', email: 'new@example.invalid',
       category: 'verification', snapshot: { confirmed_at: '2026-12-19T00:00:00Z', source: 'login', reason: 'email_verification_required' },
-      shop: '测试', paid_at: null, cost: 100, phone_cost: 0, total_cost: 100, currency: 'CNY'
+      shop: '测试', paid_at: null, cost: 100, phone_cost: 0, total_cost: 100, currency: 'CNY',
+      merchant: { platform: '16688', sourceId: '16688-s123', names: ['测试', '新店'], current: '新店' }
     }
     audioApi.overviewWithAccessStock.mockResolvedValue({ rows: {}, access_stock: [stock, { ...stock, id: 92, category: 'deleted' }] })
     const view = mountView()
     await flushPromises()
     await view.get('[data-testid="category-verification"]').trigger('click')
     await flushPromises()
+    expect(view.get('[data-testid="access-stock"] a[target="_blank"]').text()).toContain('现名 新店')
+    expect(view.get('[data-testid="access-stock"] a[href="/admin/auto-login?order=8"]').text()).toContain('采购 #8')
     await view.get('[data-testid="stock-login"]').trigger('click')
     const dialog = view.getComponent(AccountLoginDialog)
     expect(dialog.props()).toMatchObject({ account: { id: 0, name: stock.name }, unit: 91 })

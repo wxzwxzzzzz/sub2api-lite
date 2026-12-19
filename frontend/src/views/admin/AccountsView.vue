@@ -200,7 +200,10 @@
             <button v-if="row.category === 'verification'" class="btn btn-secondary text-xs" data-testid="stock-login"
               @click="stockLogin = row">重新登录</button>
             <div class="flex items-center justify-between gap-2 border-t pt-2 text-xs dark:border-dark-700">
-              <a class="truncate text-primary-600 hover:underline" :href="'/admin/auto-login?order=' + row.order_id">{{ row.shop }} · 采购 #{{ row.order_id }}</a>
+              <div class="min-w-0">
+                <MerchantName :shop="row.shop" :merchant="row.merchant" inline />
+                · <a class="whitespace-nowrap text-primary-600 hover:underline" :href="'/admin/auto-login?order=' + row.order_id">采购 #{{ row.order_id }}</a>
+              </div>
               <strong class="shrink-0" :title="'购号 ' + money(row.cost, row.currency) + ' ＋ 接码 ' + money(row.phone_cost, row.currency)">合计 {{ money(row.total_cost, row.currency) }}</strong>
             </div>
             <p v-if="row.paid_at" class="text-xs text-gray-500">购入 {{ formatDateTime(row.paid_at) }}</p>
@@ -301,6 +304,8 @@ import AccountPriorityCell from '@/components/account/AccountPriorityCell.vue'
 import { canSetTraining, trainingStatusKey } from '@/utils/trainingSharing'
 import AccountCard from '@/components/account/AccountCard.vue'
 import AccessSnapshot from '@/components/account/AccessSnapshot.vue'
+import MerchantName from '@/components/common/MerchantName.vue'
+import { merchantTerms } from '@/utils/merchant'
 import { money } from '@/api/purchaseBook'
 import RemovedAccounts from '@/components/account/RemovedAccounts.vue'
 import AccountReview from '@/components/account/AccountReview.vue'
@@ -801,7 +806,7 @@ const overview = ref<OverviewRows>({})
 const accessStock = ref<AccessInventory[]>([])
 const matchingAccessStock = computed(() => {
   const match = nameMatcher(params.search || '')
-  return accessStock.value.filter(s => match(s.name, s.email))
+  return accessStock.value.filter(s => match(s.name, s.email, ...merchantTerms(s.shop, s.merchant)))
 })
 const stockIssueCount = (key: string) => matchingAccessStock.value.filter(s => s.category === key).length
 const visibleAccessStock = computed(() => matchingAccessStock.value.filter(s => s.category === params.status))

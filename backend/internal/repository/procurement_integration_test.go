@@ -47,10 +47,24 @@ func TestProcurementMerchantNameBackfill(t *testing.T) {
 	require.Empty(t, shops)
 	shops, err = procurementMerchants(ctx, tx, "16688-s70001")
 	require.NoError(t, err)
-	require.Equal(t, []service.ProcurementMerchant{
+	require.ElementsMatch(t, []service.ProcurementMerchant{
 		{Platform: "manual", SourceID: "16688-s70001", MerchantNameHistory: service.MerchantNameHistory{Names: []string{"手工名称"}, Current: "手工名称"}},
 		{Platform: "16688", SourceID: "16688-s70001", MerchantNameHistory: service.MerchantNameHistory{Names: []string{"旧店"}, Current: "旧店"}},
 	}, shops)
+
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO procurement_storefronts VALUES ('16688-s70001', 'https://www.16688.store/shop/renamed', now());
+		INSERT INTO procurement_merchant_names VALUES ('16688-s70001', '现店', now()+interval '1 hour', now()+interval '1 hour');`)
+	require.NoError(t, err)
+	// Only an unambiguous legacy ID inherits the live listing. The original
+	// order text, conflicting goods and manual lookalike remain independent.
+	var profiles string
+	require.NoError(t, tx.QueryRowContext(ctx, `
+		SELECT jsonb_object_agg(o.shop, jsonb_build_array(p.profile->>'sourceId',p.profile->>'current',p.profile->>'shopUrl'))::text
+		FROM lite_orders o JOIN procurement_ledger_merchants p ON p.merchant_id=o.merchant_id
+		WHERE o.shop IN ('旧店','归属不明','手工名称')`).Scan(&profiles))
+	require.JSONEq(t, `{"旧店":["16688-s70001","现店","https://www.16688.store/shop/renamed"],
+		"归属不明":["16688-conflict","归属不明",null],"手工名称":["16688-s70001","手工名称",null]}`, profiles)
 }
 
 func TestProcurementMerchantDirectory(t *testing.T) {
@@ -130,27 +144,30 @@ func TestProcurementMerchantNameHistory(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM procurement_prices WHERE merchant IN ($1,$2)", a, b)
 		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM procurement_merchant_names WHERE source_id IN ($1,$2)", a, b)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM procurement_storefronts WHERE source_id IN ($1,$2)", a, b)
 	})
 	start := time.Now().UTC().Truncate(time.Second)
 	record := func(product string, tick int, quotes ...service.PriceQuote) {
 		require.NoError(t, r.RecordQuotes(ctx, product, 0, start.Add(time.Duration(tick)*time.Minute), 10, quotes))
 	}
-	old := service.PriceQuote{Merchant: a, StoreName: "初名", URL: "https://example.org/old"}
+	old := service.PriceQuote{Merchant: a, StoreName: "初名", URL: "https://example.org/old", ShopURL: "https://example.org/shop/old"}
 	record("chatgpt-plus", 0, old, old, service.PriceQuote{Merchant: b, StoreName: "初名"})
-	record("openai-phone-verification", 1, service.PriceQuote{Merchant: a, StoreName: "新名"})
+	record("openai-phone-verification", 1, service.PriceQuote{Merchant: a, StoreName: "新名", ShopURL: "https://example.org/shop/new"})
 	record("chatgpt-plus", 2, service.PriceQuote{Merchant: a, StoreName: "第三名"})
 	names, err := r.MerchantNames(ctx, []string{a})
 	require.NoError(t, err)
 	require.Equal(t, map[string]service.MerchantNameHistory{
-		a: {Names: []string{"初名", "新名", "第三名"}, Current: "第三名"},
+		a: {Names: []string{"初名", "新名", "第三名"}, Current: "第三名", ShopURL: "https://example.org/shop/new"},
 	}, names)
 
 	record("chatgpt-plus", 4, old)
-	record("chatgpt-plus", 3, service.PriceQuote{Merchant: a, StoreName: "第三名"})
+	record("chatgpt-plus", 3, service.PriceQuote{Merchant: a, StoreName: "第三名", ShopURL: "https://example.org/shop/late"})
 	record("chatgpt-plus", 5, service.PriceQuote{Merchant: a, URL: old.URL})
+	record("chatgpt-plus", 6, service.PriceQuote{Merchant: a, ShopURL: "https://example.org/shop/conflict1"},
+		service.PriceQuote{Merchant: a, ShopURL: "https://example.org/shop/conflict2"})
 	names, err = r.MerchantNames(ctx, []string{a, b, a})
 	require.NoError(t, err)
-	require.Equal(t, service.MerchantNameHistory{Names: []string{"初名", "新名", "第三名"}, Current: "初名"}, names[a])
+	require.Equal(t, service.MerchantNameHistory{Names: []string{"初名", "新名", "第三名"}, Current: "初名", ShopURL: old.ShopURL}, names[a])
 	require.Equal(t, service.MerchantNameHistory{Names: []string{"初名"}, Current: "初名"}, names[b])
 	var count int
 	require.NoError(t, integrationDB.QueryRowContext(ctx, "SELECT count(*) FROM procurement_prices WHERE merchant IN ($1,$2)", a, b).Scan(&count))

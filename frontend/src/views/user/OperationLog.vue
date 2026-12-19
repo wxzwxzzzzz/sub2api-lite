@@ -60,7 +60,12 @@
                   <div v-if="row.local && Object.keys(row.local).length" class="mt-3 rounded-lg bg-white px-3 py-2 dark:bg-dark-900">
                     <p class="text-gray-500">当前关联资料 · 仅本机查看，复制和导出时省略</p>
                     <div class="mt-1 flex flex-wrap gap-x-5 gap-y-1">
-                      <span v-for="(value, key) in row.local" :key="key" class="select-all break-all">{{ fieldLabels[key] || key }}&emsp;{{ value }}</span>
+                      <template v-for="(value, key) in row.local" :key="key">
+                        <span v-if="typeof value === 'string'" class="select-all break-all">
+                          {{ fieldLabels[key] || key }}&emsp;<MerchantName v-if="key === 'shop'" :shop="value" :merchant="row.local.merchant" inline />
+                          <template v-else>{{ value }}</template>
+                        </span>
+                      </template>
                     </div>
                   </div>
                   <dl class="mt-3 flex flex-wrap gap-x-6 gap-y-2">
@@ -88,6 +93,7 @@ import { dateRange, rangeBounds, shortPresets } from '@/utils/dateRange'
 import { onMounted, onScopeDispose, reactive, ref, shallowRef } from 'vue'
 import { apiClient } from '@/api/client'
 import { download } from '@/api/purchaseBook'
+import MerchantName from '@/components/common/MerchantName.vue'
 import { diagnosticRow, labels, outcomes, scopes, fieldLabels, displayValue, summary, type OperationEntry } from './operationLog'
 
 const defaults = { trace: '', scope: '', outcome: '', account: '', order: '', job: '' }

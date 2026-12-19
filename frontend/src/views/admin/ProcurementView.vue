@@ -31,7 +31,8 @@
 import { computed, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
-import type { ProcurementProduct, ProcurementOffer } from '@/api/workspace'
+import type { ProcurementProduct } from '@/api/workspace'
+import type { ShopOffer } from './procurement'
 import { purchaseDestination } from './purchaseDelivery'
 import PurchaseBooks from './PurchaseBooks.vue'
 import WriteRecovery from './WriteRecovery.vue'
@@ -40,7 +41,7 @@ import Icon from '@/components/icons/Icon.vue'
 import ProcurementOffers from './ProcurementOffers.vue'
 import PurchaseRecord from './PurchaseRecord.vue'
 
-const selected = shallowRef<ProcurementOffer>()
+const selected = shallowRef<ShopOffer>()
 
 const { t } = useI18n()
 const route = useRoute()

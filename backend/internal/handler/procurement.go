@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -252,6 +253,27 @@ func (f *procurementFeed) load(ctx context.Context, product string, offset int, 
 	return page.(*procurementPage), nil
 }
 
+// Only the catalog's public shop link belongs to the merchant. A product URL
+// identifies a single listing and must never stand in for a missing homepage.
+func procurementShopURL(o procurementOffer) string {
+	link := strings.TrimSpace(o.ShopURL)
+	if o.SourceID == "" || strings.HasPrefix(o.SourceID, "unconfirmed-") || link == "" || len(link) > 2048 {
+		return ""
+	}
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.Contains(link, "\\") {
+		return ""
+	}
+	path := strings.ToLower(u.Path)
+	if strings.HasPrefix(path, "/goods/") || strings.HasPrefix(path, "/item/") {
+		return ""
+	}
+	if product, err := url.Parse(o.URL); err == nil && strings.EqualFold(u.Host, product.Host) && u.Path == product.Path {
+		return ""
+	}
+	return link
+}
+
 func (f *procurementFeed) record(ctx context.Context, product string, offset int, page *procurementPage) error {
 	if f.history == nil {
 		return nil
@@ -266,7 +288,8 @@ func (f *procurementFeed) record(ctx context.Context, product string, offset int
 			merchant = o.URL
 			storeName = ""
 		}
-		if o.URL == "" && storeName == "" {
+		shopURL := procurementShopURL(o)
+		if o.URL == "" && storeName == "" && shopURL == "" {
 			continue
 		}
 		if o.StockCount != nil && *o.StockCount < 0 {
@@ -277,7 +300,7 @@ func (f *procurementFeed) record(ctx context.Context, product string, offset int
 		if o.MinOrderQuantity != nil && o.StockCount != nil && *o.StockCount < *o.MinOrderQuantity {
 			available = false
 		}
-		quotes = append(quotes, service.PriceQuote{URL: o.URL, Merchant: merchant, StoreName: storeName, Price: o.Price,
+		quotes = append(quotes, service.PriceQuote{URL: o.URL, ShopURL: shopURL, Merchant: merchant, StoreName: storeName, Price: o.Price,
 			Currency: o.Currency, Stock: o.StockCount, Available: available})
 	}
 	if len(quotes) == 0 {

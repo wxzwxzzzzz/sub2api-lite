@@ -17,7 +17,9 @@ const first = { data: { rows: [row], uncertain: 4, truncated: true } }
 describe('降智与正常时段对照', () => {
   beforeEach(() => {
     get.mockReset()
-    get.mockResolvedValueOnce({ data: { accounts: [], orders: [] } }).mockResolvedValueOnce(first)
+    get.mockResolvedValueOnce({ data: { accounts: [], orders: [{ id: 4, product: 'account', shop: '甲店', merchant_id: 8 }],
+      merchants: { 8: { platform: '16688', sourceId: '16688-s123', names: ['甲店', '新店'], current: '新店' } }
+    } }).mockResolvedValueOnce(first)
   })
   afterEach(() => window.history.replaceState({}, '', '/'))
   it('商家入口带入来源，打开正常样本时使用所选检测编号', async () => {
@@ -25,6 +27,8 @@ describe('降智与正常时段对照', () => {
     const w = mount(DegradationAnalysis)
     await flushPromises()
     expect(get.mock.calls[1][1].params.merchant).toBe(8)
+    expect(w.get('option[value="8"]').text()).toContain('甲店（现名 新店）')
+    expect(w.get('tbody a[href="https://www.16688.com.cn/shop/S123"]').text()).toContain('现名 新店')
     await w.get('tbody button').trigger('click')
     expect(w.get('[data-test="event"]').text()).toBe('33')
     w.unmount()

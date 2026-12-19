@@ -3,7 +3,7 @@
     <form id="purchase-record" autocomplete="off" class="space-y-4 text-sm" @submit.prevent="save">
       <div v-if="offer" class="space-y-1.5 rounded-xl bg-gray-50 p-3 dark:bg-dark-800">
         <div class="flex items-center gap-2">
-          <b>{{ shop }}</b>
+          <MerchantName class="font-semibold" :shop="shop" :merchant="offer.merchant" />
           <span class="text-xs text-gray-500">{{ names[kind] }}</span>
         </div>
         <p class="break-words text-xs leading-5 text-gray-500">{{ offer.sourceTitle }}</p>
@@ -49,12 +49,14 @@
 import { computed, ref, shallowRef } from 'vue'
 import { parseDelivery } from './purchaseDelivery'
 import PurchaseMerchantInput from './PurchaseMerchantInput.vue'
+import MerchantName from '@/components/common/MerchantName.vue'
+import type { ShopOffer } from './procurement'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { bookAPI, minor, money, names, type Product } from '@/api/purchaseBook'
-import type { ProcurementMerchant, ProcurementOffer, ProcurementProduct } from '@/api/workspace'
+import type { ProcurementMerchant, ProcurementProduct } from '@/api/workspace'
 
 const props = defineProps<{
-  offer?: ProcurementOffer
+  offer?: ShopOffer
   product?: ProcurementProduct
 }>()
 const emit = defineEmits<{ close: []; saved: [id: number] }>()

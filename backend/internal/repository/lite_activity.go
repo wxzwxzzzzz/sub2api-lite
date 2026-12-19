@@ -39,7 +39,7 @@ func (r *personalRepository) ListActivity(ctx context.Context, q service.LiteAct
  SELECT coalesce(jsonb_agg(to_jsonb(t) || jsonb_build_object('local',jsonb_strip_nulls(jsonb_build_object(
     'account_name',coalesce(nullif(ac.name,''),removed.name),
     'email',coalesce(nullif(ac.credentials->>'email',''),nullif(ac.extra->>'email_address',''),nullif(ac.extra->>'email',''),removed.email),
-    'shop',o.shop,'merchant_order',o.merchant_order,'transaction_no',cash.transaction_no,
+    'shop',o.shop,'merchant',m.profile,'merchant_order',o.merchant_order,'transaction_no',cash.transaction_no,
     'service_ref',pr.service_ref,'unit_label',nullif(u.label,''))))
     ORDER BY t.occurred_at DESC,t.id DESC),'[]') FROM (
  SELECT * FROM lite_activity_feed
@@ -57,6 +57,7 @@ func (r *personalRepository) ListActivity(ctx context.Context, q service.LiteAct
  LEFT JOIN lite_entitlements h ON h.id=(t.info->>'hold_id')::bigint
  LEFT JOIN lite_units u ON u.id=coalesce((t.info->>'unit_id')::bigint,h.unit_id,j.unit_id)
  LEFT JOIN lite_orders o ON o.id=coalesce(t.order_id,u.order_id)
+ LEFT JOIN procurement_ledger_merchants m ON m.merchant_id=o.merchant_id
  LEFT JOIN lite_cash cash ON cash.order_id=o.id AND
     (t.info->>'cash_id' IS NULL OR cash.id=(t.info->>'cash_id')::bigint)`, q.Scope, q.Trace, q.Outcome, q.AccountID, q.OrderID, q.JobID, q.From, q.To, q.Before, q.BeforeID).Scan(&result)
 	return result, err

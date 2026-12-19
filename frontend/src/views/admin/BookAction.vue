@@ -2,7 +2,8 @@
   <BaseDialog :show="true" :title="names[action]" @close="close">
     <form class="book-form grid grid-cols-2 gap-4 text-sm" @submit.prevent="submit">
       <div v-if="order || edit.stock" class="col-span-2 rounded-lg bg-gray-50 p-3 dark:bg-dark-800">
-        <b>{{ shop }}</b> · {{ names[product] }} {{ order ? ' · 批次 #' + order.id : '' }}
+        <b><MerchantName :shop="order?.shop || stock?.shop || ''" :merchant="merchant" inline /></b>
+        · {{ names[product] }} {{ order ? ' · 批次 #' + order.id : '' }}
         <p v-if="order" class="mt-1 break-words text-xs text-gray-500">{{ title }}</p>
         <p v-if="order" class="mt-1"><template v-if="order.status !== 'recorded'">已入库 {{ order.delivered }}/{{ order.quantity }} · </template>实付 {{ money(order.paid, currency) }}</p>
       </div>
@@ -39,7 +40,7 @@
             :key="s.id"
             :value="s.id"
           >
-            #{{ s.id }} · {{ s.shop }} · {{ s.label || '批次 #' + s.order_id }} ·
+            #{{ s.id }} · {{ merchantLabel(s.shop, books?.merchants?.[s.merchant_id]) }} · {{ s.label || '批次 #' + s.order_id }} ·
             {{ money(s.cost, s.currency) }}
           </option>
         </select>
@@ -103,6 +104,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import MerchantName from '@/components/common/MerchantName.vue'
+import { merchantLabel } from '@/utils/merchant'
 import { bookAPI, minor, money, names, phoneDelivery, phoneReason, type Books, type Edit } from '@/api/purchaseBook'
 const props = defineProps<{ edit: Edit; books?: Books }>()
 const emit = defineEmits<{ close: []; saved: [id: number] }>()
@@ -117,7 +120,7 @@ const reviewReason = ref(action === 'review_phone' ? 'manual_review' : lastRevie
 const deliveryResult = ref(lastReview?.delivery ?? 'unknown')
 const unchangedReview = computed(() => action === 'review_phone' && deliveryResult.value === lastReview?.delivery &&
   serviceRef.value === (lastReview?.service_ref || '') && reviewReason.value === lastReview?.reason)
-const shop = order?.shop || ''
+const merchant = computed(() => props.books?.merchants?.[order?.merchant_id ?? stock?.merchant_id ?? 0])
 const title = order?.title || ''
 const product = order?.product ?? stock?.product ?? 'account'
 const currency = order?.currency || 'CNY'

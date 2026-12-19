@@ -28,8 +28,17 @@ func (r *personalRepository) RecordQuotes(ctx context.Context, product string, o
 		return err
 	}
 	_, err = r.db.ExecContext(ctx, `WITH quotes AS (
-        SELECT * FROM jsonb_to_recordset($5::jsonb) AS q(url text, merchant text, store_name text,
+        SELECT * FROM jsonb_to_recordset($5::jsonb) AS q(url text, shop_url text, merchant text, store_name text,
             price numeric, currency text, stock integer, available boolean)
+    ), storefronts AS (
+        INSERT INTO procurement_storefronts (source_id, shop_url, observed_at)
+        SELECT merchant, min(shop_url), $3::timestamptz FROM quotes
+        WHERE shop_url <> '' AND merchant <> '' AND octet_length(merchant) <= 2048
+        GROUP BY merchant HAVING count(DISTINCT shop_url) = 1
+        ORDER BY merchant
+        ON CONFLICT (source_id) DO UPDATE SET
+            shop_url = excluded.shop_url, observed_at = excluded.observed_at
+        WHERE excluded.observed_at > procurement_storefronts.observed_at
     ), names AS (
         INSERT INTO procurement_merchant_names (source_id, name, first_seen_at, last_seen_at)
         SELECT DISTINCT merchant, store_name, $3::timestamptz, $3 FROM quotes
@@ -49,10 +58,8 @@ func (r *personalRepository) RecordQuotes(ctx context.Context, product string, o
 }
 
 func (r *personalRepository) MerchantNames(ctx context.Context, sourceIDs []string) (map[string]service.MerchantNameHistory, error) {
-	rows, err := r.db.QueryContext(ctx, `SELECT source_id,
-        array_agg(name ORDER BY first_seen_at, name),
-        (array_agg(name ORDER BY last_seen_at DESC, name))[1]
-        FROM procurement_merchant_names WHERE source_id = ANY($1) GROUP BY source_id`, pq.Array(sourceIDs))
+	rows, err := r.db.QueryContext(ctx, `SELECT source_id, names, current_name, coalesce(shop_url, '')
+        FROM procurement_merchant_directory WHERE source_id = ANY($1) AND platform <> 'manual'`, pq.Array(sourceIDs))
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +68,7 @@ func (r *personalRepository) MerchantNames(ctx context.Context, sourceIDs []stri
 	for rows.Next() {
 		var id string
 		var history service.MerchantNameHistory
-		if err := rows.Scan(&id, pq.Array(&history.Names), &history.Current); err != nil {
+		if err := rows.Scan(&id, pq.Array(&history.Names), &history.Current, &history.ShopURL); err != nil {
 			return nil, err
 		}
 		names[id] = history
@@ -76,37 +83,10 @@ func (r *personalRepository) ProcurementMerchants(ctx context.Context, sourceID 
 }
 
 func procurementMerchants(ctx context.Context, db sqlExecutor, sourceID string) ([]service.ProcurementMerchant, error) {
-	rows, err := db.QueryContext(ctx, `WITH purchases AS (
-        SELECT m.platform, m.external_id AS source_id, btrim(o.shop) AS name,
-            min(o.created_at) AS first_seen, max(o.created_at) AS purchased
-        FROM lite_orders o JOIN lite_merchants m ON m.id = o.merchant_id
-        WHERE ($1 = '' OR m.external_id = $1) AND btrim(o.shop) NOT IN ('', '店铺待核对')
-            AND (m.platform = 'manual' OR (m.external_id NOT LIKE 'unconfirmed-%' AND btrim(o.shop) <> m.external_id))
-            -- Migration 305 moved resolved storefront slugs to their numeric
-            -- IDs. Only unresolved slugs still have their own name history.
-            AND (m.platform <> '16688' OR m.external_id !~ '^16688-[a-z0-9_-]+$'
-                OR m.external_id ~ '^16688-s[0-9]+$'
-                OR EXISTS (SELECT FROM procurement_merchant_names WHERE source_id = m.external_id))
-        GROUP BY m.platform, m.external_id, btrim(o.shop)
-    ), observations AS (
-        SELECT platform, source_id, name, first_seen, purchased, NULL::timestamptz AS quoted
-        FROM purchases
-        UNION ALL
-        SELECT coalesce(m.platform, CASE WHEN n.source_id LIKE '16688-%' THEN '16688'
-                WHEN n.source_id ~ '^(ldxp|nodebits|wzyp)-' THEN 'wzyp' ELSE 'priceai' END),
-            n.source_id, n.name, n.first_seen_at, NULL, n.last_seen_at
-        FROM procurement_merchant_names n
-        LEFT JOIN lite_merchants m ON m.external_id = n.source_id AND m.platform <> 'manual'
-        WHERE ($1 = '' OR n.source_id = $1) AND n.source_id NOT LIKE 'unconfirmed-%' AND n.name <> '店铺待核对'
-    ), names AS (
-        SELECT platform, source_id, name, min(first_seen) AS first_seen,
-            max(purchased) AS purchased, max(quoted) AS quoted
-        FROM observations GROUP BY platform, source_id, name
-    )
-    SELECT platform, source_id, array_agg(name ORDER BY first_seen, name),
-        (array_agg(name ORDER BY quoted DESC NULLS LAST, purchased DESC NULLS LAST, name))[1]
-    FROM names GROUP BY platform, source_id
-    ORDER BY max(purchased) DESC NULLS LAST, max(quoted) DESC NULLS LAST, platform, source_id`, sourceID)
+	rows, err := db.QueryContext(ctx, `SELECT platform, source_id, names, current_name, coalesce(shop_url, '')
+        FROM procurement_merchant_directory
+        WHERE $1 = '' OR source_id = $1
+        ORDER BY purchased DESC NULLS LAST, quoted DESC NULLS LAST, platform, source_id`, sourceID)
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +94,7 @@ func procurementMerchants(ctx context.Context, db sqlExecutor, sourceID string) 
 	merchants := []service.ProcurementMerchant{}
 	for rows.Next() {
 		var m service.ProcurementMerchant
-		if err := rows.Scan(&m.Platform, &m.SourceID, pq.Array(&m.Names), &m.Current); err != nil {
+		if err := rows.Scan(&m.Platform, &m.SourceID, pq.Array(&m.Names), &m.Current, &m.ShopURL); err != nil {
 			return nil, err
 		}
 		merchants = append(merchants, m)

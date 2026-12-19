@@ -189,6 +189,20 @@ func (s *merchantNamesStub) MerchantNames(_ context.Context, ids []string) (map[
 	return s.names, s.err
 }
 
+func TestProcurementShopURL(t *testing.T) {
+	offer := procurementOffer{SourceID: "ldxp-demo", URL: "https://example.org/1"}
+	for _, link := range []string{"", "/shop/id", "http://example.org/shop/1", "javascript:alert(1)",
+		"https://user@example.org/shop/1", "https://example.org/1?ref=shop", "https://example.org/goods/G2",
+		"https://example.org/item/3", "https://example.org\\@other.example/shop/4", "https://example.org/" + strings.Repeat("x", 2048)} {
+		offer.ShopURL = link
+		require.Empty(t, procurementShopURL(offer), link)
+	}
+	offer.ShopURL = " https://pay.ldxp.cn/shop/demo "
+	require.Equal(t, "https://pay.ldxp.cn/shop/demo", procurementShopURL(offer))
+	offer.SourceID = ""
+	require.Empty(t, procurementShopURL(offer))
+}
+
 func TestProcurementMerchantNames(t *testing.T) {
 	t.Setenv("LITE_PRICEAI_PROXY", "")
 	store := &merchantNamesStub{names: map[string]service.MerchantNameHistory{
@@ -197,9 +211,9 @@ func TestProcurementMerchantNames(t *testing.T) {
 	h := NewWorkspaceHandler(nil, store, nil, nil)
 	h.offers.client.Transport = offerTransport(func(*http.Request) (*http.Response, error) {
 		body := `{"offers":[
-			{"sourceId":" shop ","sourceStoreName":" 新名 ","sourceName":"login","url":"https://example.org/1"},
+			{"sourceId":" shop ","sourceStoreName":" 新名 ","sourceName":"login","url":"https://example.org/1","shopUrl":"https://example.org/shop/demo"},
 			{"sourceId":"no-link","sourceStoreName":"无链接"},
-			{"sourceStoreName":"无编号","url":"https://example.org/2"},
+			{"sourceStoreName":"无编号","url":"https://example.org/2","shopUrl":"https://example.org/shop/unknown"},
 			{"sourceId":"no-name","sourceName":"login","url":"https://example.org/3"}
 		],"total":4,"merchantNames":{"shop":{"names":["伪造"]}}}`
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
@@ -219,8 +233,10 @@ func TestProcurementMerchantNames(t *testing.T) {
 	require.Len(t, store.quotes, 4)
 	require.Equal(t, "shop", store.quotes[0].Merchant)
 	require.Equal(t, "新名", store.quotes[0].StoreName)
+	require.Equal(t, "https://example.org/shop/demo", store.quotes[0].ShopURL)
 	require.Equal(t, "无链接", store.quotes[1].StoreName)
 	require.Empty(t, store.quotes[2].StoreName)
+	require.Empty(t, store.quotes[2].ShopURL)
 	require.Empty(t, store.quotes[3].StoreName)
 
 	// The listing is cached, but another product has since seen the original name again.

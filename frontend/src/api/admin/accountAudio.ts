@@ -59,6 +59,7 @@ export interface AccessInventory {
   category: 'deleted' | 'verification'
   snapshot: AccessSnapshot
   shop: string
+  merchant?: import('../workspace').ProcurementMerchant | null
   paid_at: string | null
   cost: number
   phone_cost: number

@@ -62,13 +62,16 @@ describe('操作日志', () => {
     expect(displayValue('job_status', 'skipped')).toBe('已跳过')
   })
   it('仅在展开时显示本机关联资料，导出的历史事件不混入当前资料', async () => {
-    const local = { merchant_order: 'DEMO-ORDER', email: 'demo@example.invalid' }
+    const local = { merchant_order: 'DEMO-ORDER', email: 'demo@example.invalid', shop: '甲店',
+      merchant: { platform: '16688', sourceId: '16688-s123', names: ['甲店', '新店'], current: '新店' } }
     get.mockResolvedValue({ data: [{ ...row, local }] })
     const w = mount(OperationLog)
     await flushPromises()
     expect(w.text()).not.toContain('DEMO-ORDER')
     await w.get('tbody button[aria-expanded]').trigger('click')
     expect(w.text()).toContain('DEMO-ORDER')
+    expect(w.get('a[href="https://www.16688.com.cn/shop/S123"]').text()).toContain('现名 新店')
+    expect(w.text()).not.toContain('sourceId')
     expect(diagnosticRow({ ...row, local })).toEqual(row)
     w.unmount()
   })

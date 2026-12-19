@@ -14,7 +14,7 @@
           >批次<select v-model.number="batch" class="input">
             <option :value="0">全部批次</option>
             <option v-for="o in books?.orders.filter((o) => o.product === 'account')" :key="o.id" :value="o.id">
-              {{ o.shop }} #{{ o.id }}
+              {{ merchantLabel(o.shop, books?.merchants?.[o.merchant_id]) }} #{{ o.id }}
             </option>
           </select></label
         >
@@ -55,19 +55,21 @@
             <button v-if="focus" class="text-primary-600" @click="focus = ''">清除分组 ×</button>
           </div>
           <div v-if="groups.length" class="max-h-64 space-y-2 overflow-auto">
-            <button
-              v-for="g in groups"
-              :key="g.key"
-              class="grid w-full grid-cols-[14rem_1fr_8rem_7rem] items-center gap-4 rounded p-1 text-left hover:bg-gray-50 dark:hover:bg-dark-800"
-              @click="focus = focus === g.key ? '' : g.key"
-            >
-              <span class="truncate" :class="{ 'text-primary-600': focus === g.key }">{{ g.key }}</span>
-              <span class="h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700"
-                ><span class="block h-full rounded-full bg-amber-500" :style="{ width: g.percent + '%' }"></span
-              ></span>
-              <b>{{ g.bad }} / {{ g.total }} · {{ g.percent.toFixed(1) }}%</b
-              ><span class="text-xs text-gray-500">{{ g.total < 20 ? '样本较少' : '' }} {{ g.count }} 个账号</span>
-            </button>
+            <div v-for="g in groups" :key="g.key" class="flex items-center gap-4 rounded p-1 hover:bg-gray-50 dark:hover:bg-dark-800">
+              <div v-if="g.source" class="w-56 shrink-0">
+                <MerchantName :shop="g.source.shop" :merchant="books?.merchants?.[g.source.merchant_id]" />
+                <span class="text-xs text-gray-500"> #{{ g.source.merchant_id }}</span>
+              </div>
+              <button class="flex flex-1 items-center gap-4 text-left" :aria-label="g.key" :aria-pressed="focus === g.key"
+                @click="focus = focus === g.key ? '' : g.key">
+                <span v-if="!g.source" class="w-56 shrink-0 truncate" :class="{ 'text-primary-600': focus === g.key }">{{ g.key }}</span>
+                <span class="h-2 flex-1 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-700">
+                  <span class="block h-full rounded-full bg-amber-500" :class="{ '!bg-primary-500': focus === g.key }" :style="{ width: g.percent + '%' }"></span>
+                </span>
+                <b class="w-32">{{ g.bad }} / {{ g.total }} · {{ g.percent.toFixed(1) }}%</b>
+                <span class="w-28 text-xs text-gray-500">{{ g.total < 20 ? '样本较少' : '' }} {{ g.count }} 个账号</span>
+              </button>
+            </div>
           </div>
           <p v-else class="py-4 text-center text-gray-500">暂无符合条件的可比时段</p>
           <p class="text-xs leading-5 text-gray-500">
@@ -111,7 +113,8 @@
                 <td>{{ dateTime(r.observed_at) }}</td>
                 <td>
                   <button class="text-primary-600 hover:underline" @click="review = r">{{ r.name }}</button> ·
-                  {{ r.shop || '未关联' }}
+                  <MerchantName v-if="r.shop" :shop="r.shop" :merchant="books?.merchants?.[r.merchant_id]" inline />
+                  <template v-else>未关联</template>
                 </td>
                 <td :class="r.verdict === 'degraded' ? 'text-rose-600' : ''">
                   {{
@@ -156,6 +159,8 @@ import { useStorage } from '@vueuse/core'
 import { apiClient } from '@/api/client'
 import { bookAPI, dateTime, type Books } from '@/api/purchaseBook'
 import AccountReview from '@/components/account/AccountReview.vue'
+import MerchantName from '@/components/common/MerchantName.vue'
+import { merchantLabel } from '@/utils/merchant'
 type Row = {
   id: number
   account_id: number
@@ -190,7 +195,8 @@ const selection = computed(() => [period.value.preset, period.value.startDate, p
 const lastQuery = ref('')
 const dirty = computed(() => lastQuery.value !== selection.value)
 let queryVersion = 0
-const shops = computed(() => new Map(books.value?.orders.map((o) => [o.merchant_id, o.shop])))
+const shops = computed(() => new Map(books.value?.orders.map(o =>
+  [o.merchant_id, merchantLabel(o.shop, books.value?.merchants?.[o.merchant_id])])))
 const categories: Record<string, string> = {
   all: '全部',
   paired: '相邻自动检测',
@@ -239,7 +245,7 @@ function group(r: Row) {
     case '账号':
       return r.name + ' #' + r.account_id
     case '来源':
-      return r.merchant_id ? r.shop + ' #' + r.merchant_id : '未关联'
+      return r.merchant_id ? (shops.value.get(r.merchant_id) || r.shop) + ' #' + r.merchant_id : '未关联'
     case '模型':
       return r.model || '未知'
     case '时段':
@@ -274,6 +280,7 @@ const groups = computed(() => {
     const bad = items.filter(transition).length
     return {
       key,
+      source: dimension.value === '来源' && items[0].merchant_id ? items[0] : undefined,
       bad,
       total: items.length,
       count: new Set(items.map((i) => i.account_id)).size,

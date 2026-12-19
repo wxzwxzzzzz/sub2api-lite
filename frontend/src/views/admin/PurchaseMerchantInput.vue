@@ -17,6 +17,8 @@
       <template v-if="linked">
         <span class="text-primary-700 dark:text-primary-400">{{ picked ? '已选' : '已匹配' }} {{ source(linked) }}</span>
         <span v-if="linked.current !== text.trim()"> · 现名 {{ linked.current }}</span>
+        <a v-if="homepage" :href="homepage" target="_blank" rel="noopener noreferrer"
+          class="ml-2 text-primary-600 hover:underline dark:text-primary-400">商家主页 ↗</a>
         <button v-if="linked.platform !== 'manual'" type="button" class="ml-2 underline" @click="useText">取消关联</button>
       </template>
       <template v-else-if="failed">名单加载失败，可直接输入商家名称</template>
@@ -51,7 +53,7 @@ import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { workspaceAPI, type ProcurementMerchant } from '@/api/workspace'
 import Icon from '@/components/icons/Icon.vue'
 import { nameMatcher } from '@/utils/nameSearch'
-import { merchantNames } from './procurement'
+import { merchantHomepage, merchantNames } from '@/utils/merchant'
 
 const text = defineModel<string>({ required: true })
 const emit = defineEmits<{ match: [merchant: ProcurementMerchant | undefined] }>()
@@ -81,6 +83,7 @@ const options = computed(() => {
 })
 const expanded = computed(() => open.value && options.value.length > 0)
 const linked = computed(() => picked.value ?? (!manual.value && exact.value.length === 1 ? exact.value[0] : undefined))
+const homepage = computed(() => merchantHomepage(linked.value))
 watch(linked, shop => emit('match', shop))
 
 const query = computed({

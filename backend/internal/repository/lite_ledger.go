@@ -39,7 +39,9 @@ func (r *personalRepository) LookupLiteWrite(ctx context.Context, request, actio
 
 func (r *personalRepository) Books(ctx context.Context) (json.RawMessage, error) {
 	var result json.RawMessage
-	err := r.db.QueryRowContext(ctx, "SELECT lite_book_details()").Scan(&result)
+	err := r.db.QueryRowContext(ctx, `SELECT lite_book_details() || jsonb_build_object(
+        'merchants', coalesce(jsonb_object_agg(merchant_id, profile), '{}'))
+        FROM procurement_ledger_merchants`).Scan(&result)
 	return result, err
 }
 func (r *personalRepository) DeliveryByUnit(ctx context.Context, id int64) (string, error) {

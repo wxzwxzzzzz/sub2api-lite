@@ -20,6 +20,7 @@ type ProcurementPrices interface {
 type MerchantNameHistory struct {
 	Names   []string `json:"names"`
 	Current string   `json:"current"`
+	ShopURL string   `json:"shopUrl,omitempty"`
 }
 
 type ProcurementMerchant struct {
@@ -30,6 +31,7 @@ type ProcurementMerchant struct {
 
 type PriceQuote struct {
 	URL       string   `json:"url"`
+	ShopURL   string   `json:"shop_url,omitempty"`
 	Merchant  string   `json:"merchant"`
 	StoreName string   `json:"store_name,omitempty"`
 	Price     *float64 `json:"price"`

@@ -2,6 +2,7 @@ import type { Books, Order, Stock } from '@/api/purchaseBook'
 import type { OverviewRows } from '@/api/admin/accountAudio'
 import { inventoryJobs, inventoryStatus } from './inventory'
 import { nameMatcher } from '@/utils/nameSearch'
+import { merchantTerms } from '@/utils/merchant'
 
 const day7 = (at: string) => Date.parse(at) + 7 * 86400000
 const key = (v: Order | Stock) => v.merchant_id + '-' + v.currency
@@ -59,7 +60,9 @@ export function merchantQuality(b: Books, search: string, live?: OverviewRows, n
   const owners = new Map(b.accounts.map(a => [a.id, a]))
   const match = nameMatcher(search)
   const jobs = inventoryJobs(b).byUnit
-  return [...group(orders, key)].filter(([, batches]) => batches.some(o => match(o.shop))).map(([k, batches]) => {
+  return [...group(orders, key)].filter(([, batches]) =>
+    batches.some(o => match(...merchantTerms(o.shop, b.merchants?.[o.merchant_id])))
+  ).map(([k, batches]) => {
     const base = batches[0]
     const units = stocks.get(k) ?? []
     const history = sourceCounts(b, units, jobs)

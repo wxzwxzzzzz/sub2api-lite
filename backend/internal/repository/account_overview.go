@@ -201,10 +201,11 @@ func (r *accountRepository) AccessInventory(ctx context.Context) (json.RawMessag
 	var result json.RawMessage
 	err = db.QueryRowContext(ctx, `SELECT coalesce(jsonb_agg(jsonb_build_object(
 	  'id',u.id,'order_id',u.order_id,'job_id',j.job_id,'name',j.proposed_name,'email',u.label,
-	  'category',j.category,'snapshot',j.snapshot,'shop',u.shop,'paid_at',u.paid_at,
+	  'category',j.category,'snapshot',j.snapshot,'shop',u.shop,'merchant',m.profile,'paid_at',u.paid_at,
 	  'cost',u.cost,'phone_cost',u.phone_cost,'total_cost',u.total_cost,'currency',u.currency)
 	  ORDER BY (j.snapshot->>'confirmed_at')::timestamptz DESC,j.job_id DESC),'[]')
 	  FROM lite_current_access j JOIN lite_priced_stock u ON u.id=j.unit_id
+	  LEFT JOIN procurement_ledger_merchants m ON m.merchant_id=u.merchant_id
 	  WHERE j.account_id IS NULL AND u.account_id IS NULL AND u.product='account'
 	    AND (u.state='reserved' OR (j.category='deleted' AND u.void_at IS NOT NULL))`).Scan(&result)
 	return result, err

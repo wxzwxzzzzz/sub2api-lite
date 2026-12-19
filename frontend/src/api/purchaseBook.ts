@@ -1,6 +1,7 @@
 import { apiClient } from './client'
 import { observeRequestFailure } from './clientObservations'
 import { trackWrite } from './writeRecovery'
+import type { ProcurementMerchant } from './workspace'
 
 export type Product = 'account' | 'phone'
 export interface Order {
@@ -116,6 +117,7 @@ export interface Owner {
   created_at: string
 }
 export interface Books {
+  merchants?: Record<number, ProcurementMerchant>
   account_login_material?: Record<number, boolean>
   delivery_units?: Record<number, boolean>
   source_history?: Record<number, { degraded_at?: string; removed_at?: string; upstream_at?: string }>

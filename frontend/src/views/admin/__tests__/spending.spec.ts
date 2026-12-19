@@ -19,7 +19,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('消费清单', () => {
   it('全选包含已登录、封禁和二验行，直接提交批量登录，由后台自动跳过', async () => {
-    const stock = Array.from({ length: 6 }, (_, i) => ({ id: i + 1, order_id: 1, product: 'account',
+    const stock = Array.from({ length: 6 }, (_, i) => ({ id: i + 1, order_id: 1, product: 'account', shop: '甲店', merchant_id: 12,
       label: 'bulk-' + i + '@example.invalid', state: i === 4 ? 'ready' : 'used',
       account_id: i === 4 ? null : i + 1, currency: 'CNY', cost: 100 }))
     const accounts = stock.filter(s => s.account_id).map(s => ({ id: s.account_id, name: s.label, email: s.label,
@@ -50,7 +50,7 @@ describe('消费清单', () => {
   })
 
   it('库存合并登录进度，每行只显示一次名称和邮箱，隐藏空分类', async () => {
-    const stock = [1, 2, 3].map(id => ({ id, order_id: id, product: 'account', label: 'demo' + id + '@example.invalid',
+    const stock = [1, 2, 3].map(id => ({ id, order_id: id, product: 'account', shop: '甲店', merchant_id: 12, label: 'demo' + id + '@example.invalid',
       suggested_name: '名字' + id, state: id === 3 ? 'reserved' : 'used', account_id: id === 3 ? null : id,
       phone_verified: true, currency: 'CNY', cost: 400, phone_cost: 70, total_cost: 470 }))
     const accounts = stock.slice(0, 2).map(s => ({ id: s.id, name: s.suggested_name, email: s.label }))
@@ -60,7 +60,9 @@ describe('消费清单', () => {
       { id: 12, unit_id: 3, status: 'failed', reason: 'email_verification_required' },
       { id: 13, account_id: 10, proposed_name: '独立授权', status: 'waiting' }
     ]
-    vi.spyOn(bookAPI, 'read').mockResolvedValue({ stock, jobs, orders: [], holds: [], cash: [], accounts, receipts: [] } as unknown as Books)
+    vi.spyOn(bookAPI, 'read').mockResolvedValue({ stock, jobs, orders: [], holds: [], cash: [], accounts, receipts: [],
+      merchants: { 12: { platform: 'wzyp', sourceId: 'ldxp-demo', shopUrl: 'https://wzyp.cn/shop/actual', names: ['甲店', '新店'], current: '新店' } }
+    } as unknown as Books)
     const w = mount(PurchaseBooks, { props: { section: 'stock' } })
     await flushPromises()
     expect(w.findAll('tbody tr')).toHaveLength(3)
@@ -69,7 +71,11 @@ describe('消费清单', () => {
     expect(first.text().match(/demo1@example.invalid/g)).toHaveLength(1)
     expect(first.text()).toContain('已登录')
     expect(first.text()).toContain('¥4.70')
-    expect(first.get('a').attributes('href')).toBe('/operations?job=10')
+    expect(first.get('a[href="https://wzyp.cn/shop/actual"]').text()).toContain('现名 新店')
+    expect(first.get('a[href="/operations?job=10"]').text()).toContain('日志')
+    await w.get('input[type=search]').setValue('jiadian xd')
+    expect(w.findAll('tbody tr')).toHaveLength(3)
+    await w.get('input[type=search]').setValue('')
     expect(w.text()).not.toMatch(/关联账号|登录任务|补发|待入库|已作废|已过期/)
     expect(w.text()).toContain('独立授权')
     await first.get('td:nth-child(2) button').trigger('click')
@@ -93,7 +99,9 @@ describe('消费清单', () => {
       currency: 'CNY', shop: '甲店', platform: 'manual', merchant_order: 'ORDER-ONE', paid_at: null }
     const payment = { id: 8, order_id: 1, amount: 543, currency: 'CNY', occurred_at: '2026-11-05T09:00:00Z' }
     vi.spyOn(bookAPI, 'read').mockResolvedValue({
-      orders: [base, { ...base, id: 2, shop: '乙店', product: 'phone', quantity: 8, paid: 109, merchant_order: 'ORDER-TWO' }],
+      orders: [{ ...base, platform: '16688', url: 'https://www.16688.store/goods/G123' },
+        { ...base, id: 2, merchant_id: 16, shop: '乙店', product: 'phone', quantity: 8, paid: 109, merchant_order: 'ORDER-TWO' }],
+      merchants: { 15: { platform: '16688', sourceId: '16688-s123', names: ['甲店', '中间店名', '现店'], current: '现店' } },
       cash: [payment, { ...payment, id: 9, order_id: 2, amount: 109, occurred_at: '2026-12-05T09:00:00Z' }],
       jobs: [], receipts: [], accounts: [], stock: [], holds: []
     } as unknown as Books)
@@ -117,13 +125,24 @@ describe('消费清单', () => {
     await w.get('.date-picker-trigger').trigger('click')
     await w.get('.date-picker-actions .date-picker-preset').trigger('click')
     expect(w.findAll('tbody tr')).toHaveLength(2)
-    await w.get('input[type=search]').setValue('jiadian')
-    expect(w.findAll('tbody tr')).toHaveLength(1)
-    expect(w.text()).toContain('ORDER-ONE')
-    await w.get('tbody button').trigger('click')
-    expect(replace).toHaveBeenCalledWith({ path: '/admin/procurement', query: { view: 'orders', merchant: 15 } })
+    expect(w.get('tbody tr:first-child td:nth-child(2)').find('a,button').exists()).toBe(false)
+    for (const query of ['jiadian', '中间店名', '现店', 'zjdm xd']) {
+      await w.get('input[type=search]').setValue(query)
+      expect(w.findAll('tbody tr')).toHaveLength(1)
+      expect(w.text()).toContain('ORDER-ONE')
+    }
+    const link = w.get('tbody td:nth-child(2) a')
+    expect(link.text()).toContain('甲店')
+    expect(link.text()).toContain('现名 现店')
+    expect(link.attributes('href')).toBe('https://www.16688.com.cn/shop/S123')
+    expect(link.attributes('target')).toBe('_blank')
+    expect(w.get('tbody td:nth-child(3) a').attributes('href')).toBe('https://www.16688.store/goods/G123')
+    await link.trigger('click')
+    expect(replace).not.toHaveBeenCalled()
+    expect(w.find('tbody td:nth-child(2) button').exists()).toBe(false)
     await w.get('tbody td:last-child button').trigger('click')
     expect(w.get<HTMLInputElement>('input[inputmode=decimal]').element.value).toBe('5.43')
+    expect(w.get('form a').attributes('href')).toBe(link.attributes('href'))
     w.unmount()
   })
 })

@@ -24,8 +24,8 @@
           :class="status === f.key ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-700 dark:text-primary-300' : 'text-gray-500 dark:text-gray-400'"
           :aria-pressed="status === f.key" @click="status = f.key">{{ f.label }} <span class="ml-1 tabular-nums">{{ f.count }}</span></button>
       </div>
-      <button v-if="filterOrder || merchant" class="btn btn-secondary" @click="go(section)">
-        清除{{ filterOrder ? '批次 #' + filterOrder : '商家' }}筛选 ×
+      <button v-if="filterOrder" class="btn btn-secondary" @click="go(section)">
+        清除批次 #{{ filterOrder }} 筛选 ×
       </button>
       <template v-if="section === 'stock' && selectable.length">
         <button v-if="missingMaterials" class="btn btn-secondary" @click="materialsOpen = true">补充登录资料</button>
@@ -53,7 +53,7 @@
         <article v-for="o in deletedOrders" :key="o.id" class="card flex flex-wrap items-center gap-4 p-4">
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-3">
-              <b>#{{ o.id }} · {{ o.shop }}</b>
+              <b>#{{ o.id }} · <MerchantName :shop="o.shop" :merchant="orderMerchant(o)" inline /></b>
               <span class="badge">{{ names[o.product] }} × {{ o.quantity }}</span>
               <span>实付 {{ money(o.paid, o.currency) }}</span>
             </div>
@@ -83,7 +83,7 @@
                   <small v-if="!o.paid_at">下单时间</small>
                 </td>
                 <td>
-                  <button @click="go('orders', undefined, o.merchant_id)">{{ o.shop }}</button>
+                  <MerchantName :shop="o.shop" :merchant="orderMerchant(o)" />
                   <small v-if="o.platform !== 'manual'">{{ o.platform }}</small>
                 </td>
                 <td :title="o.title">
@@ -137,7 +137,10 @@
                     <span v-else class="font-medium">{{ name }}</span>
                     <small v-if="label && label !== name" class="max-w-72 truncate" :title="label">{{ label }}</small>
                   </td>
-                  <td>{{ s.shop }}<small><button @click="go('orders', s.order_id)">#{{ s.order_id }} · 第 {{ s.ordinal }} 份</button></small></td>
+                  <td>
+                    <MerchantName :shop="s.shop" :merchant="books.merchants?.[s.merchant_id]" />
+                    <small><button @click="go('orders', s.order_id)">#{{ s.order_id }} · 第 {{ s.ordinal }} 份</button></small>
+                  </td>
                   <td>
                     <span class="inline-flex items-center gap-1.5 font-medium" :class="job?.phase === 'login_manual' ? 'text-amber-700 dark:text-amber-400' : statusColor(state)"
                       :title="s.used_at ? '关联于 ' + dateTime(s.used_at) : undefined">
@@ -244,7 +247,6 @@
         v-else-if="section === 'quality'"
         :books="books"
         :search="search"
-        @filter="go('orders', undefined, $event)"
         @review="review = $event"
       />
       <div v-if="empty && !inTrash" class="card p-12 text-center text-gray-500">暂无匹配记录</div>
@@ -252,7 +254,8 @@
     <PurchaseRecord v-if="registering" @close="registering = false" @saved="recorded" />
     <BaseDialog v-if="removeTarget" show title="彻底删除采购记录？" width="narrow" @close="cancelRemove">
       <p class="break-words font-medium">
-        #{{ removeTarget.id }} · {{ removeTarget.shop }} · {{ names[removeTarget.product] }} × {{ removeTarget.quantity }}
+        #{{ removeTarget.id }} · <MerchantName :shop="removeTarget.shop" :merchant="orderMerchant(removeTarget)" inline />
+        · {{ names[removeTarget.product] }} × {{ removeTarget.quantity }}
         · {{ money(removeTarget.paid, removeTarget.currency) }}
       </p>
       <p class="mt-3 text-sm leading-6 text-gray-500 dark:text-gray-400">
@@ -314,6 +317,8 @@ import {
 import { inventoryCanLogin, inventoryJobs, inventoryLabels, inventoryStatus } from './inventory'
 import { jobIssue } from '@/utils/accountOverview'
 import { nameMatcher } from '@/utils/nameSearch'
+import { merchantTerms } from '@/utils/merchant'
+import MerchantName from '@/components/common/MerchantName.vue'
 import { useAppStore } from '@/stores/app'
 import BookAction from './BookAction.vue'
 import PurchaseRecord from './PurchaseRecord.vue'
@@ -358,8 +363,12 @@ async function cancelLogin(job: Job) {
 const expanded = ref<number>()
 const jobs = computed(() => books.value ? inventoryJobs(books.value) : { byUnit: new Map<number, Job[]>(), standalone: [] as Job[] })
 const filterOrder = computed(() => Number(route.query.order) || 0)
-const merchant = computed(() => Number(route.query.merchant) || 0)
 const match = computed(() => nameMatcher(search.value))
+// A shop whose last order was moved to the trash may be absent from the directory.
+const orderMerchant = (o: Order) => books.value?.merchants?.[o.merchant_id] ?? {
+  sourceId: o.external_id, platform: o.platform, names: [o.shop], current: o.shop
+}
+const shopTerms = (item: Order | Stock) => merchantTerms(item.shop, books.value?.merchants?.[item.merchant_id])
 const owners = computed(() => new Map(books.value?.accounts.map(a => [a.id, a])))
 const owner = (id: number | null) => id ? owners.value.get(id) : undefined
 const unitById = computed(() => new Map(books.value?.stock.map(s => [s.id, s])))
@@ -386,12 +395,10 @@ const holds = (id: number) => holdsByJob.value.get(id) || []
 const hasHold = (id: number) => holds(id).some((h) => h.state === 'reserved' || h.state === 'uncertain')
 const readyByOrder = computed(() => byId(books.value?.stock.filter(s => s.state === 'ready') ?? [], s => s.order_id))
 const ready = (order: number) => readyByOrder.value.get(order)?.length ?? 0
-const linked = (id: number) =>
-  (!filterOrder.value || filterOrder.value === id) &&
-  (!merchant.value || orderById.value.get(id)?.merchant_id === merchant.value)
+const linked = (id: number) => !filterOrder.value || filterOrder.value === id
 const matchingOrders = computed(() => books.value?.orders.filter(o =>
   linked(o.id) && (!kind.value || kind.value === o.product) &&
-  match.value(o.shop, o.platform, String(o.id), o.merchant_order || '')
+  match.value(...shopTerms(o), o.platform, String(o.id), o.merchant_order || '')
 ).sort((a, b) => Date.parse(purchasedAt(b)) - Date.parse(purchasedAt(a)) || b.id - a.id) ?? [])
 const orders = computed(() => {
   const { from, to } = rangeBounds(period.value)
@@ -426,10 +433,10 @@ const matchingStock = computed(() => (books.value?.stock ?? []).filter(s =>
   const label = person?.email || item.label
   return { item, person, name, label, tasks, job, state }
 }).filter(({ item, person, job }) => match.value(
-  item.shop, item.label, item.suggested_name || '', orderById.value.get(item.order_id)?.merchant_order || '',
+  ...shopTerms(item), item.label, item.suggested_name || '', orderById.value.get(item.order_id)?.merchant_order || '',
   person?.name || '', person?.email || '', job?.proposed_name || '', String(item.order_id)
 )))
-const standalone = computed(() => filterOrder.value || merchant.value || kind.value || status.value ? [] :
+const standalone = computed(() => filterOrder.value || kind.value || status.value ? [] :
   jobs.value.standalone.filter(j => match.value(j.proposed_name, owner(j.account_id)?.name || '', owner(j.account_id)?.email || '', String(j.id))))
 const filters = computed(() => {
   const counts = new Map<string, number>()
@@ -473,7 +480,7 @@ async function recorded(id: number) {
 
 const inTrash = computed(() => props.section === 'orders' && route.query.deleted === '1')
 const deletedOrders = computed(() => books.value?.deleted_orders?.filter(o =>
-  match.value(o.shop, o.platform, String(o.id), o.title, o.merchant_order || '')) ?? [])
+  match.value(...shopTerms(o), o.platform, String(o.id), o.title, o.merchant_order || '')) ?? [])
 const lastDeletedId = ref<number>()
 const lastDeleted = computed(() => books.value?.deleted_orders?.find(o => o.id === lastDeletedId.value))
 const removeTarget = ref<DeletedOrder>()
@@ -505,7 +512,7 @@ async function changePurchase(action: 'delete_purchase' | 'restore_purchase' | '
       }
     } else if (action === 'purge_purchase') {
       app.showSuccess('采购记录已彻底删除')
-    } else if (filterOrder.value || (merchant.value && !books.value?.orders.some(row => row.merchant_id === merchant.value))) {
+    } else if (filterOrder.value) {
       go('orders')
     }
   } catch (e) {
@@ -548,7 +555,7 @@ const eligible = computed(() => stock.value.map(row => row.item).filter(canLogin
 const missingMaterials = computed(() => eligible.value.some(s => !books.value?.delivery_units?.[s.id]))
 const selectable = computed(() => stock.value.map(row => row.item).filter(s => s.product === 'account'))
 const chosen = computed(() => selectable.value.filter(s => selected.value.includes(s.id)).map(s => s.id))
-watch([search, status, kind, () => props.section, filterOrder, merchant], () => {
+watch([search, status, kind, () => props.section, filterOrder], () => {
   selected.value = []
   expanded.value = undefined
 })
@@ -613,10 +620,10 @@ async function beginLogins(items: Stock[]) {
     startingLogin.value = undefined
   }
 }
-function go(view: string, order?: number, merchantId?: number) {
+function go(view: string, order?: number) {
   void router.replace(view === 'stock'
-    ? { path: '/admin/auto-login', query: { order, merchant: merchantId } }
-    : { path: '/admin/procurement', query: { view, order, merchant: merchantId } })
+    ? { path: '/admin/auto-login', query: { order } }
+    : { path: '/admin/procurement', query: { view, order } })
 }
 async function load() {
   busy.value = true

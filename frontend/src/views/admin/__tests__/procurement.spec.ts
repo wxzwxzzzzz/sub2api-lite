@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ProcurementOffer } from '@/api/workspace'
 import { groupMerchants } from '../procurement'
+import { merchantHomepage, merchantLabel } from '@/utils/merchant'
 
 function offer(id: string, sourceId: string, changes: Partial<ProcurementOffer> = {}): ProcurementOffer {
   return {
@@ -13,6 +14,34 @@ function offer(id: string, sourceId: string, changes: Partial<ProcurementOffer> 
 }
 
 describe('procurement merchant cards', () => {
+  it('uses the recorded storefront even when the catalog source ID differs from the shop path', () => {
+    const id = 'ldxp-manai'
+    const url = 'https://wzyp.cn/shop/xiaohou'
+    const history = { names: ['老店', '新店'], current: '新店', shopUrl: url }
+    const [shop] = groupMerchants([offer('a', id, { sourceStoreName: '老店', shopUrl: '' })], '', new Map([[id, history]]))
+    expect(shop.url).toBe(url)
+    expect(shop.offers[0].merchant).toMatchObject(history)
+    expect(shop.offers[0].sourceStoreName).toBe('新店')
+    expect(merchantLabel('老店', history)).toBe('老店（现名 新店）')
+    const [later] = groupMerchants([offer('a', id, { shopUrl: '' }), offer('b', id, { shopUrl: url })])
+    expect(later.url).toBe(url)
+    expect(merchantHomepage(later.offers[0].merchant)).toBe(url)
+  })
+
+  it('links only known storefronts and keeps product pages and manual names separate', () => {
+    expect(merchantHomepage({ sourceId: '16688-oldshop' })).toBe('https://www.16688.com.cn/shop/oldshop')
+    expect(merchantHomepage({ sourceId: 'ldxp-2xz9m71j' })).toBe('https://wzyp.cn/shop/2XZ9M71J')
+    expect(merchantHomepage({ sourceId: 'ldxp-2xz9m71j', shopUrl: 'https://pay.ldxp.cn/shop/actual' }))
+      .toBe('https://pay.ldxp.cn/shop/actual')
+    expect(merchantHomepage({ platform: 'manual', sourceId: '16688-s123', shopUrl: 'https://shop.example/test' })).toBe('')
+    expect(merchantHomepage({ sourceId: 'unconfirmed-1', shopUrl: 'https://shop.example/test' })).toBe('')
+    expect(merchantHomepage({ sourceId: 'ldxp-manai' })).toBe('')
+    for (const shopUrl of ['javascript:alert(1)', 'https://login@shop.example', 'http://example.org',
+      'https://www.16688.store/goods/G123', 'https://wzyp.cn/item/abc', 'https://item.example/a?ref=shop']) {
+      expect(groupMerchants([offer('a', 'unknown', { shopUrl })])[0].url).toBe('')
+    }
+  })
+
   it('keeps identical titles and shop names separate by merchant, preserving each offer', () => {
     const shops = groupMerchants([
       offer('a1', 'a'), offer('b1', 'b', { price: 4 }),

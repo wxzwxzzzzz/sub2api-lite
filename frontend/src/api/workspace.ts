@@ -50,6 +50,7 @@ export interface PricePoint {
 export interface MerchantNameHistory {
   names: string[]
   current: string
+  shopUrl?: string | null
 }
 
 export interface ProcurementMerchant extends MerchantNameHistory {

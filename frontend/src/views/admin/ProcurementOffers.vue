@@ -81,18 +81,21 @@
           </button>
         </header>
         <p v-if="shop.name !== shop.currentName" class="mt-1 break-words text-xs leading-5 text-gray-700 dark:text-gray-200">
-          <span class="mr-1.5 text-gray-500 dark:text-gray-400">{{ t('procurement.currentName') }}</span>{{ shop.currentName }}
+          <span class="mr-1.5 text-gray-500 dark:text-gray-400">{{ t('procurement.currentName') }}</span>
+          <a v-if="shop.url" :href="shop.url" target="_blank" rel="noopener noreferrer" class="hover:underline">{{ shop.currentName }}</a>
+          <template v-else>{{ shop.currentName }}</template>
         </p>
         <p v-if="shop.previousNames.length" class="mt-1 flex flex-wrap gap-x-1.5 gap-y-1 text-xs leading-5">
           <span class="text-gray-500 dark:text-gray-400">{{ t('procurement.previousNames') }}</span>
-          <span v-for="name in shop.previousNames" :key="name"
-            class="min-w-0 break-words rounded bg-gray-100 px-1.5 text-gray-700 dark:bg-dark-700 dark:text-gray-200">{{ name }}</span>
+          <component :is="shop.url ? 'a' : 'span'" v-for="name in shop.previousNames" :key="name"
+            :href="shop.url || undefined" :target="shop.url ? '_blank' : undefined" :rel="shop.url ? 'noopener noreferrer' : undefined"
+            :class="{ 'hover:underline': shop.url }"
+            class="min-w-0 break-words rounded bg-gray-100 px-1.5 text-gray-700 dark:bg-dark-700 dark:text-gray-200">{{ name }}</component>
         </p>
-        <RouterLink v-if="summary.has(shop.id)" class="mt-1 block text-xs text-primary-600 hover:underline dark:text-primary-400"
-          :to="{path:'/admin/procurement',query:{view:'orders',merchant:summary.get(shop.id)?.id}}">
+        <p v-if="summary.has(shop.id)" class="mt-1 text-xs text-gray-600 dark:text-gray-300">
           已购 {{ summary.get(shop.id)?.paid }} · {{ product === 'chatgpt-plus' ? '已启用' : '已消耗' }} {{ summary.get(shop.id)?.used }}
           <template v-if="product === 'chatgpt-plus'"> · 曾降智 {{ summary.get(shop.id)?.bad }} · 已移除 {{ summary.get(shop.id)?.removed }}</template>
-        </RouterLink>
+        </p>
 
         <div v-for="offer in expanded.has(shop.id) ? shop.offers : shop.offers.slice(0, 1)" :key="offer.id"
           class="mt-3 border-gray-100 dark:border-dark-700 [&+div]:border-t [&+div]:pt-3">
@@ -124,7 +127,7 @@
             <time :datetime="offer.sourceUpdatedAt || offer.capturedAt">
               {{ t('procurement.updated', { time: formatTime(offer.sourceUpdatedAt || offer.capturedAt) }) }}
             </time>
-            <button v-if="offer.url" type="button" class="external ml-auto" @click="history = { shop: shop.name, offer }">
+            <button v-if="offer.url" type="button" class="external ml-auto" @click="history = offer">
               {{ t('procurement.history') }}
             </button>
             <span>{{ offer.url.startsWith('https://wzyp.cn/') ? 'wzyp' : offer.url.startsWith('https://www.16688.') ? '16688' : '' }}</span>
@@ -146,11 +149,12 @@
       </button>
     </div>
     <p v-else-if="nextOffset > 300 && total > nextOffset" class="text-center text-xs text-gray-500">{{ t('procurement.limitReached') }}</p>
-    <BaseDialog v-if="history" show width="wide" :title="history.shop" @close="history = null">
-      <a class="external mb-4 text-sm" :href="history.offer.url" target="_blank" rel="noopener noreferrer">
-        {{ history.offer.sourceTitle }} <Icon name="externalLink" size="xs" />
+    <BaseDialog v-if="history" show width="wide" :title="t('procurement.history')" @close="history = null">
+      <MerchantName class="mb-1 block font-semibold" :shop="history.sourceStoreName" :merchant="history.merchant" inline />
+      <a class="external mb-4 text-sm" :href="history.url" target="_blank" rel="noopener noreferrer">
+        {{ history.sourceTitle }} <Icon name="externalLink" size="xs" />
       </a>
-      <ProcurementTrend :product="product" :link="history.offer.url" :observed-at="observedAt" :interval-minutes="intervalMinutes" />
+      <ProcurementTrend :product="product" :link="history.url" :observed-at="observedAt" :interval-minutes="intervalMinutes" />
     </BaseDialog>
   </section>
 </template>
@@ -161,13 +165,14 @@ import { useI18n } from 'vue-i18n'
 import { useStorage } from '@vueuse/core'
 import { workspaceAPI, type MerchantNameHistory, type ProcurementOffer, type ProcurementProduct } from '@/api/workspace'
 import Icon from '@/components/icons/Icon.vue'
-import { availability, formatQuote, groupMerchants } from './procurement'
+import { availability, formatQuote, groupMerchants, type ShopOffer } from './procurement'
+import MerchantName from '@/components/common/MerchantName.vue'
 import { sourceCounts } from './merchantQuality'
 import { bookAPI } from '@/api/purchaseBook'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ProcurementTrend from './ProcurementTrend.vue'
 
-const emit = defineEmits<{ register: [offer: ProcurementOffer] }>()
+const emit = defineEmits<{ register: [offer: ShopOffer] }>()
 const props = defineProps<{
   product: ProcurementProduct
   sourceUrl: string
@@ -200,7 +205,7 @@ const generatedAt = ref('')
 const observedAt = ref('')
 const historyFailed = ref(false)
 const namesFailed = ref(false)
-const history = shallowRef<{ shop: string; offer: ProcurementOffer } | null>(null)
+const history = shallowRef<ShopOffer | null>(null)
 let loadedThrough = 0
 const loading = ref(false)
 const intervalMinutes = useStorage('procurement.intervalMinutes', 10)
@@ -307,23 +312,28 @@ function stop() {
   window.clearTimeout(timer)
 }
 
-const summary=shallowRef(new Map<string,{id:number;paid:number;used:number;bad:number;removed:number}>())
-async function refreshSummary(){
-  const books=await bookAPI.read()
-  const rows=new Map<string,{id:number;paid:number;used:number;bad:number;removed:number}>()
-  const product=props.product==='chatgpt-plus'?'account':'phone'
-  for(const order of books.orders){
+type ShopSummary = { paid: number; used: number; bad: number; removed: number }
+const summary = shallowRef(new Map<string, ShopSummary>())
+async function refreshSummary() {
+  const books = await bookAPI.read()
+  const rows = new Map<string, ShopSummary>()
+  const sources = new Map<number, string>()
+  const product = props.product === 'chatgpt-plus' ? 'account' : 'phone'
+  for (const order of books.orders) {
     if (order.paid == null || order.product !== product || order.platform === 'manual') continue
-    const key=order.external_id
-    if(!rows.has(key)){
-      const counts = sourceCounts(books, books.stock.filter(s => s.merchant_id === order.merchant_id && s.product === product))
-      rows.set(key,{id:order.merchant_id,paid:0,used:0,bad:counts.degraded,removed:counts.removed})
-    }
-    const row=rows.get(key)!
-    row.paid+=order.quantity
-    row.used+=order.used
+    const key = books.merchants?.[order.merchant_id]?.sourceId || order.external_id
+    sources.set(order.merchant_id, key)
+    const row = rows.get(key) ?? { paid: 0, used: 0, bad: 0, removed: 0 }
+    row.paid += order.quantity
+    row.used += order.used
+    rows.set(key, row)
   }
-  summary.value=rows
+  for (const [key, row] of rows) {
+    const counts = sourceCounts(books, books.stock.filter(s => s.product === product && sources.get(s.merchant_id) === key))
+    row.bad = counts.degraded
+    row.removed = counts.removed
+  }
+  summary.value = rows
 }
 onActivated(() => {
   active = true

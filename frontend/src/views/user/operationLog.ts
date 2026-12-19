@@ -1,4 +1,5 @@
 import { names, phoneDelivery, phoneReason } from '@/api/purchaseBook'
+import type { ProcurementMerchant } from '@/api/workspace'
 
 export interface OperationEntry {
   id: number
@@ -11,7 +12,7 @@ export interface OperationEntry {
   account_id?: number
   order_id?: number
   job_id?: number
-  local?: Record<string, string>
+  local?: { merchant?: ProcurementMerchant; [field: string]: string | ProcurementMerchant | undefined }
   info: Record<string, number | string | string[]>
 }
 

@@ -52,6 +52,7 @@ describe('手动登记的商家名称', () => {
     await w.get('[role=option]').trigger('click')
     expect(input.element.value).toBe('凌创-ai')
     expect(input.attributes('aria-expanded')).toBe('false')
+    expect(w.get('#purchase-shop-hint a').attributes('href')).toBe('https://www.16688.com.cn/shop/S123')
     await w.get('form').trigger('submit')
     expect(save).toHaveBeenCalledWith('record_purchase', expect.objectContaining({
       shop: 'Lc天才交易员', platform: '16688', source_id: '16688-s123', url: undefined
@@ -63,6 +64,7 @@ describe('手动登记的商家名称', () => {
     await input.setValue(name)
     await input.trigger('blur')
     expect(w.text()).toContain('已匹配 16688-s123')
+    expect(w.get('#purchase-shop-hint a').attributes('target')).toBe('_blank')
     await w.get('form').trigger('submit')
     expect(save.mock.calls[0][1]).toMatchObject({ shop: 'Lc天才交易员', source_id: '16688-s123', platform: '16688' })
   })
@@ -71,6 +73,7 @@ describe('手动登记的商家名称', () => {
     const { w, input, save } = await manualForm()
     await input.setValue('中间店名')
     await w.get('#purchase-shop-hint button').trigger('click')
+    expect(w.find('#purchase-shop-hint a').exists()).toBe(false)
     await w.get('form').trigger('submit')
     expect(save.mock.calls[0][1]).toMatchObject({ shop: '中间店名', source_id: undefined, platform: undefined })
   })
@@ -109,6 +112,7 @@ describe('手动登记的商家名称', () => {
     await w.get('[role=option]').trigger('click')
     expect(input.element.value).toBe('手填店')
     expect(w.text()).toContain('已选 手动登记')
+    expect(w.find('#purchase-shop-hint a').exists()).toBe(false)
     await input.setValue('   ')
     await w.get('form').trigger('submit')
     expect(save).not.toHaveBeenCalled()
@@ -147,6 +151,18 @@ describe('手动登记的商家名称', () => {
 })
 
 describe('购后登记', () => {
+  it('显示最早店名、现名和主页，仍按现名及商品地址记账', async () => {
+    const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(12)
+    const merchant = { current: '测试店', names: ['老店', '测试店'], shopUrl: 'https://wzyp.cn/shop/test' }
+    const w = mount(PurchaseRecord, { props: { offer: { ...offer, merchant } } })
+    expect(w.get('form a').attributes('href')).toBe(merchant.shopUrl)
+    expect(w.get('form a').text()).toMatch(/老店.*现名 测试店/)
+    await w.get('textarea').setValue('a----b----c')
+    await w.get('input[inputmode=decimal]').setValue('1')
+    await w.get('form').trigger('submit')
+    expect(save.mock.calls[0][1]).toMatchObject({ shop: merchant.current, url: offer.url })
+  })
+
   it('按粘贴行数记账，已下架商品也可按实付入库，不再询价', async () => {
     const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(12)
     const open = vi.spyOn(window, 'open')
