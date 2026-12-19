@@ -104,7 +104,7 @@ var migrationChecksumCompatibilityRules = map[string]migrationChecksumCompatibil
 //
 // 该函数可以在每次应用启动时安全调用：
 // - 已应用的迁移会被自动跳过（通过校验 filename 判断）
-// - 如果迁移文件内容被修改（checksum 不匹配），会返回错误
+// - LF 与 CRLF 视为相同换行，其他未获兼容的内容变更仍返回错误
 // - 使用 PostgreSQL Advisory Lock 确保多实例并发安全
 //
 // 参数：
@@ -188,15 +188,13 @@ func applyMigrationsFS(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 			return fmt.Errorf("read migration %s: %w", name, err)
 		}
 
-		content := strings.TrimSpace(string(contentBytes))
+		raw, content := migrationText(contentBytes)
 		if content == "" {
 			continue // 跳过空文件
 		}
 
-		// 计算文件内容的 SHA256 校验和，用于检测文件是否被修改。
-		// 这是一种防篡改机制：如果有人修改了已应用的迁移文件，系统会拒绝启动。
-		sum := sha256.Sum256([]byte(content))
-		checksum := hex.EncodeToString(sum[:])
+		// 新迁移统一以仓库的 LF 格式执行和记录，避免构建机器影响校验结果。
+		checksum := migrationDigest(content)
 
 		// 检查该迁移是否已经应用
 		var existing string
@@ -204,8 +202,7 @@ func applyMigrationsFS(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 		if rowErr == nil {
 			// 迁移已应用，验证校验和是否匹配
 			if existing != checksum {
-				// 兼容特定历史误改场景（仅白名单规则），其余仍保持严格不可变约束。
-				if isMigrationChecksumCompatible(name, existing, checksum) {
+				if matchesLegacyLineEndings(existing, raw, content) || isMigrationChecksumCompatible(name, existing, checksum) {
 					continue
 				}
 				// 校验和不匹配意味着迁移文件在应用后被修改，这是危险的。
@@ -464,11 +461,28 @@ func latestMigrationBaseline(fsys fs.FS) (string, string, string, error) {
 	if err != nil {
 		return "", "", "", err
 	}
-	content := strings.TrimSpace(string(contentBytes))
-	sum := sha256.Sum256([]byte(content))
-	hash := hex.EncodeToString(sum[:])
+	_, content := migrationText(contentBytes)
 	version := strings.TrimSuffix(name, ".sql")
-	return version, version, hash, nil
+	return version, version, migrationDigest(content), nil
+}
+
+func migrationText(data []byte) (raw, lf string) {
+	raw = strings.TrimSpace(string(data))
+	return raw, strings.ReplaceAll(raw, "\r\n", "\n")
+}
+
+func migrationDigest(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
+}
+
+// 旧版本按检出文件的原始换行记录校验和。仅在 LF 校验未命中时比较旧格式，
+// 保留原记录，避免回退旧版本时无法启动。混合换行也允许原文件原样重启。
+func matchesLegacyLineEndings(existing, raw, lf string) bool {
+	if raw != lf && existing == migrationDigest(raw) {
+		return true
+	}
+	return existing == migrationDigest(strings.ReplaceAll(lf, "\n", "\r\n"))
 }
 
 func checksumSet(values ...string) map[string]struct{} {

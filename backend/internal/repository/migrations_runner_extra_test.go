@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"io/fs"
@@ -235,6 +236,66 @@ func TestEnsureAtlasBaselineAligned(t *testing.T) {
 		require.Contains(t, err.Error(), "insert atlas baseline")
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
+}
+
+func TestApplyMigrationsFS_LineEndings(t *testing.T) {
+	const name = "001_init.sql"
+	const lf = "SELECT 1;\nSELECT 2;\nSELECT 3;"
+	const crlf = "SELECT 1;\r\nSELECT 2;\r\nSELECT 3;"
+	const mixed = "SELECT 1;\r\nSELECT 2;\nSELECT 3;"
+	for _, tc := range []struct {
+		name, applied, file string
+		mismatch            bool
+	}{
+		{"windows_db_linux_file", crlf, lf, false},
+		{"linux_db_windows_file", lf, crlf, false},
+		{"unchanged_legacy_mixed", mixed, mixed, false},
+		{"windows_db_changed_sql", crlf, "SELECT 1;\nSELECT 4;\nSELECT 3;", true},
+		{"standalone_cr_is_not_crlf", lf, "SELECT 1;\rSELECT 2;\nSELECT 3;", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			require.NoError(t, err)
+			defer func() { _ = db.Close() }()
+			prepareMigrationsBootstrapExpectations(mock)
+			mock.ExpectQuery("SELECT checksum FROM schema_migrations").WithArgs(name).
+				WillReturnRows(sqlmock.NewRows([]string{"checksum"}).AddRow(migrationChecksum(tc.applied)))
+			mock.ExpectExec("SELECT pg_advisory_unlock").WithArgs(migrationsAdvisoryLockID).
+				WillReturnResult(sqlmock.NewResult(0, 1))
+
+			// Already applied migrations must neither run again nor rewrite their history.
+			err = applyMigrationsFS(context.Background(), db, fstest.MapFS{name: {Data: []byte(tc.file)}})
+			if tc.mismatch {
+				require.ErrorContains(t, err, "checksum mismatch")
+			} else {
+				require.NoError(t, err)
+			}
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestMigrationRecordsUseLF(t *testing.T) {
+	const name = "001_init.sql"
+	fsys := fstest.MapFS{name: {Data: []byte("  SELECT 1;\r\nSELECT 2;\r\n")}}
+	want := migrationChecksum("SELECT 1;\nSELECT 2;")
+	_, _, hash, err := latestMigrationBaseline(fsys)
+	require.NoError(t, err)
+	require.Equal(t, want, hash)
+
+	db, mock, err := sqlmock.New()
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	prepareMigrationsBootstrapExpectations(mock)
+	mock.ExpectQuery("SELECT checksum FROM schema_migrations").WithArgs(name).WillReturnError(sql.ErrNoRows)
+	mock.ExpectBegin()
+	mock.ExpectExec("SELECT 1; SELECT 2;").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec("INSERT INTO schema_migrations").WithArgs(name, want).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	mock.ExpectExec("SELECT pg_advisory_unlock").WithArgs(migrationsAdvisoryLockID).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	require.NoError(t, applyMigrationsFS(context.Background(), db, fsys))
+	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 func TestApplyMigrationsFS_ChecksumMismatchRejected(t *testing.T) {
