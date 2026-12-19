@@ -53,12 +53,20 @@ func (r *accountRepository) CompleteLogin(ctx context.Context, j service.LiteLog
 		if err == nil && id == 0 {
 			return 0, service.ErrLiteLoginChanged
 		}
+	} else if j.UnitID == 0 {
+		err = db.QueryRowContext(ctx, "SELECT lite_complete_new_account_login($1,$2,$3,$4)", j.ID, j.Attempt, j.Trace, string(data)).Scan(&id)
+		if err == nil && id == 0 {
+			return 0, service.ErrLiteLoginChanged
+		}
 	} else {
 		err = db.QueryRowContext(ctx, `SELECT lite_complete_inventory_login($1,$2,$3,$4)`, j.ID, j.Attempt, j.Trace, string(data)).Scan(&id)
 	}
 	var pg *pq.Error
-	if errors.As(err, &pg) && pg.Code == "P0001" && (pg.Message == "登录身份与原账号不一致" || pg.Message == "登录身份与库存不一致") {
-		return 0, service.ErrLiteIdentity
+	if errors.As(err, &pg) && pg.Code == "P0001" {
+		switch pg.Message {
+		case "登录身份与原账号不一致", "登录身份与库存不一致", "登录身份与填写资料不一致":
+			return 0, service.ErrLiteIdentity
+		}
 	}
 	if err == nil {
 		r.syncSchedulerAccountSnapshotDetached(ctx, id)

@@ -134,6 +134,15 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 		}
 		input.Data = data
 	}
+	if op == "add_login" {
+		data, err := h.prepareNewAccountLogin(input.Data)
+		if err != nil {
+			event.Reason = err.Error()
+			response.BadRequest(c, err.Error())
+			return
+		}
+		input.Data = data
+	}
 	if op == "relogin" {
 		if event.AccountID == 0 {
 			response.BadRequest(c, "请选择需要重新登录的账号")

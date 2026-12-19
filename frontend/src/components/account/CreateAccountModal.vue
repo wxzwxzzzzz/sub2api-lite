@@ -1,5 +1,9 @@
 <template>
+  <AccountLoginDialog v-if="show && !jobId && !manualEntry && !preferManual"
+    :account="{ id: 0, name: initialName || '' }" @close="handleClose" @manual="manualEntry = true"
+    @complete="handleAutomaticLoginComplete" />
   <BaseDialog
+    v-else
     :show="show"
     :title="jobId ? '登录账号 · ' + (queuePosition || 1) + ' / ' + (queueTotal || 1) : t('admin.accounts.createAccount')"
     width="wide"
@@ -1633,6 +1637,7 @@ import {
   type OpenAIWSMode
 } from '@/utils/openaiWsMode'
 import OAuthAuthorizationFlow from './OAuthAuthorizationFlow.vue'
+import AccountLoginDialog from './AccountLoginDialog.vue'
 
 // Type for exposed OAuthAuthorizationFlow component
 // Note: defineExpose automatically unwraps refs, so we use the unwrapped types
@@ -1670,6 +1675,7 @@ const apiKeyBaseUrlPlaceholder = 'https://api.openai.com'
 const apiKeyValuePlaceholder = 'sk-proj-...'
 
 interface Props {
+  preferManual?: boolean
   jobId?: number
   queuePosition?: number
   queueTotal?: number
@@ -1686,6 +1692,11 @@ const emit = defineEmits<{
 }>()
 
 const appStore = useAppStore()
+const manualEntry = ref(false)
+const handleAutomaticLoginComplete = (account: { id: number }) => {
+  emit('created', account.id)
+  handleClose()
+}
 
 const openaiOAuth = useOpenAIOAuth(() => ({ job: props.jobId }))
 const {
@@ -2014,6 +2025,7 @@ watch(() => props.show, (show) => {
     if (props.initialName) form.name = props.initialName
     allowedModels.value = [...getModelsByPlatform(DEFAULT_PLATFORM)]
   } else {
+    manualEntry.value = false
     resetForm()
   }
 })

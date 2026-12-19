@@ -37,3 +37,25 @@ func TestPrepareAccountLogin(t *testing.T) {
 		require.Error(t, err)
 	}
 }
+
+func TestPrepareNewAccountLogin(t *testing.T) {
+	h := &WorkspaceHandler{cipher: accountLoginTestCipher{}}
+	data, err := h.prepareNewAccountLogin(map[string]any{
+		"name": "  新账号  ", "content": "new@example.invalid----private-password----",
+		"items": []any{map[string]any{"sealed": "forged"}}, "account_id": float64(7),
+	})
+	require.NoError(t, err)
+	require.Equal(t, "新账号", data["name"])
+	require.NotContains(t, data, "account_id")
+	items := data["items"].([]map[string]string)
+	require.Len(t, items, 1)
+	require.Equal(t, "encrypted-material", items[0]["sealed"])
+	raw, err := json.Marshal(data)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "private-password")
+	require.NotContains(t, string(raw), "forged")
+	for _, content := range []string{"", "invalid", "one@example.invalid----one----\ntwo@example.invalid----two----"} {
+		_, err = h.prepareNewAccountLogin(map[string]any{"content": content})
+		require.Error(t, err)
+	}
+}

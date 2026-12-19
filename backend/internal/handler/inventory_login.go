@@ -54,3 +54,21 @@ func (h *WorkspaceHandler) prepareAccountLogin(data map[string]any) (map[string]
 	result["items"] = items
 	return result, nil
 }
+
+// 首次登录沿用同一份加密资料和后台队列，成功前不创建可调度账号。
+func (h *WorkspaceHandler) prepareNewAccountLogin(data map[string]any) (map[string]any, error) {
+	prepared, err := h.prepareLoginMaterial(data)
+	if err != nil {
+		return nil, err
+	}
+	if len(prepared["items"].([]map[string]string)) != 1 {
+		return nil, service.BookError("请只填写当前账号的登录资料")
+	}
+	name, _ := data["name"].(string)
+	name = strings.TrimSpace(name)
+	if len([]rune(name)) > 100 {
+		return nil, service.BookError("账号名称最多 100 个字符")
+	}
+	prepared["name"] = name
+	return prepared, nil
+}

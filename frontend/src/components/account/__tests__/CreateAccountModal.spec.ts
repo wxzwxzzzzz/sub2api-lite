@@ -69,6 +69,7 @@ vi.mock('vue-i18n', async () => {
 })
 
 import CreateAccountModal from '../CreateAccountModal.vue'
+import AccountLoginDialog from '../AccountLoginDialog.vue'
 
 const BaseDialogStub = defineComponent({
   name: 'BaseDialog',
@@ -134,12 +135,13 @@ const ModelWhitelistSelectorStub = defineComponent({
   >models</button>`,
 })
 
-function mountModal(groups: any[] = []) {
+function mountModal(groups: any[] = [], preferManual = true) {
   return mount(CreateAccountModal, {
-    props: { show: true, proxies: [], groups },
+    props: { show: true, proxies: [], groups, preferManual },
     global: {
       stubs: {
         BaseDialog: BaseDialogStub,
+        AccountLoginDialog: true,
         OAuthAuthorizationFlow: OAuthAuthorizationFlowStub,
         ConfirmDialog: true,
         Select: true,
@@ -196,6 +198,31 @@ describe('CreateAccountModal OpenAI', () => {
   })
 
   afterEach(() => vi.useRealTimers())
+
+  it('默认进入自动登录，完成后通知账号列表刷新', async () => {
+    const wrapper = mountModal([], false)
+    const login = wrapper.getComponent(AccountLoginDialog)
+    expect(login.props('account')).toEqual({ id: 0, name: '' })
+    expect(wrapper.find('#create-account-form').exists()).toBe(false)
+    login.vm.$emit('complete', { id: 42 })
+    await flushPromises()
+    expect(wrapper.emitted('created')?.[0]).toEqual([42])
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('可选择手动授权或 API Key，关闭后重新打开默认自动登录', async () => {
+    const wrapper = mountModal([], false)
+    wrapper.getComponent(AccountLoginDialog).vm.$emit('manual')
+    await flushPromises()
+    expect(wrapper.find('#create-account-form').exists()).toBe(true)
+    await selectButtonByText(wrapper, 'API Key')
+    expect(wrapper.find('input[type="password"]').exists()).toBe(true)
+    await wrapper.setProps({ show: false })
+    await wrapper.setProps({ show: true })
+    expect(wrapper.findComponent(AccountLoginDialog).exists()).toBe(true)
+    wrapper.unmount()
+  })
 
   it('defaults new accounts to automatic concurrency', async () => {
     const wrapper = await submitApiKeyAccount('openai')

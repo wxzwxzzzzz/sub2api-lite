@@ -29,6 +29,41 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('账号自动重新登录', () => {
+  it('添加账号先保存登录任务，成功后才返回账号', async () => {
+    books.account_login_material = {}
+    vi.mocked(bookAPI.save).mockImplementation(async (action, data) => {
+      expect(action).toBe('add_login')
+      expect(data).toEqual({ name: '我的账号', content: 'new@example.invalid----password----' })
+      books.jobs = [{ ...queued, account_id: 0, unit_id: 0, proposed_name: '我的账号' }]
+      return queued.id
+    })
+    const view = mountDialog({ account: { id: 0, name: '' } })
+    await flushPromises()
+    expect(bookAPI.save).not.toHaveBeenCalled()
+    expect(view.text()).toContain('成功后加入账号池')
+    await view.get('input[aria-label="账号名称"]').setValue('我的账号')
+    await view.get('textarea').setValue('new@example.invalid----password----')
+    await view.findAll('button').find(b => b.text() === '开始自动登录')!.trigger('click')
+    await flushPromises()
+    expect(view.emitted('complete')).toBeUndefined()
+    expect(view.text()).toContain('排队登录')
+    books.jobs = [{ ...queued, account_id: 7, status: 'done', phase: 'login_complete' }]
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushPromises()
+    expect(view.emitted('complete')?.[0]?.[0]).toMatchObject({ id: 7, status: 'active' })
+    expect(bookAPI.save).toHaveBeenCalledTimes(1)
+  })
+
+  it('直接添加账号不接管其他来源的任务，并保留手动添加入口', async () => {
+    books.jobs = [{ ...queued, account_id: 0, unit_id: undefined } as unknown as Job]
+    const view = mountDialog({ account: { id: 0, name: '' } })
+    await flushPromises()
+    expect(bookAPI.save).not.toHaveBeenCalled()
+    expect(view.find('[role="status"]').exists()).toBe(false)
+    await view.findAll('button').find(b => b.text() === '手动授权 / API Key')!.trigger('click')
+    expect(view.emitted('manual')).toHaveLength(1)
+  })
+
   it.each([
     { status: 'login', phase: 'login_queued' },
     { status: 'login', phase: 'login_retry' },

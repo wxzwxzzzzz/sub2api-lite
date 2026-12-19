@@ -1,8 +1,8 @@
 <template>
-  <BaseDialog v-if="!browserOpen" show title="重新登录" @close="emit('close')">
+  <BaseDialog v-if="!browserOpen" show :title="adding ? '添加账号' : '重新登录'" @close="emit('close')">
     <div class="space-y-4 text-sm">
-      <strong class="block break-all">{{ account.name }}</strong>
-      <p class="text-gray-500 dark:text-gray-400">使用已保存资料自动登录，遇到手机、邮箱或人机验证时等待用户操作。</p>
+      <strong v-if="account.name" class="block break-all">{{ account.name }}</strong>
+      <p class="text-gray-500 dark:text-gray-400">{{ adding ? '填写登录资料后自动登录，成功后加入账号池。' : '使用已保存资料自动登录。' }}遇到手机、邮箱或人机验证时等待用户操作。</p>
       <p v-if="loading && !books" class="text-gray-500">正在读取登录资料…</p>
       <div v-if="current" class="rounded-lg bg-gray-50 p-3 dark:bg-dark-700" role="status">
         <p>{{ names[current.phase || current.status] || names[current.status] || current.status }}</p>
@@ -11,10 +11,14 @@
         <a class="mt-2 block text-xs text-primary-600 hover:underline" :href="'/operations?job=' + current.id" target="_blank" rel="noopener">操作日志 ↗</a>
       </div>
       <template v-if="books && !running && current?.status !== 'done'">
+        <label v-if="adding" class="block">
+          <span class="mb-2 block font-medium">账号名称（选填）</span>
+          <input v-model.trim="newName" class="input" maxlength="100" aria-label="账号名称" placeholder="默认使用邮箱" />
+        </label>
         <p v-if="hasMaterial && !editing" class="text-gray-500">已找到保存的登录资料。</p>
         <button v-if="hasMaterial && !editing" class="text-xs text-primary-600 hover:underline" @click="editing = true">修改登录资料</button>
         <label v-else class="block">
-          <span class="mb-2 block font-medium">{{ hasMaterial ? '更新登录资料' : '补充登录资料' }}</span>
+          <span class="mb-2 block font-medium">{{ hasMaterial ? '更新登录资料' : adding ? '登录资料' : '补充登录资料' }}</span>
           <textarea v-model="content" class="input h-24 w-full font-mono text-xs" autocomplete="off" spellcheck="false"
             aria-label="账号登录资料" placeholder="邮箱----密码----2FA&#10;没有 2FA 可在末尾保留 ----" />
           <span class="mt-2 block text-xs text-gray-500">只填写当前账号的资料，加密保存后用于自动登录。</span>
@@ -23,7 +27,7 @@
       <p v-if="error" role="alert" class="text-rose-600 dark:text-rose-400">{{ error }}</p>
     </div>
     <template #footer>
-      <button v-if="account.id" class="btn btn-secondary mr-auto" :disabled="submitting" @click="emit('manual')">手动授权</button>
+      <button v-if="account.id || adding && !running" class="btn btn-secondary mr-auto" :disabled="submitting" @click="emit('manual')">{{ adding ? '手动授权 / API Key' : '手动授权' }}</button>
       <button class="btn btn-secondary" @click="emit('close')">{{ running ? '稍后查看' : '关闭' }}</button>
       <button v-if="running" class="btn btn-secondary text-rose-600" :disabled="submitting" @click="cancelLogin">
         {{ submitting ? '提交中…' : '取消登录' }}
@@ -35,7 +39,7 @@
       <button v-if="!books && !loading" class="btn btn-primary" @click="initialize">重新加载</button>
     </template>
   </BaseDialog>
-  <LoginHandoff v-if="browserOpen && current" :job="current.id" :name="account.name"
+  <LoginHandoff v-if="browserOpen && current" :job="current.id" :name="account.name || current.proposed_name || newName || '添加账号'"
     @close="browserOpen = false" @ended="handoffEnded" />
 </template>
 
@@ -50,6 +54,8 @@ import LoginHandoff from './LoginHandoff.vue'
 
 const props = defineProps<{ account: { id: number; name: string }; unit?: number }>()
 const emit = defineEmits<{ close: []; manual: []; complete: [account: Account] }>()
+const adding = computed(() => !props.account.id && !props.unit)
+const newName = ref(props.account.name)
 const books = ref<Books>()
 const jobId = ref<number>()
 const loading = ref(false), submitting = ref(false), editing = ref(false)
@@ -104,7 +110,11 @@ async function start() {
   submitting.value = true
   error.value = ''
   try {
-    if (props.account.id) {
+    if (adding.value) {
+      const id = await bookAPI.save('add_login', { content: content.value.trim(), name: newName.value.trim() })
+      if (!alive) return
+      jobId.value = id
+    } else if (props.account.id) {
       const data: Record<string, unknown> = { account_id: props.account.id }
       if (content.value.trim()) data.content = content.value.trim()
       const id = await bookAPI.save('relogin', data)
@@ -155,6 +165,7 @@ async function initialize() {
   }
 }
 function latestJob(activeOnly = false) {
+  if (adding.value) return undefined
   return books.value?.jobs.filter(j => (props.account.id ? j.account_id === props.account.id : j.unit_id === props.unit) &&
     (!activeOnly || ['login', 'checking', 'renew', 'verify'].includes(j.status)))
     .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id - a.id)[0]
