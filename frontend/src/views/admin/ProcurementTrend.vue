@@ -88,7 +88,7 @@ import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import { dateRange, rangeBounds, type DateRange } from '@/utils/dateRange'
 import { useI18n } from 'vue-i18n'
 import { useStorage } from '@vueuse/core'
-import { Chart, LinearScale, LineElement, PointElement, Tooltip, type ChartOptions, type ScriptableLineSegmentContext } from 'chart.js'
+import { Chart, LinearScale, LineElement, PointElement, Tooltip, type ChartOptions } from 'chart.js'
 import { Line } from 'vue-chartjs'
 import Icon from '@/components/icons/Icon.vue'
 import { workspaceAPI, type MarketPoint, type PricePoint, type ProcurementProduct } from '@/api/workspace'
@@ -174,16 +174,7 @@ const data = computed(() => ({
     pointRadius: points.value.length > 48 ? 0 : 2.5,
     pointHoverRadius: 4,
     borderWidth: 2,
-    spanGaps: false,
-    segment: {
-      borderColor: ({ p0, p1, p0DataIndex, p1DataIndex }: ScriptableLineSegmentContext) => {
-        // Use the interval at collection time so a new setting can't split old lines.
-        const minutes = Math.max(points.value[p0DataIndex].interval_minutes, points.value[p1DataIndex].interval_minutes)
-        const from = p0.parsed.x
-        const to = p1.parsed.x
-        return from != null && to != null && to - from > minutes * 60_000 * 1.5 ? 'transparent' : colors[key]
-      }
-    }
+    spanGaps: true
   }))
 }))
 const options: ChartOptions<'line'> = {

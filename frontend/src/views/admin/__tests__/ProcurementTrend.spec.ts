@@ -12,7 +12,7 @@ describe('inventory history', () => {
   beforeEach(() => localStorage.clear())
   const at = (i: number) => new Date(1700000000000 + i * 300000).toISOString()
   const props = { product: 'chatgpt-plus' as const, observedAt: at(2), intervalMinutes: 10 }
-  it('plots unchanged prices with stock changes and gaps, including zero', async () => {
+  it('connects stock across missing values while preserving zero', async () => {
     api.priceHistory.mockResolvedValue([9, null, 0].map((stock, i) => ({
       at: at(i), interval_minutes: 10, price: 3.5, currency: 'CNY', stock, available: stock !== 0
     })))
@@ -21,7 +21,7 @@ describe('inventory history', () => {
     const datasets = wrapper.getComponent({ name: 'TrendLine' }).props('data').datasets
     expect(datasets.map((d: { yAxisID: string }) => d.yAxisID)).toEqual(['y', 'stock'])
     expect(datasets[1].data.map((p: { y: number | null }) => p.y)).toEqual([9, null, 0])
-    expect(datasets[1].spanGaps).toBe(false)
+    expect(datasets[1].spanGaps).toBe(true)
     expect(wrapper.text()).toContain('procurement.inventory 0')
     wrapper.unmount()
   })
@@ -31,12 +31,14 @@ describe('inventory history', () => {
     })))
     const wrapper = mount(ProcurementTrend, { props, global: { stubs: { Icon: true } } })
     await flushPromises()
-    expect(wrapper.getComponent({ name: 'TrendLine' }).props('data').datasets[2].data[1].y).toBe(52)
+    const datasets = wrapper.getComponent({ name: 'TrendLine' }).props('data').datasets
+    expect(datasets[2].data[1].y).toBe(52)
+    for (const dataset of datasets) expect(dataset.spanGaps).toBe(true)
     await wrapper.findAll('button').find(b => b.text() === 'procurement.table')!.trigger('click')
     expect(wrapper.findAll('tbody tr').map(row => row.findAll('td')[4].text())).toEqual(['52', '—'])
     wrapper.unmount()
   })
-  it('uses the original sampling intervals after changes and remembers the range', async () => {
+  it('connects observations across missed intervals at their original times and remembers the range', async () => {
     api.priceHistory.mockResolvedValue([0, 2, 6].map(i => ({
       at: at(i), interval_minutes: 10, price: 3.5, stock: 1, currency: 'CNY', available: true
     })))
@@ -48,13 +50,11 @@ describe('inventory history', () => {
     const tick = chart.props('options').scales.x.ticks.callback
     const ticks = [0, 20_000].map(value => ({ value }))
     expect(tick(0, 0, ticks)).not.toBe(tick(20_000, 1, ticks))
-    const dataset = chart.props('data').datasets[0]
-    const stroke = (i: number) => dataset.segment.borderColor({
-      p0: { parsed: dataset.data[i] }, p1: { parsed: dataset.data[i + 1] },
-      p0DataIndex: i, p1DataIndex: i + 1
-    })
-    expect(stroke(0)).toBe(dataset.borderColor)
-    expect(stroke(1)).toBe('transparent')
+    for (const dataset of chart.props('data').datasets) {
+      expect(dataset.data.map((p: { x: number }) => p.x)).toEqual([0, 2, 6].map(i => Date.parse(at(i))))
+      expect(dataset.spanGaps).toBe(true)
+      expect(dataset.segment).toBeUndefined()
+    }
     await wrapper.get('.date-picker-trigger').trigger('click')
     await wrapper.findAll('.date-picker-preset').find(b => b.text() === 'dates.last6Hours')!.trigger('click')
     await wrapper.get('.date-picker-apply').trigger('click')

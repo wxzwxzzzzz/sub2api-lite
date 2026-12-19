@@ -143,10 +143,9 @@ func TestProcurementSnapshots(t *testing.T) {
 	t.Setenv("LITE_PRICEAI_PROXY", "")
 	store := &quoteRecorder{}
 	feed := newProcurementFeed(store)
-	status := http.StatusOK
 	stock := "9"
 	feed.client.Transport = offerTransport(func(r *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{"offers":[{"url":"https://example.com/1","price":3.5,"stockCount":` + stock + `}],"total":1}`))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"offers":[{"url":"https://example.com/1","price":3.5,"stockCount":` + stock + `}],"total":1}`))}, nil
 	})
 	ctx := context.Background()
 	feed.refresh(ctx)
@@ -164,11 +163,57 @@ func TestProcurementSnapshots(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, store.saved, 4)
 	require.Nil(t, store.stocks[3])
-	status = 503
-	page, err := feed.load(ctx, "chatgpt-plus", 0, true)
-	require.NoError(t, err)
-	require.True(t, page.Degraded)
-	require.Len(t, store.saved, 4)
+}
+
+func TestProcurementRetriesBeforeCacheFallback(t *testing.T) {
+	t.Setenv("LITE_PRICEAI_PROXY", "")
+	store := &quoteRecorder{}
+	feed := newProcurementFeed(store)
+	journal := &liteAuthJournalStub{}
+	feed.journal = journal
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		feed.client.Transport = offerTransport(func(*http.Request) (*http.Response, error) {
+			calls++
+			switch calls {
+			case 1:
+				return nil, context.DeadlineExceeded
+			case 2:
+				body := `{"offers":[{"url":"https://example.com/1","price":3.5}],"total":1}`
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+			default:
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+			}
+		})
+		ctx := context.Background()
+		start := time.Now()
+		page, err := feed.load(ctx, "chatgpt-plus", 0, true)
+		require.NoError(t, err)
+		require.False(t, page.Degraded)
+		require.Equal(t, 2, calls)
+		require.Equal(t, time.Second, time.Since(start))
+		require.Len(t, store.saved, 1)
+		require.Len(t, journal.events, 2)
+		require.Equal(t, "timeout", journal.events[0].Reason)
+		require.Equal(t, "retry", journal.events[0].Outcome)
+		require.Equal(t, "ok", journal.events[1].Outcome)
+		require.Equal(t, journal.events[0].Trace, journal.events[1].Trace)
+
+		start = time.Now()
+		fallback, err := feed.load(ctx, "chatgpt-plus", 0, true)
+		require.NoError(t, err)
+		require.True(t, fallback.Degraded)
+		require.Equal(t, page.ObservedAt, fallback.ObservedAt)
+		require.Equal(t, 6, calls)
+		require.Equal(t, 3*time.Second, time.Since(start))
+		require.Len(t, store.saved, 1)
+		require.Len(t, journal.events, 6)
+		for i, event := range journal.events[2:] {
+			require.Equal(t, i+1, event.Info.Attempt)
+			require.Equal(t, 503, event.Info.Status)
+			require.Equal(t, []string{"retry", "retry", "retry", "failed"}[i], event.Outcome)
+		}
+	})
 }
 
 type merchantNamesStub struct {

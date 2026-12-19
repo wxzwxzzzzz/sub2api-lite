@@ -15,10 +15,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httpclient"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	cache "github.com/patrickmn/go-cache"
 	"golang.org/x/sync/singleflight"
 )
@@ -26,6 +28,8 @@ import (
 const (
 	procurementPageSize       = 30
 	procurementMaxOffset      = 300
+	procurementMaxRetries     = 3
+	procurementRetryDelay     = time.Second
 	defaultProcurementMinutes = 10
 )
 
@@ -215,29 +219,22 @@ func (f *procurementFeed) load(ctx context.Context, product string, offset int, 
 				return cached, nil
 			}
 		}
-		fetchErr := errPriceLimited
-		if _, limited := f.pages.Get("limited"); !limited {
-			var fresh *procurementPage
-			endpoint := fmt.Sprintf(procurementEndpoints[product], procurementPageSize, offset)
-			start := time.Now()
-			fresh, fetchErr = f.fetch(ctx, endpoint)
-			f.recordMarketRead("market_offers", product, offset, start, fetchErr, fresh != nil && fresh.Degraded)
-			if fetchErr == nil {
-				fresh.ObservedAt = time.Now().UTC().Truncate(time.Microsecond)
-				if !fresh.Degraded {
-					saved := time.Now()
-					if err := f.record(ctx, product, offset, fresh); err != nil {
-						service.RecordLiteActivity(f.journal, service.LiteActivity{Scope: "market", Step: "market_trend", Outcome: "failed", Reason: "storage", Info: service.LiteActivityInfo{Source: product, Offset: offset, DurationMS: time.Since(saved).Milliseconds()}})
-						fresh.HistoryFailed = true
-						log.Printf("[Procurement] record %s: %v", key, err)
-					}
-					f.pages.Set(key, fresh, f.interval()+15*time.Second)
-					f.pages.Set("last:"+key, fresh, 3*f.interval())
-				} else {
-					f.pages.Set(key, fresh, time.Minute)
+		fresh, fetchErr := f.fetchWithRetry(ctx, product, offset)
+		if fetchErr == nil {
+			fresh.ObservedAt = time.Now().UTC().Truncate(time.Microsecond)
+			if !fresh.Degraded {
+				saved := time.Now()
+				if err := f.record(ctx, product, offset, fresh); err != nil {
+					service.RecordLiteActivity(f.journal, service.LiteActivity{Scope: "market", Step: "market_trend", Outcome: "failed", Reason: "storage", Info: service.LiteActivityInfo{Source: product, Offset: offset, DurationMS: time.Since(saved).Milliseconds()}})
+					fresh.HistoryFailed = true
+					log.Printf("[Procurement] record %s: %v", key, err)
 				}
-				return fresh, nil
+				f.pages.Set(key, fresh, f.interval()+15*time.Second)
+				f.pages.Set("last:"+key, fresh, 3*f.interval())
+			} else {
+				f.pages.Set(key, fresh, time.Minute)
 			}
+			return fresh, nil
 		}
 		if last, ok := f.pages.Get("last:" + key); ok {
 			fallback := *last.(*procurementPage)
@@ -407,6 +404,46 @@ func (h *WorkspaceHandler) ProcurementHistory(c *gin.Context) {
 	response.Success(c, result)
 }
 
+// Retry inside the shared page request, before consulting the last good snapshot.
+func (f *procurementFeed) fetchWithRetry(ctx context.Context, product string, offset int) (*procurementPage, error) {
+	endpoint := fmt.Sprintf(procurementEndpoints[product], procurementPageSize, offset)
+	trace := uuid.NewString()
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if _, limited := f.pages.Get("limited"); limited {
+			return nil, errPriceLimited
+		}
+		start := time.Now()
+		page, err := f.fetch(ctx, endpoint)
+		a := service.LiteActivity{
+			Trace: trace, Scope: "market", Step: "market_offers", Outcome: "ok",
+			Info: service.LiteActivityInfo{Source: product, Offset: offset, Attempt: attempt, DurationMS: time.Since(start).Milliseconds()},
+		}
+		retry := false
+		switch {
+		case errors.Is(err, errPriceLimited):
+			a.Outcome, a.Reason, a.Info.Status = "failed", "throttled", http.StatusTooManyRequests
+		case err != nil:
+			a.Failure(err, "upstream")
+			retry = attempt <= procurementMaxRetries && ctx.Err() == nil && !errors.Is(err, context.Canceled)
+			if retry {
+				a.Outcome, a.Info.RetryMS = "retry", procurementRetryDelay.Milliseconds()
+			}
+		case page.Degraded:
+			a.Outcome, a.Reason = "attention", "partial_feed"
+		}
+		service.RecordLiteActivity(f.journal, a)
+		if !retry {
+			return page, err
+		}
+		if !sleepWithContext(ctx, procurementRetryDelay) {
+			return nil, ctx.Err()
+		}
+	}
+}
+
 // Only the fixed catalog URL is sent upstream, without console credentials.
 func (f *procurementFeed) fetch(ctx context.Context, endpoint string) (*procurementPage, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
@@ -432,7 +469,7 @@ func (f *procurementFeed) fetch(ctx context.Context, endpoint string) (*procurem
 		return nil, errPriceLimited
 	}
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("PriceAI HTTP %d", res.StatusCode)
+		return nil, infraerrors.Newf(res.StatusCode, "", "PriceAI HTTP %d", res.StatusCode)
 	}
 	var page procurementPage
 	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&page); err != nil {
@@ -445,25 +482,4 @@ func (f *procurementFeed) fetch(ctx context.Context, endpoint string) (*procurem
 		page.Offers[i].SourceID = strings.TrimSpace(page.Offers[i].SourceID)
 	}
 	return &page, nil
-}
-
-func (f *procurementFeed) recordMarketRead(step, product string, offset int, start time.Time, err error, partial bool) {
-	a := service.LiteActivity{Scope: "market", Step: step, Outcome: "ok", Info: service.LiteActivityInfo{Source: product, DurationMS: time.Since(start).Milliseconds(), Offset: offset}}
-	if err != nil {
-		a.Outcome = "failed"
-		switch {
-		case errors.Is(err, errPriceLimited):
-			a.Reason = "throttled"
-		case errors.Is(err, context.DeadlineExceeded):
-			a.Reason = "timeout"
-		case errors.Is(err, context.Canceled):
-			a.Reason = "cancelled"
-		default:
-			a.Reason = "upstream"
-		}
-	} else if partial {
-		a.Outcome = "attention"
-		a.Reason = "partial_feed"
-	}
-	service.RecordLiteActivity(f.journal, a)
 }

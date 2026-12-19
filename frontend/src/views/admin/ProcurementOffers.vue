@@ -246,8 +246,10 @@ let timer: number | undefined
 function schedule() {
   window.clearTimeout(timer)
   if (!active) return
-  const next = Date.parse(observedAt.value) + intervalMinutes.value * 60000 + 5000 - Date.now()
-  const delay = !Number.isFinite(next) || degraded.value || error.value ? 60000 : Math.max(15000, next)
+  const interval = intervalMinutes.value * 60_000
+  const next = Date.parse(observedAt.value) + interval + 5000 - Date.now()
+  // Leave retries to the server and keep polling at the configured interval.
+  const delay = !Number.isFinite(next) || degraded.value || error.value ? interval : Math.max(15000, next)
   timer = window.setTimeout(() => load(0), delay)
 }
 

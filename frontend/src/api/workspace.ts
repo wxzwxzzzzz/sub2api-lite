@@ -72,7 +72,10 @@ interface ProcurementPage {
 
 export const workspaceAPI = {
   offers: async (product: ProcurementProduct, offset = 0, refresh = false) =>
-    (await apiClient.get<ProcurementPage>('/procurement/offers', { params: { product, offset, refresh: refresh ? 1 : undefined } })).data,
+    (await apiClient.get<ProcurementPage>('/procurement/offers', {
+      // Four 12-second requests with three 1-second pauses can outlast the default timeout.
+      timeout: 60_000, params: { product, offset, refresh: refresh ? 1 : undefined }
+    })).data,
   procurementMerchants: async () =>
     (await apiClient.get<ProcurementMerchant[]>('/procurement/merchants')).data,
   procurementSettings: async () =>
