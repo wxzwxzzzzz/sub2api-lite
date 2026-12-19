@@ -7,16 +7,27 @@ import { useLoginHandoffs } from '@/stores/loginHandoffs'
 vi.mock('@/api/client', () => ({ apiClient: {} }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/' }) }))
-vi.mock('@/stores/app', () => ({ useAppStore: () => ({
-  sidebarCollapsed: false, mobileOpen: false
-}) }))
+const app = vi.hoisted(() => ({ sidebarCollapsed: false, mobileOpen: false, siteVersion: '' }))
+vi.mock('@/stores/app', () => ({ useAppStore: () => app }))
+
+function mountSidebar(version = '', collapsed = false) {
+  app.siteVersion = version
+  app.sidebarCollapsed = collapsed
+  return mount(AppSidebar, { global: {
+    plugins: [createPinia()],
+    stubs: { Icon: true, RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } }
+  } })
+}
 
 describe('personal navigation', () => {
+  it('shows the running version under the brand and keeps one prefix in the collapsed sidebar', () => {
+    expect(mountSidebar('1.2.3').get('.sidebar-brand-title + .sidebar-version').text()).toBe('v1.2.3')
+    expect(mountSidebar('v2.4.0', true).get('.sidebar-header-collapsed .sidebar-version').text()).toBe('v2.4.0')
+    expect(mountSidebar().find('.sidebar-version').exists()).toBe(false)
+  })
+
   it('leads with home and shows pending verification on the login link', async () => {
-    const view = mount(AppSidebar, { global: {
-      plugins: [createPinia()],
-      stubs: { Icon: true, RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } }
-    } })
+    const view = mountSidebar()
     const links = view.findAll('nav a')
     expect(view.findAll('nav > a')).toHaveLength(9)
     expect(links.map(link => link.attributes('href'))).toEqual([

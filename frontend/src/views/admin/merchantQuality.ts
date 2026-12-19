@@ -41,12 +41,19 @@ export function sourceCounts(b: Books, units: Stock[], { jobs, owners } = source
     if (history?.degraded_at) degraded.add(id)
     if (history?.removed_at) removed.add(id)
   }
-  return { degraded: degraded.size, removed: removed.size, banned: banned.size, verification: verification.size }
+  const dead = new Set([...degraded, ...verification, ...banned]).size
+  return { degraded: degraded.size, removed: removed.size, banned: banned.size, verification: verification.size, dead }
+}
+
+function marketId(b: Books, order: Order) {
+  const merchant = b.merchants?.[order.merchant_id]
+  if (order.platform === 'manual' || merchant?.platform === 'manual') return ''
+  return merchant?.sourceId || order.external_id
 }
 
 export function offerSummaries(b: Books, product: Product) {
   const shops = group(b.orders.filter(o => o.product === product && o.platform !== 'manual' && purchased(o)),
-    o => b.merchants?.[o.merchant_id]?.sourceId || o.external_id)
+    o => marketId(b, o))
   const stock = group(b.stock, s => s.order_id)
   const index = sourceIndex(b)
   return new Map([...shops].map(([id, orders]) => {
@@ -118,6 +125,8 @@ export function merchantQuality(b: Books, search: string, live?: OverviewRows, n
       })
     return {
       key: k, id: base.merchant_id, currency: base.currency, shop: base.shop, cost, week, paid, accountUnits, orders: batches.length,
+      sourceId: marketId(b, base),
+      deadRate: accountUnits ? history.dead / accountUnits : 0,
       weekCost: week.reduce((n, s) => n + s.cost, 0),
       healthy: week.filter(s => s.verdict === 'healthy').length,
       abnormal: week.filter(s => s.verdict === 'abnormal').length,

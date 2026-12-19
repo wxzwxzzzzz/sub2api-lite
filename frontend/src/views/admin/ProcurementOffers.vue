@@ -142,7 +142,7 @@
     </div>
     <p v-else-if="nextOffset > 300 && total > nextOffset" class="text-center text-xs text-gray-500">{{ t('procurement.limitReached') }}</p>
     <BaseDialog v-if="history" show width="wide" :title="t('procurement.history')" @close="history = null">
-      <MerchantName class="mb-1 block font-semibold" :shop="history.sourceStoreName" :merchant="history.merchant" inline />
+      <MerchantName class="mb-1 block font-semibold" :shop="history.sourceStoreName" :merchant="history.merchant" />
       <a class="external mb-4 text-sm" :href="history.url" target="_blank" rel="noopener noreferrer">
         {{ history.sourceTitle }} <Icon name="externalLink" size="xs" />
       </a>
@@ -157,7 +157,9 @@ import { useI18n } from 'vue-i18n'
 import { useStorage } from '@vueuse/core'
 import { workspaceAPI, type MerchantNameHistory, type ProcurementOffer, type ProcurementProduct } from '@/api/workspace'
 import Icon from '@/components/icons/Icon.vue'
+import { merchantLabel } from '@/utils/merchant'
 import { availability, formatQuote, groupMerchants, type ShopOffer } from './procurement'
+import { useMerchantFlags } from './useMerchantFlags'
 import MerchantName from '@/components/common/MerchantName.vue'
 import { offerSummaries } from './merchantQuality'
 import Metric from './MerchantMetric.vue'
@@ -172,23 +174,7 @@ const props = defineProps<{
 }>()
 const { t } = useI18n()
 const search = ref('')
-const favoritesKey = 'procurement.' + props.product + '.favorites'
-const favorites = useStorage(favoritesKey, new Set<string>())
-if (props.product === 'openai-phone-verification') {
-  // 旧版已保存过空收藏列表。只补一次默认商家，手动取消后不再添加。
-  const seeded = useStorage(favoritesKey + '.seeded', false)
-  if (!seeded.value) {
-    favorites.value.add('ldxp-2xz9m71j') // 云智仓AI
-    seeded.value = true
-  }
-}
-// Seed once per product. An explicitly cleared set must stay empty on reload.
-const blocked = useStorage('procurement.' + props.product + '.blocked', new Set([
-  '16688-s654941', // 传统ai
-  '16688-s902803', // 坤坤AI
-  '16688-s402946', // 凌创-ai
-  'ldxp-av20r3ge' // bend AI
-]))
+const { favorites, blocked } = useMerchantFlags(props.product)
 const offers = shallowRef<ProcurementOffer[]>([])
 const merchantNames = shallowRef(new Map<string, MerchantNameHistory>())
 const total = ref(0)
@@ -210,7 +196,7 @@ const summaries = shallowRef<ReturnType<typeof offerSummaries>>()
 const merchants = computed(() => groupMerchants(offers.value, search.value, merchantNames.value)
   .map(shop => ({
     ...shop,
-    title: shop.name === shop.currentName ? shop.name : `${shop.name}（${shop.currentName}）`,
+    title: merchantLabel(shop.name, shop.profile),
     summary: summaries.value?.get(shop.id)
   })))
 const hasMore = computed(() => nextOffset.value > 0 && nextOffset.value <= 300 && nextOffset.value < total.value)

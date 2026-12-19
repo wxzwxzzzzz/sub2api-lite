@@ -90,14 +90,17 @@ func TestLocalWorkspaceIgnoresLegacyWebsiteSettings(t *testing.T) {
 		SettingKeySiteName: "old portal", SettingKeyHomeContent: "old homepage",
 	}}
 	svc := NewSettingService(repo, &config.Config{})
+	svc.SetVersion("1.2.3")
 	public, err := svc.GetPublicSettings(context.Background())
 	require.NoError(t, err)
+	require.Equal(t, "1.2.3", public.Version)
 	require.Equal(t, "Sub2API Lite", public.SiteName)
 	injected, err := svc.GetPublicSettingsForInjection(context.Background())
 	require.NoError(t, err)
 	data, err := json.Marshal(injected)
 	require.NoError(t, err)
 	require.NotContains(t, string(data), "old homepage")
+	require.Contains(t, string(data), `"version":"1.2.3"`)
 	require.Contains(t, string(data), "Sub2API Lite")
 	for _, key := range []string{"registration_enabled", "payment_enabled", "channel_monitor", "available_channels", "subscription_enabled", "affiliate_enabled", "password_reset_enabled"} {
 		require.NotContains(t, string(data), key)

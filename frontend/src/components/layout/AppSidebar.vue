@@ -16,14 +16,17 @@
       >
         <img src="/logo.svg" alt="Logo" class="h-full w-full object-contain" />
       </router-link>
-      <div class="sidebar-brand" :class="{ 'sidebar-brand-collapsed': sidebarCollapsed }" :aria-hidden="sidebarCollapsed ? 'true' : 'false'">
+      <div class="sidebar-brand" :class="{ 'sidebar-brand-collapsed': sidebarCollapsed }">
         <router-link
+          v-if="!sidebarCollapsed"
           to="/"
-          class="sidebar-brand-title text-lg font-bold text-gray-900 transition-colors hover:text-primary-600 dark:text-white dark:hover:text-primary-400"
+          class="sidebar-brand-title text-lg font-bold leading-6 text-gray-900 transition-colors hover:text-primary-600 dark:text-white dark:hover:text-primary-400"
           @click="closeMobile"
         >
           Sub2API <span class="text-primary-600 dark:text-primary-400">Lite</span>
         </router-link>
+        <span v-if="version" class="sidebar-version block w-fit max-w-full truncate rounded-lg bg-gray-100 px-2 py-0.5 text-xs font-medium tabular-nums text-gray-600 dark:bg-dark-800 dark:text-dark-300"
+          :title="version">{{ version }}</span>
       </div>
     </div>
 
@@ -93,6 +96,10 @@ const handoffs = useLoginHandoffs()
 const route = useRoute()
 const { t } = useI18n()
 const sidebarCollapsed = computed(() => app.sidebarCollapsed)
+const version = computed(() => {
+  const value = app.siteVersion?.trim()
+  return value ? 'v' + value.replace(/^v/i, '') : ''
+})
 const mobileOpen = computed(() => app.mobileOpen)
 const closeMobile = () => app.setMobileOpen(false)
 const toggleSidebar = () => app.toggleSidebar()
@@ -127,28 +134,27 @@ function navLabel(item: typeof items[number]) {
 }
 
 .sidebar-header-collapsed {
-  gap: 0;
-  padding-left: 1.125rem;
-  padding-right: 1.125rem;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.1875rem;
+  padding-inline: 0.25rem;
 }
 
 .sidebar-brand {
   min-width: 0;
   flex: 1 1 auto;
   white-space: nowrap;
-  transition:
-    max-width 0.22s ease,
-    opacity 0.14s ease,
-    transform 0.14s ease;
   max-width: 12rem;
 }
 
 .sidebar-brand-collapsed {
-  max-width: 0;
-  overflow: hidden;
-  opacity: 0;
-  transform: translateX(-4px);
-  pointer-events: none;
+  flex: none;
+  max-width: 100%;
+}
+
+.sidebar-brand-collapsed .sidebar-version {
+  padding: 0 0.25rem;
+  font-size: 0.6875rem;
 }
 
 .sidebar-brand-title {

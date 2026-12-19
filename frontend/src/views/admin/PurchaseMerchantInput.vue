@@ -16,7 +16,7 @@
     <div id="purchase-shop-hint" aria-live="polite" class="mt-1.5 break-words text-xs leading-5 text-gray-500 dark:text-gray-400">
       <template v-if="linked">
         <span class="text-primary-700 dark:text-primary-400">{{ picked ? '已选' : '已匹配' }} {{ source(linked) }}</span>
-        <span v-if="linked.current !== text.trim()"> · 现名 {{ linked.current }}</span>
+        <span v-if="linked.label !== text.trim()"> · {{ linked.label }}</span>
         <a v-if="homepage" :href="homepage" target="_blank" rel="noopener noreferrer"
           class="ml-2 text-primary-600 hover:underline dark:text-primary-400">商家主页 ↗</a>
         <button v-if="linked.platform !== 'manual'" type="button" class="ml-2 underline" @click="useText">取消关联</button>
@@ -35,11 +35,10 @@
         role="option" :aria-selected="shop === linked" class="cursor-pointer rounded-lg px-3 py-2 text-sm hover:bg-gray-50 dark:hover:bg-dark-700"
         :class="{ 'bg-primary-50 dark:bg-primary-900/30': index === active }" @click="choose(shop)">
         <div class="flex items-center gap-2">
-          <b class="min-w-0 flex-1 break-words font-medium text-gray-900 dark:text-gray-100">{{ shop.name }}</b>
+          <b class="min-w-0 flex-1 break-words font-medium text-gray-900 dark:text-gray-100">{{ shop.label }}</b>
           <span class="max-w-[45%] break-all text-right text-xs text-gray-500 dark:text-gray-400">{{ source(shop) }}</span>
           <Icon v-if="shop === linked" name="check" size="sm" class="shrink-0 text-primary-600" />
         </div>
-        <div v-if="shop.current !== shop.name" class="break-words text-xs leading-5">现名 {{ shop.current }}</div>
         <div v-if="shop.previousNames.length" class="break-words text-xs leading-5 text-gray-500 dark:text-gray-400">
           曾用名 {{ shop.previousNames.join('、') }}
         </div>
@@ -53,7 +52,7 @@ import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { workspaceAPI, type ProcurementMerchant } from '@/api/workspace'
 import Icon from '@/components/icons/Icon.vue'
 import { nameMatcher } from '@/utils/nameSearch'
-import { merchantHomepage, merchantNames } from '@/utils/merchant'
+import { merchantHomepage, merchantLabel, merchantNames } from '@/utils/merchant'
 
 const text = defineModel<string>({ required: true })
 const emit = defineEmits<{ match: [merchant: ProcurementMerchant | undefined] }>()
@@ -64,9 +63,12 @@ const open = ref(false)
 const active = ref(-1)
 const input = ref<HTMLInputElement>()
 const list = ref<HTMLElement>()
-const picked = shallowRef<ProcurementMerchant>()
+const picked = shallowRef<DirectoryEntry>()
 const manual = ref(false)
-const directory = computed(() => shops.value.map(shop => ({ ...shop, ...merchantNames(shop) })))
+const directory = computed(() => shops.value.map(shop => ({
+  ...shop, label: merchantLabel(shop.current, shop), previousNames: merchantNames(shop).previousNames
+})))
+type DirectoryEntry = typeof directory.value[number]
 
 // Pinyin and substring matches are suggestions only. A name shared by
 // multiple identities always needs an explicit choice to link a market shop.
@@ -123,7 +125,7 @@ function toggle() {
   open.value = true
 }
 
-function choose(shop: ProcurementMerchant) {
+function choose(shop: DirectoryEntry) {
   picked.value = shop
   manual.value = false
   text.value = shop.names[0]

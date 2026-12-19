@@ -22,7 +22,7 @@ describe('procurement merchant cards', () => {
     expect(shop.url).toBe(url)
     expect(shop.offers[0].merchant).toMatchObject(history)
     expect(shop.offers[0].sourceStoreName).toBe('新店')
-    expect(merchantLabel('老店', history)).toBe('老店（现名 新店）')
+    expect(merchantLabel('老店', history)).toBe('老店（新店）')
     const [later] = groupMerchants([offer('a', id, { shopUrl: '' }), offer('b', id, { shopUrl: url })])
     expect(later.url).toBe(url)
     expect(merchantHomepage(later.offers[0].merchant)).toBe(url)
@@ -75,6 +75,7 @@ describe('procurement merchant cards', () => {
     expect(shop.name).toBe('改回的店名')
     expect(shop.currentName).toBe(shop.name)
     expect(shop.previousNames).toEqual(['过去的店名'])
+    expect(merchantLabel('过去的店名', shop.profile)).toBe('改回的店名')
     expect(shop.offers[0].sourceStoreName).toBe(shop.name)
     // The current offer is still shown when persisting its name failed.
     const [fresh] = groupMerchants([offer('a2', 'a', { sourceStoreName: ' 新店名 ' })], '', names)

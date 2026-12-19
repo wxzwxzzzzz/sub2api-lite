@@ -2,15 +2,29 @@
   <div v-if="rows.length" class="card overflow-auto">
     <div class="merchant-line border-b text-xs text-gray-500 dark:border-dark-700">
       <span>商家</span><span>订单</span><span>账号</span><span>购号实付</span>
-      <span>当前可用</span><span>曾降智</span><span>需二验</span><span>已封禁</span><span>本地移除</span><span></span>
+      <span>当前可用</span><span>曾降智</span><span>需二验</span><span>已封禁</span>
+      <span title="曾降智、需二验或已封禁的账号去重后，除以购号总数">死号率</span><span></span>
     </div>
     <details v-for="r in rows" :key="r.key" class="group border-b last:border-0 dark:border-dark-700">
-      <summary class="merchant-line cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700">
-        <MerchantName class="min-w-0 text-left font-medium" :shop="r.shop" :merchant="books.merchants?.[r.id]" />
+      <summary class="merchant-line cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700"
+        :style="{ '--risk-color': riskColor(r.deadRate) }">
+        <div class="min-w-0">
+          <MerchantName class="font-medium" :shop="r.shop" :merchant="books.merchants?.[r.id]" />
+          <div v-if="favorites.has(r.sourceId) || blocked.has(r.sourceId)" class="mt-1 flex flex-wrap gap-1.5">
+            <span v-if="favorites.has(r.sourceId)" class="shop-flag bg-amber-50 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+              <Icon name="star" size="xs" class="fill-current" />已收藏
+            </span>
+            <span v-if="blocked.has(r.sourceId)" class="shop-flag bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300">
+              <Icon name="ban" size="xs" />已拉黑
+            </span>
+          </div>
+        </div>
         <Metric :value="r.orders" /><Metric :value="r.accountUnits" />
         <Metric :value="r.paid" :currency="r.currency" /><Metric :value="r.available" />
-        <Metric :value="r.degraded" /><Metric :value="r.verification" />
-        <Metric :value="r.banned" /><Metric :value="r.removed" />
+        <span v-for="key in riskCounts" :key="key" :class="{ 'risk-value font-bold': r[key] }">{{ r[key] || '-' }}</span>
+        <span :class="{ 'risk-value font-bold': r.deadRate }" :title="`去重后 ${r.dead} 个 / 共购入 ${r.accountUnits} 个`">
+          {{ r.deadRate ? (r.deadRate * 100).toFixed(1) + '%' : '-' }}
+        </span>
         <span class="text-center text-gray-400 transition-transform group-open:rotate-90">›</span>
       </summary>
       <div class="space-y-3 px-5 pb-4">
@@ -68,11 +82,22 @@ import { computed, ref, watch } from 'vue'
 import { accountAudio, type OverviewRows } from '@/api/admin/accountAudio'
 import { dateTime, type Books, type Owner } from '@/api/purchaseBook'
 import { merchantQuality } from './merchantQuality'
+import { useMerchantFlags } from './useMerchantFlags'
 import MerchantName from '@/components/common/MerchantName.vue'
+import Icon from '@/components/icons/Icon.vue'
 import Metric from './MerchantMetric.vue'
 
 const props = defineProps<{ books: Books; search: string }>()
 defineEmits<{ review: [owner: Owner] }>()
+const { favorites, blocked } = useMerchantFlags('chatgpt-plus')
+const riskCounts = ['degraded', 'verification', 'banned'] as const
+
+function riskColor(rate: number) {
+  return rate <= 0.5
+    ? `color-mix(in srgb, var(--low), var(--mid) ${rate * 200}%)`
+    : `color-mix(in srgb, var(--mid), var(--high) ${(rate - 0.5) * 200}%)`
+}
+
 const live = ref<OverviewRows>()
 const verdict: Record<string, string> = { healthy: '正常', abnormal: '异常', unknown: '未知', pending: '待采样' }
 const evidence: Record<string, string> = {
@@ -94,8 +119,8 @@ const rows = computed(() => merchantQuality(props.books, props.search, live.valu
 <style scoped>
 .merchant-line {
   display: grid;
-  min-width: 840px;
-  grid-template-columns: minmax(150px, 2fr) repeat(2, 0.7fr) 1.3fr minmax(64px, 1fr) repeat(4, 0.85fr) 24px;
+  min-width: 880px;
+  grid-template-columns: minmax(200px, 2.6fr) repeat(2, 0.7fr) 1.3fr minmax(64px, 1fr) repeat(4, 0.85fr) 24px;
   gap: 0.75rem;
   align-items: center;
   padding: 0.85rem 1.25rem;
@@ -103,6 +128,20 @@ const rows = computed(() => merchantQuality(props.books, props.search, live.valu
   font-variant-numeric: tabular-nums;
 }
 .merchant-line > :first-child { text-align: left; }
+.shop-flag {
+  @apply inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium;
+}
+summary.merchant-line {
+  --low: #047857;
+  --mid: #b45309;
+  --high: #be123c;
+}
+.dark summary.merchant-line {
+  --low: #6ee7b7;
+  --mid: #fdba74;
+  --high: #fb7185;
+}
+.risk-value { color: var(--risk-color); }
 summary::-webkit-details-marker { display: none; }
 th, td {
   padding: 10px 12px;

@@ -53,7 +53,7 @@
         <article v-for="o in deletedOrders" :key="o.id" class="card flex flex-wrap items-center gap-4 p-4">
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-center gap-3">
-              <b>#{{ o.id }} · <MerchantName :shop="o.shop" :merchant="orderMerchant(o)" inline /></b>
+              <b>#{{ o.id }} · <MerchantName :shop="o.shop" :merchant="orderMerchant(o)" /></b>
               <span class="badge">{{ names[o.product] }} × {{ o.quantity }}</span>
               <span>实付 {{ money(o.paid, o.currency) }}</span>
             </div>
@@ -254,7 +254,7 @@
     <PurchaseRecord v-if="registering" @close="registering = false" @saved="recorded" />
     <BaseDialog v-if="removeTarget" show title="彻底删除采购记录？" width="narrow" @close="cancelRemove">
       <p class="break-words font-medium">
-        #{{ removeTarget.id }} · <MerchantName :shop="removeTarget.shop" :merchant="orderMerchant(removeTarget)" inline />
+        #{{ removeTarget.id }} · <MerchantName :shop="removeTarget.shop" :merchant="orderMerchant(removeTarget)" />
         · {{ names[removeTarget.product] }} × {{ removeTarget.quantity }}
         · {{ money(removeTarget.paid, removeTarget.currency) }}
       </p>

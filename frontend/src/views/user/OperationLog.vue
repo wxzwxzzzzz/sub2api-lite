@@ -62,7 +62,7 @@
                     <div class="mt-1 flex flex-wrap gap-x-5 gap-y-1">
                       <template v-for="(value, key) in row.local" :key="key">
                         <span v-if="typeof value === 'string'" class="select-all break-all">
-                          {{ fieldLabels[key] || key }}&emsp;<MerchantName v-if="key === 'shop'" :shop="value" :merchant="row.local.merchant" inline />
+                          {{ fieldLabels[key] || key }}&emsp;<MerchantName v-if="key === 'shop'" :shop="value" :merchant="row.local.merchant" />
                           <template v-else>{{ value }}</template>
                         </span>
                       </template>

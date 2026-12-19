@@ -509,7 +509,7 @@ describe('Lite account cards', () => {
     await flushPromises()
     await view.get('[data-testid="category-verification"]').trigger('click')
     await flushPromises()
-    expect(view.get('[data-testid="access-stock"] a[target="_blank"]').text()).toContain('现名 新店')
+    expect(view.get('[data-testid="access-stock"] a[target="_blank"]').text()).toBe('测试（新店）')
     expect(view.get('[data-testid="access-stock"] a[href="/admin/auto-login?order=8"]').text()).toContain('采购 #8')
     await view.get('[data-testid="stock-login"]').trigger('click')
     const dialog = view.getComponent(AccountLoginDialog)

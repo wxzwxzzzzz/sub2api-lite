@@ -201,7 +201,7 @@
               @click="stockLogin = row">重新登录</button>
             <div class="flex items-center justify-between gap-2 border-t pt-2 text-xs dark:border-dark-700">
               <div class="min-w-0">
-                <MerchantName :shop="row.shop" :merchant="row.merchant" inline />
+                <MerchantName :shop="row.shop" :merchant="row.merchant" />
                 · <a class="whitespace-nowrap text-primary-600 hover:underline" :href="'/admin/auto-login?order=' + row.order_id">采购 #{{ row.order_id }}</a>
               </div>
               <strong class="shrink-0" :title="'购号 ' + money(row.cost, row.currency) + ' ＋ 接码 ' + money(row.phone_cost, row.currency)">合计 {{ money(row.total_cost, row.currency) }}</strong>

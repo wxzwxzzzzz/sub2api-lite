@@ -40,6 +40,19 @@ describe('商家七日表现', () => {
     expect(row).toMatchObject({ accountUnits: 3, degraded: 1, removed: 1, banned: 1, available: 1 })
     expect(merchantQuality(b, '', undefined, now)[0].available).toBe('—')
   })
+  it('死号率按购号总数计算，同一账号跨状态或跨批次只算一次，单独本地移除不计入', () => {
+    const { b, order, stock } = sample()
+    b.orders.push({ ...order, id: 2, quantity: 7 })
+    b.stock.push({ ...stock, id: 4, order_id: 2 })
+    b.source_history![2] = { removed_at: day(4) }
+    b.source_history![4] = { degraded_at: day(5) }
+    const counts = () => merchantQuality(b, '', undefined, now)[0]
+    expect(counts()).toMatchObject({ accountUnits: 10, degraded: 1, banned: 1, removed: 2, dead: 1, deadRate: 0.1 })
+    b.jobs = [{ unit_id: 3, status: 'failed', reason: 'email_verification_required' }] as Books['jobs']
+    expect(counts()).toMatchObject({ verification: 1, dead: 2, deadRate: 0.2 })
+    b.source_history![2] = { degraded_at: day(6) }
+    expect(counts()).toMatchObject({ degraded: 2, verification: 1, banned: 1, dead: 3, deadRate: 0.3 })
+  })
   it('首次登录封禁和需二验分别统计，普通超时不计入，验证通过后退出分类', () => {
     const { b } = sample()
     b.stock[2].state = 'reserved'
@@ -131,7 +144,7 @@ describe('商家七日表现', () => {
       5: { charged_at: day(1), target_unit: null, reason: 'no_source' },
       6: { charged_at: day(2), target_unit: null, reason: 'no_owner' }
     }
-    expect(sourceCounts(b, b.stock)).toEqual({ degraded: 1, removed: 1, banned: 1, verification: 0 })
+    expect(sourceCounts(b, b.stock)).toEqual({ degraded: 1, removed: 1, banned: 1, verification: 0, dead: 1 })
     const charges = phoneCosts(b)
     expect(charges.allocated.size).toBe(0)
     expect(charges.unassigned.get('CNY')?.amount).toBe(135)

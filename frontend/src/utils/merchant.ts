@@ -10,8 +10,9 @@ export function merchantNames(history?: MerchantNameHistory | null, currentName 
 }
 
 export function merchantLabel(shop: string, history?: MerchantNameHistory | null) {
-  const { name, currentName } = merchantNames(history, history?.current || shop)
-  return name === currentName ? name : name + '（现名 ' + currentName + '）'
+  const current = history?.current || shop
+  const first = history?.names[0] || current
+  return !current || first === current ? first : first + '（' + current + '）'
 }
 
 export function merchantTerms(shop: string, history?: MerchantNameHistory | null) {

@@ -113,7 +113,7 @@
                 <td>{{ dateTime(r.observed_at) }}</td>
                 <td>
                   <button class="text-primary-600 hover:underline" @click="review = r">{{ r.name }}</button> ·
-                  <MerchantName v-if="r.shop" :shop="r.shop" :merchant="books?.merchants?.[r.merchant_id]" inline />
+                  <MerchantName v-if="r.shop" :shop="r.shop" :merchant="books?.merchants?.[r.merchant_id]" />
                   <template v-else>未关联</template>
                 </td>
                 <td :class="r.verdict === 'degraded' ? 'text-rose-600' : ''">

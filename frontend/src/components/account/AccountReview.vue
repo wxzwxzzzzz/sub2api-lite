@@ -21,7 +21,7 @@
         <div class="space-y-1 text-xs">
           <div v-if="!data.sources?.length" class="text-gray-500">未关联采购来源 · 成本未记录</div>
           <div v-for="s in data.sources" :key="s.id" class="flex flex-wrap items-center gap-3">
-            <MerchantName :shop="s.shop" :merchant="s.merchant" inline />
+            <MerchantName :shop="s.shop" :merchant="s.merchant" />
             <RouterLink
               class="text-primary-600 hover:underline"
               :to="{ path: '/admin/procurement', query: { view: 'orders', order: s.order_id } }"

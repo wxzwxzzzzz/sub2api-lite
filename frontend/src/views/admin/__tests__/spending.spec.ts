@@ -73,7 +73,7 @@ describe('消费清单', () => {
     expect(first.text().match(/demo1@example.invalid/g)).toHaveLength(1)
     expect(first.text()).toContain('已登录')
     expect(first.text()).toContain('¥4.70')
-    expect(first.get('a[href="https://wzyp.cn/shop/actual"]').text()).toContain('现名 新店')
+    expect(first.get('a[href="https://wzyp.cn/shop/actual"]').text()).toBe('甲店（新店）')
     expect(first.get('a[href="/operations?job=10"]').text()).toContain('日志')
     await w.get('input[type=search]').setValue('jiadian xd')
     expect(w.findAll('tbody tr')).toHaveLength(3)
@@ -134,8 +134,7 @@ describe('消费清单', () => {
       expect(w.text()).toContain('ORDER-ONE')
     }
     const link = w.get('tbody td:nth-child(2) a')
-    expect(link.text()).toContain('甲店')
-    expect(link.text()).toContain('现名 现店')
+    expect(link.text()).toBe('甲店（现店）')
     expect(link.attributes('href')).toBe('https://www.16688.com.cn/shop/S123')
     expect(link.attributes('target')).toBe('_blank')
     expect(w.get('tbody td:nth-child(3) a').attributes('href')).toBe('https://www.16688.store/goods/G123')

@@ -40,6 +40,7 @@ describe('市场报价商家卡片', () => {
         { id: 3, account_id: 4, status: 'checking', verification_reason: 'phone_verification_required' }]
     } as unknown as Books
     const w = await showOffers('chatgpt-plus', books)
+    expect(w.get('article h3').text()).toBe('旧店（新店）')
     const summary = () => w.get('article > p:last-of-type')
     expect(summary().text()).toBe('已购 4 · 曾降智 0 · 需二验 1 · 已封禁 2')
     expect(summary().findAll('.font-bold').map(el => el.text())).toEqual(['4', '1', '2'])
@@ -49,6 +50,21 @@ describe('市场报价商家卡片', () => {
     await flushPromises()
     expect(summary().text()).toBe('已购 4 · 曾降智 1 · 需二验 0 · 已封禁 2')
     w.unmount()
+  })
+
+  it('刷新后保留用户清空的账号黑名单，接码商家取消收藏后不再自动添加', async () => {
+    localStorage.setItem('procurement.chatgpt-plus.blocked', '[]')
+    const accounts = await showOffers('chatgpt-plus', { orders: [] })
+    expect(localStorage.getItem('procurement.chatgpt-plus.blocked')).toBe('[]')
+    accounts.unmount()
+    const key = 'procurement.openai-phone-verification.favorites'
+    const phones = await showOffers('openai-phone-verification', { orders: [] })
+    expect(JSON.parse(localStorage.getItem(key)!)).toContain('ldxp-2xz9m71j')
+    phones.unmount()
+    localStorage.setItem(key, '[]')
+    const reopened = await showOffers('openai-phone-verification', { orders: [] })
+    expect(localStorage.getItem(key)).toBe('[]')
+    reopened.unmount()
   })
 
   it('接码商品保留已购和已消耗', async () => {

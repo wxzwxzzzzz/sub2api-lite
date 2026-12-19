@@ -70,7 +70,7 @@ describe('操作日志', () => {
     expect(w.text()).not.toContain('DEMO-ORDER')
     await w.get('tbody button[aria-expanded]').trigger('click')
     expect(w.text()).toContain('DEMO-ORDER')
-    expect(w.get('a[href="https://www.16688.com.cn/shop/S123"]').text()).toContain('现名 新店')
+    expect(w.get('a[href="https://www.16688.com.cn/shop/S123"]').text()).toBe('甲店（新店）')
     expect(w.text()).not.toContain('sourceId')
     expect(diagnosticRow({ ...row, local })).toEqual(row)
     w.unmount()

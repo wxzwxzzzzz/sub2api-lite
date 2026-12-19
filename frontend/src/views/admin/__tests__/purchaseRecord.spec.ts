@@ -44,13 +44,13 @@ describe('手动登记的商家名称', () => {
     for (const query of ['凌创', 'LINGCHUANG', 'lc-ai', '中间店名', 'tcjyy', '天才 zjdM']) {
       await input.setValue(query)
       expect(w.findAll('[role=option]'), query).toHaveLength(1)
-      expect(w.get('[role=option] b').text()).toBe('凌创-ai')
-      expect(w.get('[role=option]').text()).toContain('现名 Lc天才交易员')
+      expect(w.get('[role=option] b').text()).toBe('凌创-ai（Lc天才交易员）')
       expect(w.get('[role=option]').text()).toContain('曾用名 中间店名')
     }
     expect(load).toHaveBeenCalledOnce()
     await w.get('[role=option]').trigger('click')
     expect(input.element.value).toBe('凌创-ai')
+    expect(w.get('#purchase-shop-hint').text()).toContain('凌创-ai（Lc天才交易员）')
     expect(input.attributes('aria-expanded')).toBe('false')
     expect(w.get('#purchase-shop-hint a').attributes('href')).toBe('https://www.16688.com.cn/shop/S123')
     await w.get('form').trigger('submit')
@@ -156,7 +156,7 @@ describe('购后登记', () => {
     const merchant = { current: '测试店', names: ['老店', '测试店'], shopUrl: 'https://wzyp.cn/shop/test' }
     const w = mount(PurchaseRecord, { props: { offer: { ...offer, merchant } } })
     expect(w.get('form a').attributes('href')).toBe(merchant.shopUrl)
-    expect(w.get('form a').text()).toMatch(/老店.*现名 测试店/)
+    expect(w.get('form a').text()).toBe('老店（测试店）')
     await w.get('textarea').setValue('a----b----c')
     await w.get('input[inputmode=decimal]').setValue('1')
     await w.get('form').trigger('submit')
