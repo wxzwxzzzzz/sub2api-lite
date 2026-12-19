@@ -85,14 +85,17 @@ before(async () => {
     if (url.pathname === '/email-verification' && mode === 'handoff_wrong_email' ||
         url.pathname === '/verify-phone' && mode === 'handoff_wrong_sms') {
       const endpoint = mode === 'handoff_wrong_email' ? 'verify-email' : 'verify-phone'
-      return res.end(`<input name="code" autofocus autocomplete="one-time-code"><p></p><script>
-        document.querySelector('input').oninput = async ({target}) => {
+      // The test sends text as soon as the page is ready, before Chromium may apply autofocus.
+      return res.end(`<input name="code" autocomplete="one-time-code"><p></p><script>
+        const codeInput = document.querySelector('input')
+        codeInput.oninput = async ({target}) => {
           if (target.value.endsWith('correct')) location.assign('/manual-verified${query}')
           else {
             await fetch('/api/accounts/${endpoint}${query}', {method: 'POST'})
             document.querySelector('p').textContent = 'Incorrect code'
           }
         }
+        codeInput.focus()
       </script>`)
     }
     if (url.pathname === '/add-phone') return res.end(mode === 'handoff_phone' ?
