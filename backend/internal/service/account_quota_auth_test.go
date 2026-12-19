@@ -2,18 +2,99 @@ package service
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/stretchr/testify/require"
 )
 
 type quotaAuthRepo struct {
 	*stubQuotaAccountRepo
-	auth []bool
+	auth     []bool
+	revoked  int64
+	stale    bool
+	writeErr error
+}
+
+func (r *quotaAuthRepo) RecordOpenAIRevocation(_ context.Context, owner *Account) (bool, error) {
+	if r.stale || r.writeErr != nil {
+		return false, r.writeErr
+	}
+	r.revoked = owner.ID
+	return true, nil
+}
+
+type liteRevokedTokenCache struct {
+	stubQuotaTokenCache
+	evicted string
+}
+
+func (c *liteRevokedTokenCache) DeleteAccessToken(_ context.Context, key string) error {
+	c.evicted = key
+	return nil
+}
+
+func TestLiteOpenAIRevocation(t *testing.T) {
+	for _, tc := range []struct {
+		body    string
+		revoked bool
+	}{
+		{`{"error":{"code":"token_revoked"}}`, true},
+		{`{"error":{"code":"token_invalidated"}}`, true},
+		{`{"detail":"Encountered invalidated OAuth token for a previous login"}`, true},
+		{`{"error":{"code":"token_expired","message":"Encountered invalidated OAuth token"}}`, false},
+		{`{"error":{"message":"Unauthorized"}}`, false},
+		{`{"error":{"code":"account_deactivated"}}`, false},
+		{`{}`, false},
+	} {
+		require.Equal(t, tc.revoked, quotaTokenRevoked([]byte(tc.body)), tc.body)
+	}
+	ctx := context.Background()
+	a := &Account{ID: 100, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive,
+		Credentials: map[string]any{"access_token": "fake-token", "chatgpt_account_id": "test"}}
+	shadow := &Account{ID: 200, ParentAccountID: &a.ID, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, QuotaDimension: QuotaDimensionSpark}
+	repo := &quotaAuthRepo{stubQuotaAccountRepo: &stubQuotaAccountRepo{accounts: map[int64]*Account{100: a, 200: shadow}}}
+	key := OpenAITokenCacheKey(a)
+	cache := &liteRevokedTokenCache{stubQuotaTokenCache: stubQuotaTokenCache{tokens: map[string]string{key: "fake-token"}}}
+	body := []byte(`{"error":{"code":"token_revoked","message":"private diagnostic"}}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	quota := NewOpenAIQuotaService(repo, nil, NewOpenAITokenProvider(repo, cache, nil), newQuotaRedirectingFactory(srv), nil)
+	svc := &AccountUsageService{accountRepo: repo, openAIQuotaService: quota, cache: &UsageCache{}}
+	repo.stale = true
+	_, err := quota.QueryUsage(ctx, 100)
+	require.Equal(t, "OPENAI_QUOTA_AUTH_CHANGED", infraerrors.Reason(err))
+	require.Empty(t, cache.evicted)
+	repo.stale = false
+	repo.writeErr = errors.New("write failed")
+	_, err = quota.QueryUsage(ctx, 100)
+	require.Equal(t, "OPENAI_QUOTA_STATE_ERROR", infraerrors.Reason(err))
+	require.Empty(t, cache.evicted)
+	repo.writeErr = nil
+	err = quota.recordQuotaRejection(ctx, a.ID, a, "stale-token", body)
+	require.Equal(t, "OPENAI_QUOTA_AUTH_CHANGED", infraerrors.Reason(err))
+	require.Zero(t, repo.revoked)
+	require.NoError(t, quota.recordQuotaRejection(ctx, shadow.ID, a, "fake-token", []byte(`{"error":{"code":"token_expired"}}`)))
+	require.Empty(t, repo.auth)
+	_, err = quota.QueryUsage(ctx, 200)
+	require.Equal(t, "OPENAI_OAUTH_REVOKED", infraerrors.Reason(err))
+	require.NotContains(t, err.Error(), "private diagnostic")
+	require.Equal(t, a.ID, repo.revoked)
+	require.Equal(t, key, cache.evicted)
+	u, err := svc.getOpenAIUsage(ctx, a, true)
+	require.NoError(t, err)
+	require.Equal(t, "token_revoked", u.ErrorCode)
+	require.Equal(t, OpenAIAuthRevokedMessage, u.Error)
+	require.Empty(t, repo.auth)
 }
 
 func (r *quotaAuthRepo) RecordOpenAIQuotaAuth(_ context.Context, id int64, token string, unauthorized bool) error {

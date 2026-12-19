@@ -622,7 +622,7 @@ const loadUsageBatch = async (accountIDs: number[], force: boolean) => {
     usageBatchByAccountId.value = nextUsage
     usageBatchErrorByAccountId.value = nextErrors
     usageBatchLoadingByAccountId.value = nextLoading
-    if (force || Object.values(usageMap).some(item => item?.error_code === 'unauthenticated')) {
+    if (force || Object.values(usageMap).some(item => item?.error_code === 'unauthenticated' || item?.error_code === 'token_revoked')) {
       void refreshOverview(true)
     }
   } catch (error) {
@@ -1225,6 +1225,7 @@ const handleManualRefresh = async (failedOnly=false) => {
     }
     let failed = 0
     let unauthorized = 0
+    let revoked = 0
     refreshProgress.value = '0/' + ids.length
     for (let i = 0; i < ids.length; i += 6) {
       if (audioController.signal.aborted) return
@@ -1236,6 +1237,7 @@ const handleManualRefresh = async (failedOnly=false) => {
         for (const id of batch) {
           const usage = result.usage?.[id]
           if (usage?.error_code === 'unauthenticated') unauthorized++
+          else if (usage?.error_code === 'token_revoked') revoked++
           else if (!usage || usage.error_code || result.errors?.[id]) failed++
         }
       } catch {
@@ -1246,9 +1248,9 @@ const handleManualRefresh = async (failedOnly=false) => {
     }
     if (audioController.signal.aborted) return
     const message = zh.value
-      ? '已检查 ' + ids.length + ' 个账号，401 异常 ' + unauthorized + ' 个，查询失败 ' + failed + ' 个'
-      : 'Checked ' + ids.length + ' accounts, 401 errors ' + unauthorized + ', failed ' + failed
-    if (failed || unauthorized) appStore.showWarning(message)
+      ? `已检查 ${ids.length} 个账号，401 异常 ${unauthorized} 个，授权失效 ${revoked} 个，查询失败 ${failed} 个`
+      : `Checked ${ids.length} accounts, 401 errors ${unauthorized}, revoked ${revoked}, failed ${failed}`
+    if (failed || unauthorized || revoked) appStore.showWarning(message)
     else appStore.showSuccess(message)
   } catch {
     appStore.showError(zh.value ? '无法读取当前分类的账号' : 'Could not load matching accounts')

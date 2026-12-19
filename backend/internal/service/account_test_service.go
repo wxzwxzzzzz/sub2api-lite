@@ -1063,7 +1063,9 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 		}
 		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil {
 			if isOAuth && authToken != "" {
-				recordOpenAIAuthCheck(ctx, s.accountRepo, credentialAccount.ID, authToken, true)
+				if authErr := recordOpenAIRejection(ctx, s.accountRepo, nil, credentialAccount, authToken, body); authErr != nil {
+					return s.sendErrorAndEnd(c, authErr.Error())
+				}
 			} else {
 				_ = s.accountRepo.SetError(ctx, account.ID, fmt.Sprintf("Authentication failed (401): %s", string(body)))
 			}
@@ -2421,7 +2423,9 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusUnauthorized && s.accountRepo != nil {
 			if isOAuth && authToken != "" {
-				recordOpenAIAuthCheck(ctx, s.accountRepo, credentialAccount.ID, authToken, true)
+				if authErr := recordOpenAIRejection(ctx, s.accountRepo, nil, credentialAccount, authToken, body); authErr != nil {
+					return s.sendErrorAndEnd(c, authErr.Error())
+				}
 			} else {
 				_ = s.accountRepo.SetError(ctx, account.ID, fmt.Sprintf("Authentication failed (401): %s", string(body)))
 			}

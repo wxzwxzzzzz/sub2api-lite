@@ -84,7 +84,7 @@
         </div>
         <div v-if="authFailed || usageError || usage?.error || usage?.error_code" role="alert" class="text-[11px] text-amber-700 dark:text-amber-300">
           <template v-if="authFailed">
-            {{ zh ? '401 认证失败' : '401 Unauthorized' }}{{ hasReading ? (zh ? '，显示上次额度' : ' · Previous quota shown') : '' }}
+            {{ authMessage }}{{ hasReading ? (zh ? '，显示上次额度' : ' · Previous quota shown') : '' }}
           </template>
           <template v-else>{{ t(hasReading ? 'admin.accounts.usageWindow.quotaRefreshFailedCached' : 'admin.accounts.usageWindow.quotaRefreshFailedUnknown') }}</template>
         </div>
@@ -222,7 +222,12 @@ const plan = computed(() => {
   if (a.parent_account_id) return 'Spark'
   return String(a.credentials?.plan_type || a.parent_plan_type || 'OAuth')
 })
-const authFailed = computed(() => props.usage?.error_code === 'unauthenticated' ||
+const authRevoked = computed(() => props.usage?.error_code === 'token_revoked' ||
+  (props.account.status === 'error' && props.account.error_message?.startsWith('HTTP 401 · OAuth 授权已失效')))
+const authMessage = computed(() => authRevoked.value
+  ? (zh.value ? '授权已失效，请重新登录' : 'Authorization revoked. Sign in again')
+  : (zh.value ? '401 认证失败' : '401 Unauthorized'))
+const authFailed = computed(() => authRevoked.value || props.usage?.error_code === 'unauthenticated' ||
   (props.account.status === 'error' && /\b401\b/.test(props.account.error_message || '')))
 const snapshot = computed(() => props.overview?.verification ?? props.overview?.deletion)
 const status = computed(() => {
@@ -232,6 +237,7 @@ const status = computed(() => {
   const warn = 'text-amber-600 dark:text-amber-400'
   if (props.overview?.category === 'verification') return { text: zh.value ? '需二验' : 'Verification required', color: warn }
   if (props.overview?.category === 'deleted') return { text: zh.value ? '已封禁' : 'Banned', color: bad }
+  if (authRevoked.value) return { text: zh.value ? '授权已失效' : 'Authorization revoked', color: bad }
   if (authFailed.value) return { text: zh.value ? '异常 401' : 'Error 401', color: bad }
   if (a.status === 'error') return { text: t('admin.accounts.status.error'), color: bad }
   if (!a.schedulable && props.overview?.category === 'degraded') return { text: zh.value ? '降智暂停' : 'Paused for degradation', color: bad }

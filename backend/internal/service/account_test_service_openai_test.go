@@ -504,13 +504,32 @@ func TestAccountTestService_OpenAI429WithoutResetSignalDoesNotMutateRuntimeState
 	require.Nil(t, account.RateLimitResetAt)
 }
 
-func TestAccountTestService_OpenAI401SetsPermanentErrorOnly(t *testing.T) {
+// Lite records an OAuth 401 against the credential used by the request.
+type liteAccountAuthTestRepo struct {
+	openAIAccountTestRepo
+	checkedID    int64
+	checkedToken string
+	rejected     bool
+	revokedID    int64
+}
+
+func (r *liteAccountAuthTestRepo) RecordOpenAIQuotaAuth(_ context.Context, id int64, token string, rejected bool) error {
+	r.checkedID, r.checkedToken, r.rejected = id, token, rejected
+	return nil
+}
+
+func (r *liteAccountAuthTestRepo) RecordOpenAIRevocation(_ context.Context, a *Account) (bool, error) {
+	r.revokedID = a.ID
+	return true, nil
+}
+
+func TestAccountTestService_OpenAI401ChecksCredentialBeforeRecording(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx, _ := newTestContext()
 
 	resp := newJSONResponse(http.StatusUnauthorized, `{"error":"bad token"}`)
 
-	repo := &openAIAccountTestRepo{}
+	repo := &liteAccountAuthTestRepo{}
 	upstream := &queuedHTTPUpstream{responses: []*http.Response{resp}}
 	svc := &AccountTestService{accountRepo: repo, httpUpstream: upstream}
 	account := &Account{
@@ -524,11 +543,23 @@ func TestAccountTestService_OpenAI401SetsPermanentErrorOnly(t *testing.T) {
 
 	err := svc.testOpenAIAccountConnection(ctx, account, "gpt-5.4", "", "")
 	require.Error(t, err)
-	require.Equal(t, account.ID, repo.setErrorID)
-	require.Contains(t, repo.setErrorMsg, "Authentication failed (401)")
+	require.Equal(t, account.ID, repo.checkedID)
+	require.Equal(t, "test-token", repo.checkedToken)
+	require.True(t, repo.rejected)
+	require.Zero(t, repo.revokedID)
+	require.Zero(t, repo.setErrorID)
 	require.Zero(t, repo.rateLimitedID)
 	require.Zero(t, repo.clearedErrorID)
 	require.Nil(t, account.RateLimitResetAt)
+
+	ctx, _ = newTestContext()
+	repo.checkedID = 0
+	upstream.responses = []*http.Response{newJSONResponse(http.StatusUnauthorized, `{"error":{"code":"token_revoked"}}`)}
+	err = svc.testOpenAIAccountConnection(ctx, account, "gpt-5.4", "", "")
+	require.Error(t, err)
+	require.Equal(t, account.ID, repo.revokedID)
+	require.Zero(t, repo.checkedID)
+	require.Zero(t, repo.setErrorID)
 }
 
 func TestAccountTestService_OfficialOpenAIAPIKeyResponsesUsesStandardRequest(t *testing.T) {

@@ -830,6 +830,9 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 			}
 		}
 		switch {
+		case infraerrors.Reason(queryErr) == "OPENAI_OAUTH_REVOKED":
+			usage.ErrorCode = "token_revoked"
+			usage.Error = OpenAIAuthRevokedMessage
 		case infraerrors.Code(queryErr) == http.StatusUnauthorized && infraerrors.Reason(queryErr) == "OPENAI_QUOTA_UPSTREAM_ERROR":
 			usage.ErrorCode = errorCodeUnauthenticated
 			usage.Error = OpenAIAuthFailureMessage

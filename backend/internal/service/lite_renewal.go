@@ -151,18 +151,19 @@ func (s *AccountUsageService) handleRenewal(parent context.Context, j LiteRenewa
 		return "skipped", "unconfirmed"
 	}
 	record("load_identity", "ok", "", nil)
-	if account.Status != StatusActive && (account.Status != StatusError || account.ErrorMessage != OpenAIAuthFailureMessage) {
+	revoked := account.Status == StatusError && account.ErrorMessage == OpenAIAuthRevokedMessage
+	if !revoked && account.Status != StatusActive && (account.Status != StatusError || account.ErrorMessage != OpenAIAuthFailureMessage) {
 		record("verify_identity", "attention", "changed", nil)
 		return "skipped", "changed"
 	}
-	if j.Renew && account.Status == StatusError {
+	if (j.Renew || revoked) && account.Status == StatusError {
 		digest := sha256.Sum256([]byte(account.GetOpenAIAccessToken()))
 		if j.Version != "" && hex.EncodeToString(digest[:]) != j.Version {
 			record("renew_identity", "attention", "changed", nil)
 			return "verify", "changed"
 		}
 		p := s.openAIQuotaService.tokenProvider
-		if strings.TrimSpace(account.GetOpenAIRefreshToken()) == "" || account.GetOpenAIAccessToken() == "" || account.IsOpenAIPersonalAccessToken() {
+		if revoked || strings.TrimSpace(account.GetOpenAIRefreshToken()) == "" || account.GetOpenAIAccessToken() == "" || account.IsOpenAIPersonalAccessToken() {
 			record("renew_identity", "attention", "relogin", nil)
 			return "login", "authorization"
 		}

@@ -136,3 +136,21 @@ func TestLiteRenewalNeverRotatesNewerCredentials(t *testing.T) {
 		t.Fatal(state, reason)
 	}
 }
+
+func TestLiteRevokedRequiresNewAuthorization(t *testing.T) {
+	a := &Account{ID: 7, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusError, ErrorMessage: OpenAIAuthRevokedMessage,
+		Credentials: map[string]any{"access_token": "current", "refresh_token": "unused"}}
+	repo := &liteJournalRepo{account: a}
+	s := &AccountUsageService{accountRepo: repo, openAIQuotaService: &OpenAIQuotaService{}}
+	if AccountOverviewAt(a, time.Now()).Category != "abnormal" {
+		t.Fatal("revoked authorization is not evidence of a ban or a verification challenge")
+	}
+	state, reason := s.handleRenewal(context.Background(), LiteRenewal{ID: 3, AccountID: a.ID, Renew: true, Version: "stale"})
+	if state != "verify" || reason != "changed" {
+		t.Fatal(state, reason)
+	}
+	state, reason = s.handleRenewal(context.Background(), LiteRenewal{ID: 3, AccountID: a.ID, Renew: true})
+	if state != "login" || reason != "authorization" {
+		t.Fatal(state, reason)
+	}
+}

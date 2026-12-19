@@ -462,6 +462,16 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 		// The personal gateway, audio checks and quota reads share the same
 		// credential-version check and durable, deduplicated recovery queue.
 		if authAccount.IsOpenAIOAuth() && !authAccount.IsShadow() && !authAccount.IsSyntheticUITest() {
+			if recorder, ok := s.accountRepo.(openAIRevocationRecorder); ok && !account.IsShadow() && quotaTokenRevoked(responseBody) {
+				applied, err := recorder.RecordOpenAIRevocation(ctx, authAccount)
+				if err != nil {
+					slog.Warn("lite_gateway_revocation_write_failed", "account_id", authAccount.ID, "error", err)
+				}
+				if applied && s.tokenCacheInvalidator != nil {
+					_ = s.tokenCacheInvalidator.InvalidateToken(ctx, authAccount)
+				}
+				return applied
+			}
 			if recorder, ok := s.accountRepo.(openAIQuotaAuthRecorder); ok && authAccount.GetOpenAIAccessToken() != "" {
 				if err := recorder.RecordOpenAIQuotaAuth(ctx, authAccount.ID, authAccount.GetOpenAIAccessToken(), true); err == nil {
 					if s.tokenCacheInvalidator != nil {

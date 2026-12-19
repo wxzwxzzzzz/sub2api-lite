@@ -120,6 +120,21 @@ describe('personal account card', () => {
     expect(card.text()).not.toContain('禁用原因：降智')
   })
 
+  it('distinguishes revoked authorization from a generic 401 and a ban', async () => {
+    const card = mountCard()
+    await card.setProps({
+      usage: { ...card.props('usage'), error_code: 'token_revoked' } as AccountUsageInfo
+    })
+    expect(card.get('[role="alert"]').text()).toContain('授权已失效，请重新登录，显示上次额度')
+    expect(card.text()).not.toContain('已封禁')
+    await card.setProps({
+      account: { ...card.props('account'), status: 'error', error_message: 'HTTP 401 · OAuth 授权已失效，请重新授权' },
+      usage: undefined, compact: true
+    })
+    expect(card.text()).toContain('授权已失效')
+    expect(card.text()).not.toContain('异常 401')
+  })
+
   it('keeps unknown usage distinct from a zero reading', () => {
     const card = mountCard()
     expect(card.text()).toContain('30%')

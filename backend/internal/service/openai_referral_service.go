@@ -110,7 +110,7 @@ func (s *OpenAIQuotaService) referralCall(ctx context.Context, id int64, program
 	if s.referralClient == nil {
 		return OpenAIReferralCall{}, infraerrors.New(http.StatusServiceUnavailable, "OPENAI_REFERRAL_NOT_CONFIGURED", "referral service is unavailable")
 	}
-	token, accountID, proxy, fedRAMP, err := s.prepareUpstreamCall(ctx, id)
+	token, accountID, proxy, fedRAMP, _, err := s.prepareUpstreamCall(ctx, id)
 	if err != nil {
 		return OpenAIReferralCall{}, err
 	}

@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
@@ -41,4 +42,36 @@ func (r *accountRepository) RecordOpenAIQuotaAuth(ctx context.Context, id int64,
 		r.syncSchedulerAccountSnapshotDetached(ctx, id)
 	}
 	return err
+}
+
+// RecordOpenAIRevocation preserves manual pauses and unrelated errors. The
+// credential and proxy must still match the request that received the 401.
+func (r *accountRepository) RecordOpenAIRevocation(ctx context.Context, owner *service.Account) (bool, error) {
+	if owner == nil || !owner.IsOpenAIOAuth() || owner.IsShadow() || owner.GetOpenAIAccessToken() == "" {
+		return false, nil
+	}
+	expected, err := json.Marshal(normalizeJSONMap(owner.Credentials))
+	if err != nil {
+		return false, err
+	}
+	result, err := r.sql.ExecContext(ctx, `WITH updated AS (
+ UPDATE accounts SET status='error', error_message=$4, auth_checked_at=clock_timestamp(),
+ quota_retry_at=NULL, updated_at=now()
+ WHERE id=$1 AND deleted_at IS NULL AND platform='openai' AND type='oauth' AND parent_account_id IS NULL
+ AND credentials=$2::jsonb AND proxy_id IS NOT DISTINCT FROM $3
+ AND (status='active' OR (status='error' AND error_message IN ($4,$5)))
+ AND NOT EXISTS (SELECT FROM lite_current_access c WHERE c.account_id=accounts.id)
+ RETURNING id
+)
+INSERT INTO scheduler_outbox(event_type,account_id) SELECT $6,id FROM updated`,
+		owner.ID, string(expected), owner.ProxyID, service.OpenAIAuthRevokedMessage,
+		service.OpenAIAuthFailureMessage, service.SchedulerOutboxEventAccountChanged)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	if n > 0 {
+		r.syncSchedulerAccountSnapshotDetached(ctx, owner.ID)
+	}
+	return n > 0, err
 }
