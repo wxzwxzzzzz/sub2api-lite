@@ -29,11 +29,14 @@
 
     <nav class="sidebar-nav scrollbar-hide">
       <router-link v-for="item in items" :key="item.path" :to="item.path"
-        class="sidebar-link mb-1" :title="t(item.label)" :aria-label="t(item.label)"
+        class="sidebar-link relative mb-1" :title="navLabel(item)" :aria-label="navLabel(item)"
         :class="{ 'sidebar-link-active': route.path === item.path, 'sidebar-link-collapsed': sidebarCollapsed }"
         @click="closeMobile">
         <Icon :name="item.icon" size="md" class="shrink-0" />
         <span v-if="!sidebarCollapsed" class="sidebar-label">{{ t(item.label) }}</span>
+        <span v-if="item.label === 'nav.autoLogin' && handoffs.pending.length"
+          class="rounded-full bg-amber-100 px-1.5 text-xs font-semibold tabular-nums text-amber-900 dark:bg-amber-900 dark:text-amber-100"
+          :class="sidebarCollapsed ? 'absolute right-0 top-0' : 'ml-auto'">{{ handoffs.pending.length }}</span>
       </router-link>
     </nav>
 
@@ -82,9 +85,11 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
+import { useLoginHandoffs } from '@/stores/loginHandoffs'
 import Icon from '@/components/icons/Icon.vue'
 
 const app = useAppStore()
+const handoffs = useLoginHandoffs()
 const route = useRoute()
 const { t } = useI18n()
 const sidebarCollapsed = computed(() => app.sidebarCollapsed)
@@ -108,6 +113,11 @@ const items = [
   { path: '/admin/ops', label: 'nav.ops', icon: 'cpu' },
   { path: '/admin/settings', label: 'nav.settings', icon: 'cog' },
 ] as const
+
+function navLabel(item: typeof items[number]) {
+  const count = handoffs.pending.length
+  return item.label === 'nav.autoLogin' && count ? t(item.label) + ' · ' + count + ' 个账号等待验证' : t(item.label)
+}
 </script>
 
 <style scoped>

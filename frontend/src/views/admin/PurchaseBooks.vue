@@ -41,10 +41,10 @@
     </div>
     <p v-if="error" role="alert" class="text-rose-600">{{ error }}</p>
     <p v-if="!books && !error">读取中…</p>
-    <div v-if="section === 'stock' && manualJobs.length" class="card flex flex-wrap items-center gap-3 border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/20">
-      <span class="text-amber-800 dark:text-amber-300">{{ manualJobs.length }} 个账号等待用户操作</span>
-      <button v-for="job in manualJobs" :key="job.id" class="btn btn-secondary" @click="manualJob = job">
-        {{ job.proposed_name || '账号 #' + (job.account_id || job.unit_id) }} · 打开浏览器
+    <div v-if="section === 'stock' && handoffs.pending.length" class="card flex flex-wrap items-center gap-3 border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/20">
+      <span class="text-amber-800 dark:text-amber-300">{{ handoffs.pending.length }} 个账号等待用户操作</span>
+      <button v-for="job in handoffs.pending" :key="job.handoff_id" class="btn btn-secondary" :title="job.email" @click="handoffs.open(job)">
+        {{ job.name || job.email }}<span v-if="job.account_id"> #{{ job.account_id }}</span> · 打开浏览器
       </button>
     </div>
     <template v-if="books">
@@ -161,7 +161,7 @@
                     <small v-if="s.phone_cost">购号 {{ money(s.cost, s.currency) }} ＋ 接码 {{ money(s.phone_cost, s.currency) }}</small>
                   </td>
                   <td class="space-x-3 text-right">
-                    <button v-if="job?.status === 'checking' && job.phase === 'login_manual'" class="font-semibold" @click="manualJob = job">打开浏览器</button>
+                    <button v-if="job?.status === 'checking' && job.phase === 'login_manual'" class="font-semibold" @click="handoffs.open(job)">打开浏览器</button>
                     <button v-if="job && ['login','checking','renew','verify'].includes(job.status)" :disabled="cancellingJobs.has(job.id)" @click="cancelLogin(job)">取消登录</button>
                     <button v-if="canLogin(s)" :disabled="busy || startingLogin !== undefined" @click="loginFromStock(s)">
                       {{ startingLogin === s.id ? '提交中…' : state === 'verification' ? '重新登录' : '登录' }}
@@ -237,7 +237,7 @@
             <span>{{ dateTime(j.updated_at) }}</span>
             <button v-if="owner(j.account_id)?.status === 'error' && !owner(j.account_id)?.upstream_at && !owner(j.account_id)?.removed_at && jobIssue(j) !== 'banned' && !['login','checking','renew','verify'].includes(j.status)"
               @click="loginUnit = undefined; loginOwner = owner(j.account_id)">重新登录</button>
-            <button v-if="j.status === 'checking' && j.phase === 'login_manual'" @click="manualJob = j">打开浏览器</button>
+            <button v-if="j.status === 'checking' && j.phase === 'login_manual'" @click="handoffs.open(j)">打开浏览器</button>
             <button v-if="['login','checking','renew','verify'].includes(j.status)" :disabled="cancellingJobs.has(j.id)" @click="cancelLogin(j)">取消登录</button>
             <a class="ml-auto text-primary-600 hover:underline" :href="'/operations?job=' + j.id" target="_blank" rel="noopener">日志</a>
           </div>
@@ -288,9 +288,6 @@
     <ReAuthAccountModal v-if="manualOwner" show prefer-manual :account="manualOwner" :verification-required="manualVerification"
       @close="manualOwner = undefined" @reauthorized="manualOwner = undefined; load()" />
     <AccountReview v-if="review" :account="review" @close="review = undefined" />
-    <LoginHandoff v-if="manualJob" :key="manualAttempt(manualJob)" :job="manualJob"
-      :name="manualJob.proposed_name || '账号 #' + (manualJob.account_id || manualJob.unit_id)"
-      @close="closeHandoff" @ended="handoffEnded" />
   </section>
 </template>
 
@@ -302,7 +299,7 @@ import { useIntervalFn } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import {
   bookAPI,
-  cancelLoginJob, manualAttempt,
+  cancelLoginJob,
   phoneDelivery, phoneReason,
   dateTime,
   money,
@@ -329,12 +326,13 @@ import { useClipboard } from '@/composables/useClipboard'
 import { purchaseMonth, purchaseSummary } from './checkout'
 import MerchantQuality from './MerchantQuality.vue'
 import AccountReview from '@/components/account/AccountReview.vue'
-import LoginHandoff from '@/components/account/LoginHandoff.vue'
+import { useLoginHandoffs } from '@/stores/loginHandoffs'
 import AccountLoginDialog from '@/components/account/AccountLoginDialog.vue'
 import ReAuthAccountModal from '@/components/admin/account/ReAuthAccountModal.vue'
 import { adminAPI } from '@/api/admin'
 import type { Account } from '@/types'
 const props = defineProps<{ section: string }>()
+const handoffs = useLoginHandoffs()
 const route = useRoute(),
   router = useRouter(),
   app = useAppStore()
@@ -570,9 +568,6 @@ function loginFromStock(item: Stock) {
   loginOwner.value = person ?? { id: 0, name: item.suggested_name || item.label || '账号 #' + item.id }
 }
 function closeAccountLogin() {
-  for (const job of manualJobs.value) {
-    if (job.account_id === loginOwner.value?.id || job.unit_id === loginUnit.value) seenManual.add(manualAttempt(job))
-  }
   loginOwner.value = undefined
   loginUnit.value = undefined
   void load()
@@ -643,26 +638,8 @@ async function saved() {
   await load()
 }
 onMounted(load)
-const manualJob = ref<Job>()
-const seenManual = new Set<string>()
-const manualJobs = computed(() => books.value?.jobs.filter(j => j.status === 'checking' && j.phase === 'login_manual') ?? [])
-function closeHandoff() {
-  if (manualJob.value) seenManual.add(manualAttempt(manualJob.value))
-  manualJob.value = undefined
-}
-function handoffEnded() {
-  closeHandoff()
-  void load()
-}
-watch(manualJobs, jobs => {
-  const opened = manualJob.value
-  if (opened && !jobs.some(j => manualAttempt(j) === manualAttempt(opened))) closeHandoff()
-  if (props.section !== 'stock' || document.hidden || manualJob.value || loginOwner.value || manualOwner.value || edit.value || materialsOpen.value || delivery.value) return
-  const next = jobs.find(j => !seenManual.has(manualAttempt(j)))
-  if (next) {
-    seenManual.add(manualAttempt(next))
-    manualJob.value = next
-  }
+watch(() => handoffs.active, (_, previous) => {
+  if (previous && props.section === 'stock') void load()
 })
 useIntervalFn(() => {
   if (

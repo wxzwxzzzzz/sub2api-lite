@@ -33,7 +33,7 @@ export async function startDesktop(dir, signal) {
     '-geometry', '1280x900', '-depth', '24', '-FrameRate', '30',
     '-rfbport', '-1', '-rfbunixpath', socket, '-rfbunixmode', '384',
     '-SecurityTypes', 'None', '-NeverShared', '-DisconnectClients=0',
-    '-AcceptSetDesktopSize=0', '-SendCutText=0', '-AcceptCutText=0', '-SendPrimary=0',
+    '-AcceptSetDesktopSize=1', '-SendCutText=0', '-AcceptCutText=0', '-SendPrimary=0',
     '-desktop', 'Login'
   ], { env, stdio: ['ignore', 'ignore', 'ignore', 'pipe'] })
   const exited = new Promise(resolve => child.once('close', resolve))

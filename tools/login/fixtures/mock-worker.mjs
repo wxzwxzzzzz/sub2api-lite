@@ -19,15 +19,27 @@ const server = createServer(async (req, res) => {
     return res.end(`<!doctype html><meta charset="utf-8"><style>
       body{margin:0;background:${name === 'alpha' ? '#166534' : '#1e40af'};color:white;font:30px sans-serif;height:2400px}
       main{position:fixed;inset:0;padding:40px}input,button{font-size:32px;padding:12px}
-      input{position:absolute;left:100px;top:160px;width:600px;height:90px}
-      div{position:absolute;top:360px;left:100px;width:360px;height:140px;background:#d97706}
+      input{position:absolute;left:60px;top:115px;width:min(600px,65vw);height:45px}
+      div{position:absolute;top:230px;left:60px;width:360px;height:100px;background:#d97706}
+      h2{font:26px sans-serif;margin:0}
       </style><main><h2>${name} · 本地模拟验证</h2>
       <form action="/verified" method="post"><input name="code" autofocus autocomplete="one-time-code">
-      <div>拖动测试</div></form></main>
+      <div>拖动测试</div><p></p></form></main>
       <script>
         const input = document.querySelector('input')
         const state = { name: '${name}' }
-        const send = () => fetch('/events', { method: 'POST', body: JSON.stringify({ ...state, value: input.value }) })
+        const send = () => fetch('/events', { method: 'POST', body: JSON.stringify({ ...state, value: input.value,
+          width:innerWidth, height:innerHeight, screenWidth:screen.width, screenHeight:screen.height,
+          outerWidth, outerHeight, zoom:devicePixelRatio }) })
+        addEventListener('resize', send)
+        document.querySelector('form').onsubmit = async event => {
+          if (input.value !== 'wrong') return
+          event.preventDefault()
+          await fetch('/api/accounts/email-otp/validate', { method: 'POST' })
+          document.querySelector('p').textContent = 'Incorrect code'
+          state.rejected = true
+          send()
+        }
         input.oninput = send
         input.onclick = () => { state.clicked = true; send() }
         document.onwheel = () => { state.wheel = true; send() }
@@ -37,6 +49,9 @@ const server = createServer(async (req, res) => {
         }
         send()
       </script>`)
+  }
+  if (req.url === '/api/accounts/email-otp/validate') {
+    return res.writeHead(401, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: { code: 'wrong_email_otp_code' } }))
   }
   if (req.url === '/events') {
     let body = ''

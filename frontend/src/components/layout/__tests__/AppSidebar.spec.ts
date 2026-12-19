@@ -2,7 +2,9 @@ import { createPinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import AppSidebar from '../AppSidebar.vue'
+import { useLoginHandoffs } from '@/stores/loginHandoffs'
 
+vi.mock('@/api/client', () => ({ apiClient: {} }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/' }) }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({
@@ -10,7 +12,7 @@ vi.mock('@/stores/app', () => ({ useAppStore: () => ({
 }) }))
 
 describe('personal navigation', () => {
-  it('leads with home and only links to local tools', () => {
+  it('leads with home and shows pending verification on the login link', async () => {
     const view = mount(AppSidebar, { global: {
       plugins: [createPinia()],
       stubs: { Icon: true, RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' } }
@@ -23,5 +25,10 @@ describe('personal navigation', () => {
     ])
     expect(links[0].text()).toContain('nav.dashboard')
     expect(links[0].classes()).toContain('sidebar-link-active')
+    const handoffs = useLoginHandoffs()
+    handoffs.pending = [{ id: 1 } as never, { id: 2 } as never]
+    await view.vm.$nextTick()
+    expect(links[3].attributes('aria-label')).toContain('2 个账号等待验证')
+    expect(links[3].text()).toContain('2')
   })
 })

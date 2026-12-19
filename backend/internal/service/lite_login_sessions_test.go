@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -22,7 +23,7 @@ func TestLiteLoginHandoff(t *testing.T) {
 	defer cancel()
 	valid := true
 	sessions := NewLiteLoginSessions()
-	job := LiteLogin{ID: 17, Attempt: 3}
+	job := LiteLogin{ID: 17, Attempt: 3, AccountID: 89, Name: "示例账号", Email: "user@example.invalid", Sealed: "never-expose"}
 	defer sessions.track(job.ID, job.Attempt, cancel, func(context.Context) error {
 		if !valid {
 			return ErrLiteLoginChanged
@@ -33,13 +34,25 @@ func TestLiteLoginHandoff(t *testing.T) {
 	require.True(t, permit.tryAcquire())
 	defer permit.close()
 	event := liteLoginEvent{HandoffID: uuid.NewString(), Reason: "security_check", ExpiresAt: time.Now().Add(time.Minute).UnixMilli()}
-	require.True(t, sessions.register(ctx, job, dir, event, permit))
+	updated := time.Now().UTC().Truncate(time.Microsecond)
+	require.True(t, sessions.register(ctx, job, dir, event, updated, permit))
 	require.Empty(t, permit.slots)
 	ref := LiteLoginRef{Attempt: 3, HandoffID: event.HandoffID, Viewer: uuid.NewString()}
 	status, err := sessions.Status(ctx, job.ID, ref)
 	require.NoError(t, err)
 	require.False(t, status.Busy)
 	require.Equal(t, event.ExpiresAt, status.ExpiresAt)
+	pending := sessions.Pending()
+	require.Len(t, pending, 1)
+	require.Equal(t, job.Name, pending[0].Name)
+	require.Equal(t, job.Email, pending[0].Email)
+	require.Equal(t, job.AccountID, pending[0].AccountID)
+	require.Equal(t, ref.HandoffID, pending[0].HandoffID)
+	require.Equal(t, updated, pending[0].UpdatedAt)
+	data, err := json.Marshal(pending)
+	require.NoError(t, err)
+	require.NotContains(t, string(data), job.Sealed)
+	require.NotContains(t, string(data), dir)
 	v1, err := sessions.Desktop(ctx, job.ID, ref)
 	require.NoError(t, err)
 	peer, err := listener.Accept()
@@ -53,11 +66,30 @@ func TestLiteLoginHandoff(t *testing.T) {
 	v1.Close()
 	v2, err := sessions.Desktop(ctx, job.ID, other)
 	require.NoError(t, err)
+	require.True(t, sessions.Pending()[0].Busy)
 	defer v2.Close()
 	require.ErrorIs(t, sessions.Control(ctx, job.ID, LiteLoginCommand{LiteLoginRef: ref, Type: "continue"}), ErrLiteLoginControl)
 	control, err := net.Listen("unix", filepath.Join(dir, event.HandoffID+".sock"))
 	require.NoError(t, err)
+	rejectCode := make(chan bool, 1)
+	rejectCode <- true
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var cmd LiteLoginCommand
+		if err := json.NewDecoder(r.Body).Decode(&cmd); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if cmd.Type == "check" {
+			select {
+			case <-rejectCode:
+				w.Header().Set("X-Verification-Error", "email_code_rejected")
+				w.WriteHeader(http.StatusUnprocessableEntity)
+			default:
+				w.WriteHeader(http.StatusNoContent)
+			}
+			return
+		}
 		if v2.Context.Err() == nil {
 			t.Error("viewer still active during resume")
 		}
@@ -65,16 +97,20 @@ func TestLiteLoginHandoff(t *testing.T) {
 	})}
 	go func() { _ = server.Serve(control) }()
 	defer server.Close()
+	require.ErrorIs(t, sessions.Control(ctx, job.ID, LiteLoginCommand{LiteLoginRef: other, Type: "continue"}), ErrLiteLoginEmailCode)
+	require.NoError(t, v2.Context.Err())
+	require.Empty(t, permit.slots)
 	permit.slots <- struct{}{}
 	require.ErrorIs(t, sessions.Control(ctx, job.ID, LiteLoginCommand{LiteLoginRef: other, Type: "continue"}), ErrLiteLoginCapacity)
 	require.NoError(t, v2.Context.Err())
 	<-permit.slots
 	require.NoError(t, sessions.Control(ctx, job.ID, LiteLoginCommand{LiteLoginRef: other, Type: "continue"}))
 	require.Len(t, permit.slots, 1)
+	require.Empty(t, sessions.Pending())
 	_, err = sessions.Desktop(ctx, job.ID, ref)
 	require.ErrorIs(t, err, ErrLiteLoginGone)
 	event.HandoffID = uuid.NewString()
-	require.True(t, sessions.register(ctx, job, dir, event, permit))
+	require.True(t, sessions.register(ctx, job, dir, event, time.Now(), permit))
 	_, err = sessions.Status(ctx, job.ID, ref)
 	require.ErrorIs(t, err, ErrLiteLoginGone)
 	ref.HandoffID = event.HandoffID
@@ -86,6 +122,7 @@ func TestLiteLoginHandoff(t *testing.T) {
 	valid = false
 	sessions.CancelInactive(ctx, job.ID)
 	require.ErrorIs(t, v3.Context.Err(), context.Canceled)
+	require.Empty(t, sessions.Pending())
 }
 
 func TestLiteLoginCancellation(t *testing.T) {

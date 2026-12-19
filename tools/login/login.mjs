@@ -21,13 +21,26 @@ export function totp(secret, now = Date.now()) {
   return ((hash.readUInt32BE(hash.at(-1) & 15) & 0x7fffffff) % 1000000).toString().padStart(6, '0')
 }
 
-export function loginError(payload) {
+function rejectedCode(path, step) {
+  if (/email/i.test(path)) return 'email_code_rejected'
+  if (/phone|sms/i.test(path)) return 'phone_code_rejected'
+  if (/totp|authenticator/i.test(path)) return 'totp_rejected'
+  if (step === 'email_verification_required') return 'email_code_rejected'
+  if (step === 'phone_verification_required') return 'phone_code_rejected'
+  if (step === 'totp_missing' || step === 'totp') return 'totp_rejected'
+  return 'verification_code_rejected'
+}
+
+export function loginError(payload, path = '', step = '') {
   const error = payload?.error
   const code = typeof error === 'string' ? error : error?.code || payload?.code || error?.type
+  if (['invalid_otp', 'wrong_otp_code', 'invalid_code', 'incorrect_otp'].includes(code)) return rejectedCode(path, step)
   return ({
     account_deleted: 'account_deleted', account_deactivated: 'account_deactivated',
     incorrect_password: 'password_rejected', invalid_password: 'password_rejected',
-    invalid_otp: 'totp_rejected', invalid_totp: 'totp_rejected',
+    wrong_email_otp_code: 'email_code_rejected', invalid_email_otp: 'email_code_rejected',
+    wrong_phone_otp_code: 'phone_code_rejected', wrong_sms_otp_code: 'phone_code_rejected', invalid_sms_otp: 'phone_code_rejected',
+    invalid_totp: 'totp_rejected', wrong_totp_code: 'totp_rejected',
     phone_verification_required: 'phone_verification_required',
     email_verification_required: 'email_verification_required',
     too_many_requests: 'throttled', rate_limit_exceeded: 'throttled',
@@ -46,7 +59,7 @@ function loginPage({ after }) {
   let kind = ''
   if (/verify you are human|checking your browser|完成安全验证|验证您是真人/i.test(text) || input('iframe[src*="challenges.cloudflare.com"],iframe[src*="captcha"]')) kind = 'security_check'
   else if (/incorrect password|invalid password|密码不正确|密码错误/i.test(text)) kind = 'password_rejected'
-  else if (/invalid (code|otp)|incorrect code|验证码错误|验证码不正确/i.test(text)) kind = 'totp_rejected'
+  else if (/(invalid|incorrect|wrong) (verification |security )?(code|otp)|code (is |was )?(invalid|incorrect|wrong)|验证码(有误|错误|不正确|无效)/i.test(text)) kind = 'verification_code_rejected'
   else if (/add.phone|phone.verification|verify.phone/.test(path) || !/mfa|totp/.test(path) && input('input[type="tel"]:not([autocomplete="one-time-code"]):not([name="code"])')) kind = 'phone_verification_required'
   else if (/email.verification/.test(path)) kind = [...document.querySelectorAll('a,button')].some(el => visible(el) && /(?:use|continue|log in|sign in)\s+(?:with\s+)?(?:a\s+)?password|(?:使用|通过|改用)密码|密码登录/i.test(el.innerText)) ? 'use_password' : 'email_verification_required'
   else if (input('input[type="password"]')) kind = 'password'
@@ -97,6 +110,21 @@ export async function completeLogin(input, report = () => {}, options = {}) {
     let finished = false, failure, complete
     const callback = new Promise(resolve => { complete = resolve })
     let manualActive = false, manualReason = '', manualDeadline = 0
+    let lastStep = '', rejected
+    const recordRejection = (reason, path) => {
+      rejected = { reason, path }
+      report({ step: 'login_manual_error', reason })
+    }
+    const checkCode = async () => {
+      const current = await page.evaluate(loginPage, { after: '' })
+      const path = new URL(page.url()).pathname
+      if (rejected?.path === path && (!current || ['verification_code_rejected', 'email_verification_required',
+        'phone_verification_required', 'totp'].includes(current.kind))) return rejected.reason
+      if (current?.kind === 'verification_code_rejected') {
+        recordRejection(rejectedCode(path, manualReason), path)
+        return rejected.reason
+      }
+    }
     let actions = new AbortController()
     let rejectFailure
     const failed = new Promise((_, reject) => { rejectFailure = reject })
@@ -112,6 +140,9 @@ export async function completeLogin(input, report = () => {}, options = {}) {
     if (signal?.aborted) interrupt()
     desktop?.exited.then(() => fail(new Error('login_runtime')))
     page.on('close', () => fail(new Error('login_cancelled')))
+    page.on('framenavigated', frame => {
+      if (frame === page.mainFrame()) rejected = undefined
+    })
     const needsManual = reason => {
       if (manualActive || manualReason || finished || failure) return
       if (!desktop) return fail(new Error(reason))
@@ -185,6 +216,7 @@ export async function completeLogin(input, report = () => {}, options = {}) {
       const url = new URL(response.url())
       if (url.origin !== origin) return
       const observed = actions
+      const pagePath = new URL(page.url()).pathname
       const status = response.status()
       if (response.headers()['cf-mitigated'] === 'challenge') {
         report({ step: 'login_response', path: url.pathname, status })
@@ -196,7 +228,7 @@ export async function completeLogin(input, report = () => {}, options = {}) {
       if (response.headers()['content-type']?.includes('json')) {
         try {
           const payload = await response.json()
-          reason = loginError(payload)
+          reason = loginError(payload, url.pathname, manualReason || lastStep)
           const error = payload?.error
           const code = typeof error === 'string' ? error : error?.code || payload?.code
           if (typeof code === 'string' && /^[a-zA-Z][a-zA-Z0-9_.-]{0,95}$/.test(code)) error_code = code
@@ -205,8 +237,15 @@ export async function completeLogin(input, report = () => {}, options = {}) {
       }
       report({ step: 'login_response', path: url.pathname, status, error_code, error_type })
       if (finished || observed !== actions) return
-      if (status < 400 && !reason) return
+      if (status < 400 && !reason) {
+        if (manualActive && rejected?.path === pagePath && /otp|verify|verification/i.test(url.pathname)) rejected = undefined
+        return
+      }
       reason ||= status === 429 ? 'throttled' : status >= 500 ? 'upstream' : status === 403 ? 'login_forbidden' : 'login_rejected'
+      if (manualActive && ['email_code_rejected', 'phone_code_rejected', 'totp_rejected', 'verification_code_rejected'].includes(reason)) {
+        recordRejection(reason, pagePath)
+        return
+      }
       if (manualActive && !['account_deleted', 'account_deactivated'].includes(reason)) return
       if (['phone_verification_required', 'email_verification_required', 'security_check'].includes(reason)) return needsManual(reason)
       fail(new Error(reason))
@@ -223,6 +262,10 @@ export async function completeLogin(input, report = () => {}, options = {}) {
         if (++steps > 8) throw new Error('login_page_changed')
         const result = await act(signal => nextPage(after, signal))
         if (new URL(page.url()).origin !== origin) throw new Error('login_page_changed')
+        if (result.kind === 'verification_code_rejected') {
+          result.kind = rejectedCode(new URL(page.url()).pathname, lastStep)
+        }
+        lastStep = result.kind
         after = result.key
         report({ step: `login_${result.kind}` })
         const field = selector => page.locator(selector).filter({ visible: true }).first()
@@ -272,7 +315,7 @@ export async function completeLogin(input, report = () => {}, options = {}) {
         manualDeadline ||= Math.min(input.deadline || Infinity, Date.now() + (options.manualTimeout ?? 8 * 60 * 1000))
         if (Date.now() >= manualDeadline) throw new Error(manualReason)
         const handoff = await openHandoff(page, {
-          dir: input.desktop_dir, origin, reason: manualReason, expires: manualDeadline
+          dir: input.desktop_dir, origin, reason: manualReason, expires: manualDeadline, checkCode
         }, report)
         let resumed = false
         try {
@@ -283,7 +326,9 @@ export async function completeLogin(input, report = () => {}, options = {}) {
           report({ step: resumed ? 'login_manual_resume' : 'login_manual_end' })
         }
         manualActive = false
+        lastStep = manualReason
         manualReason = ''
+        rejected = undefined
         after = ''
         steps = 0
         actions = new AbortController()
@@ -295,7 +340,7 @@ export async function completeLogin(input, report = () => {}, options = {}) {
     report({ step: 'login_diagnostic', path: page ? new URL(page.url()).pathname : '', error_type: error?.name,
       error_code: error?.message?.match(/(?:net::)?ERR_[A-Z_]+|ECONN[A-Z]+/)?.[0] })
     if (error?.name === 'TimeoutError') throw new Error('timeout')
-    const known = /^(account_deleted|account_deactivated|password_rejected|totp_rejected|invalid_totp|totp_missing|phone_verification_required|email_verification_required|security_check|region_unsupported|proxy_unreachable|throttled|upstream|login_forbidden|login_rejected|login_runtime|login_cancelled|callback_invalid|workspace_required|login_page_changed)$/
+    const known = /^(account_deleted|account_deactivated|password_rejected|totp_rejected|email_code_rejected|phone_code_rejected|verification_code_rejected|invalid_totp|totp_missing|phone_verification_required|email_verification_required|security_check|region_unsupported|proxy_unreachable|throttled|upstream|login_forbidden|login_rejected|login_runtime|login_cancelled|callback_invalid|workspace_required|login_page_changed)$/
     if (known.test(error?.message)) throw error
     throw new Error('network')
   } finally {

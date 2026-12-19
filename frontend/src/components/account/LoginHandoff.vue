@@ -1,32 +1,48 @@
 <template>
-  <BaseDialog show title="等待用户操作" width="full" :close-on-escape="false" @close="close">
-    <div class="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
-      <strong class="break-all">{{ name }}</strong>
-      <span class="text-amber-700 dark:text-amber-400">{{ names[reason] || '等待用户操作' }}</span>
-      <span v-if="expires" class="ml-auto text-xs tabular-nums text-gray-500">剩余 {{ remaining }}</span>
-      <button type="button" class="btn btn-secondary" :disabled="!connected" @click="fullscreen">全屏</button>
-    </div>
-    <p class="mb-2 text-xs text-gray-500">点击画面后可拖动、滚动、输入或粘贴。完成验证后请交回自动登录。</p>
-    <div class="relative overflow-hidden rounded-xl bg-gray-950">
-      <div ref="screen" role="application" aria-label="登录浏览器" class="login-desktop"
-        @keydown.capture="capturePaste" @paste.capture.prevent="paste" />
-      <div v-if="!connected" role="status" class="absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm text-white">
-        {{ message }}
-        <button v-if="retryable" type="button" class="btn btn-primary" :disabled="busy" @click="connect">重新连接</button>
+  <BaseDialog show title="登录验证" width="desktop" :close-on-escape="false" @close="close">
+    <template #title>
+      <span class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <strong class="break-all">{{ job.name || '登录验证' }}</strong>
+        <span v-if="job.account_id" class="text-sm font-normal text-gray-500">#{{ job.account_id }}</span>
+        <span class="rounded-full bg-amber-50 px-2 py-1 text-sm font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+          {{ names[reason] || '等待用户操作' }}
+        </span>
+        <span v-if="expires" class="text-xs font-normal tabular-nums text-gray-500 dark:text-gray-400">剩余 {{ remaining }}</span>
+      </span>
+    </template>
+    <div class="flex h-full min-h-0 flex-col gap-3">
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+        <div v-if="job.email" class="flex min-w-0 items-center gap-2">
+          <span class="select-text break-all">{{ job.email }}</span>
+          <button type="button" aria-label="复制账号邮箱" title="复制账号邮箱" class="shrink-0 p-1 text-gray-500 hover:text-primary-600"
+            @click="copyToClipboard(job.email, '已复制账号邮箱')"><Icon :name="copied ? 'check' : 'copy'" size="sm" /></button>
+        </div>
+        <div class="ml-auto flex items-center gap-3">
+          <div role="group" aria-label="登录页缩放" class="inline-flex gap-1 rounded-lg bg-gray-100 p-1 dark:bg-dark-700">
+            <button v-for="level in zoomLevels" :key="level" type="button" :aria-pressed="zoom === level" :disabled="!connected || busy"
+              class="rounded-md px-2.5 py-1 text-xs font-medium tabular-nums disabled:opacity-60"
+              :class="zoom === level ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-600 dark:text-primary-300' : 'text-gray-600 hover:text-primary-600 dark:text-gray-300'"
+              @click="setZoom(level)">{{ level }}%</button>
+          </div>
+          <button type="button" class="btn btn-secondary" :disabled="!connected" @click="fullscreen">{{ full ? '退出全屏' : '全屏' }}</button>
+        </div>
       </div>
+      <div class="relative min-h-0 flex-1 overflow-hidden rounded-xl bg-gray-950">
+        <div ref="screen" role="application" aria-label="登录浏览器" class="login-desktop h-full w-full"
+          @keydown.capture="capturePaste" @paste.capture.prevent="paste" />
+        <div v-if="!connected" role="status" class="absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm text-white">
+          {{ message }}
+          <button v-if="retryable" type="button" class="btn btn-primary" :disabled="busy" @click="connect">重新连接</button>
+        </div>
+      </div>
+      <p v-if="error" role="alert" class="text-sm text-rose-600 dark:text-rose-400">{{ error }}</p>
     </div>
-    <p v-if="error" role="alert" class="mt-2 text-sm text-rose-600">{{ error }}</p>
-    <form class="mt-3 flex gap-2" @submit.prevent="insert(text)">
-      <input v-model="text" type="text" class="input min-w-0 flex-1" autocomplete="off" spellcheck="false"
-        aria-label="输入到登录页面" placeholder="先点击页面中的输入框，再填写手机号、邮箱或验证码" :disabled="!connected || busy" />
-      <button class="btn btn-secondary" :disabled="!text || !connected || busy">输入</button>
-    </form>
     <template #footer>
       <div class="flex w-full flex-wrap items-center justify-end gap-2">
-        <span class="mr-auto text-xs text-gray-500">关闭窗口后仍会等待，超时结束本次登录。</span>
+        <span class="mr-auto text-xs text-gray-500 dark:text-gray-400">在网页中完成验证后，点击「继续」恢复自动登录。</span>
         <button class="btn btn-secondary text-rose-600" :disabled="busy" @click="finish(true)">结束本次登录</button>
         <button class="btn btn-secondary" @click="close">稍后处理</button>
-        <button class="btn btn-primary" :disabled="busy || !connected" @click="finish(false)">交回自动登录</button>
+        <button class="btn btn-primary" :disabled="busy || !connected" @click="finish(false)">继续</button>
       </div>
     </template>
   </BaseDialog>
@@ -34,19 +50,26 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
-import { useIntervalFn } from '@vueuse/core'
+import { useEventListener, useIntervalFn, useLocalStorage } from '@vueuse/core'
 import type RFB from '@novnc/novnc'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import { loginHandoffAPI } from '@/api/loginHandoff'
-import { cancelLoginJob, names, type Job } from '@/api/purchaseBook'
+import Icon from '@/components/icons/Icon.vue'
+import { useClipboard } from '@/composables/useClipboard'
+import { loginHandoffAPI, type PendingLogin } from '@/api/loginHandoff'
+import { cancelLoginJob, names } from '@/api/purchaseBook'
 
-const props = defineProps<{ job: Job; name: string }>()
+const props = defineProps<{ job: PendingLogin }>()
 const emit = defineEmits<{ close: []; ended: [] }>()
 // The parent keys this component by handoff ID. Never adopt a later round on reconnect.
 const job = props.job
 const screen = ref<HTMLElement>()
-const reason = ref(''), expires = ref(0), now = ref(Date.now())
-const text = ref(''), error = ref(''), busy = ref(false), connected = ref(false)
+const reason = ref(job.reason), expires = ref(job.expires_at), now = ref(Date.now())
+const error = ref(''), busy = ref(false), connected = ref(false), full = ref(false)
+const { copied, copyToClipboard } = useClipboard()
+const zoomLevels = [100, 150, 200, 300] as const
+type Zoom = typeof zoomLevels[number]
+const preference = useLocalStorage<number>('lite.login.zoom', 150)
+const zoom = ref<Zoom>(zoomLevels.find(level => level === preference.value) ?? 150)
 const message = ref('正在连接登录浏览器…'), retryable = ref(false)
 const remaining = computed(() => {
   const seconds = Math.max(0, Math.ceil((expires.value - now.value) / 1000))
@@ -69,7 +92,6 @@ function disconnect() {
 function dispose() {
   abort.abort()
   disconnect()
-  text.value = ''
 }
 function close() {
   dispose()
@@ -118,7 +140,7 @@ async function connect() {
     const rfb = new RemoteDesktop(screen.value, loginHandoffAPI.desktop(job, viewer), { shared: false })
     client = rfb
     rfb.scaleViewport = true
-    rfb.resizeSession = false
+    rfb.resizeSession = true
     rfb.showDotCursor = true
     watchdog = setTimeout(lost, 12000)
     rfb.addEventListener('connect', () => {
@@ -126,7 +148,7 @@ async function connect() {
       clearTimeout(watchdog)
       failures = 0
       connected.value = true
-      rfb.focus({ preventScroll: true })
+      setZoom(zoom.value)
     })
     rfb.addEventListener('disconnect', () => {
       if (client !== rfb) return
@@ -139,8 +161,23 @@ async function connect() {
   }
 }
 
+// Chromium's native page zoom reflows the remote site, independently of
+// Xvnc's screen resolution. Reset first so reconnects never compound zoom.
+function setZoom(level: Zoom) {
+  if (!client || !connected.value) return
+  const increments = { 100: 0, 150: 3, 200: 5, 300: 7 }
+  client.focus({ preventScroll: true })
+  client.sendKey(0xffe3, 'ControlLeft', true)
+  try {
+    client.sendKey(0x30, 'Digit0')
+    for (let i = 0; i < increments[level]; i++) client.sendKey(0x3d, 'Equal')
+  } finally {
+    client.sendKey(0xffe3, 'ControlLeft', false)
+  }
+  zoom.value = preference.value = level
+}
+
 // Allow the browser's own paste event to run before noVNC consumes Ctrl/Cmd+V.
-// Explicit text insertion also supports IME input without clipboard syncing.
 function capturePaste(event: KeyboardEvent) {
   if (((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v') ||
       (event.shiftKey && event.key === 'Insert')) event.stopPropagation()
@@ -155,7 +192,6 @@ async function insert(value: string) {
   error.value = ''
   try {
     await loginHandoffAPI.control(job, viewer, { type: 'text', text: value }, abort.signal)
-    text.value = ''
     client?.focus({ preventScroll: true })
   } catch (e) { failed(e) } finally { busy.value = false }
 }
@@ -164,11 +200,12 @@ async function finish(cancel: boolean) {
   finishing = busy.value = true
   error.value = ''
   try {
-    if (cancel) await cancelLoginJob(job)
+    if (cancel) await cancelLoginJob({ ...job, phase: 'login_manual' })
     else await loginHandoffAPI.control(job, viewer, { type: 'continue' }, abort.signal)
     ended()
   } catch (e) {
     failed(e)
+    if (connected.value) client?.focus({ preventScroll: true })
     if (!connected.value && !abort.signal.aborted) {
       retryable.value = true
       message.value = '请重新连接并核对登录状态'
@@ -179,10 +216,12 @@ async function finish(cancel: boolean) {
 }
 async function fullscreen() {
   try {
-    await screen.value?.requestFullscreen()
+    if (document.fullscreenElement) await document.exitFullscreen()
+    else await screen.value?.closest('.modal-content')?.requestFullscreen()
     client?.focus()
   } catch { error.value = '浏览器暂时无法进入全屏' }
 }
+useEventListener(document, 'fullscreenchange', () => { full.value = !!document.fullscreenElement })
 onMounted(connect)
 onBeforeUnmount(dispose)
 useIntervalFn(() => {
@@ -191,13 +230,10 @@ useIntervalFn(() => {
 }, 1000)
 </script>
 
-<style scoped>
-.login-desktop {
-  width: 100%;
-  height: clamp(14rem, calc(90dvh - 20rem), 56.25rem);
-}
-.login-desktop:fullscreen {
-  height: 100%;
-  background: #111827;
+<style>
+.modal-content:fullscreen:has(.login-desktop) {
+  max-height: none;
+  border: 0;
+  border-radius: 0;
 }
 </style>

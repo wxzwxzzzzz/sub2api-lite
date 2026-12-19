@@ -39,7 +39,7 @@ func (j LiteLogin) RetryDelay(reason string) int {
 type liteLoginStore interface {
 	ClaimLogin(context.Context) (LiteLogin, error)
 	LoginActive(context.Context, LiteLogin) error
-	LoginProgress(context.Context, LiteLogin, string) error
+	LoginProgress(context.Context, LiteLogin, string) (time.Time, error)
 	CompleteLogin(context.Context, LiteLogin, map[string]any) (int64, error)
 	FailLogin(context.Context, LiteLogin, string) error
 }
@@ -191,7 +191,7 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context, permit *
 			case <-heartbeatCtx.Done():
 				return
 			case <-ticker.C:
-				if store.LoginProgress(heartbeatCtx, j, "") != nil {
+				if _, err := store.LoginProgress(heartbeatCtx, j, ""); err != nil {
 					cancel()
 					return
 				}
@@ -199,12 +199,12 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context, permit *
 		}
 	}()
 	defer func() { stopHeartbeat(); <-heartbeatDone }()
-	var dir string
+	var dir, displayEmail string
 	manualReason := ""
 	started := time.Now()
 	record := func(e liteLoginEvent) {
 		if e.Step == "login_manual" {
-			if uuid.Validate(e.HandoffID) != nil || e.ExpiresAt <= time.Now().UnixMilli() || !s.loginSessions.register(ctx, j, dir, e, permit) {
+			if uuid.Validate(e.HandoffID) != nil || e.ExpiresAt <= time.Now().UnixMilli() {
 				cancel()
 				return
 			}
@@ -218,15 +218,24 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context, permit *
 		a := LiteActivity{Trace: j.Trace, Scope: "authorization", Step: e.Step, AccountID: j.AccountID, OrderID: j.OrderID, JobID: j.ID,
 			Outcome: "started", Reason: e.Reason, Info: LiteActivityInfo{UnitID: j.UnitID, Attempt: j.Attempt, Status: e.Status,
 				Endpoint: e.Path, ErrorType: e.ErrorType, ErrorCode: e.ErrorCode, DurationMS: time.Since(started).Milliseconds()}}
-		if e.Step == "login_diagnostic" {
+		if e.Step == "login_diagnostic" || e.Step == "login_manual_error" {
 			a.Outcome = "failed"
 		}
 		RecordLiteActivity(s.accountRepo, a)
-		if e.Step != "login_response" && e.Step != "login_diagnostic" {
+		if e.Step != "login_response" && e.Step != "login_diagnostic" && e.Step != "login_manual_error" {
 			progress := j
 			progress.HandoffID = e.HandoffID
-			if err := store.LoginProgress(ctx, progress, e.Step); err != nil {
+			updated, err := store.LoginProgress(ctx, progress, e.Step)
+			if err != nil {
 				cancel()
+				return
+			}
+			// Publish only after the durable cancellation reference is available.
+			if e.Step == "login_manual" {
+				progress.Email = displayEmail
+				if !s.loginSessions.register(ctx, progress, dir, e, updated, permit) {
+					cancel()
+				}
 			}
 		}
 	}
@@ -266,6 +275,7 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context, permit *
 		}
 		return true
 	}
+	displayEmail = input.Email
 	if s.loginSessions != nil {
 		dir, err = os.MkdirTemp("", "lite-login-")
 		if err != nil {

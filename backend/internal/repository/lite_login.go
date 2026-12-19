@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
@@ -15,7 +16,11 @@ func (r *accountRepository) ClaimLogin(ctx context.Context) (j service.LiteLogin
 	if err != nil {
 		return j, err
 	}
-	err = db.QueryRowContext(ctx, "SELECT * FROM lite_claim_login()").
+	err = db.QueryRowContext(ctx, `SELECT j.job_id,j.source_id,j.order_id,j.account_id,j.attempt,j.retries,j.trace,j.email,
+ COALESCE(NULLIF(a.name,''),NULLIF(j.proposed_name,''),u.suggested_name,''),j.sealed,j.version
+ FROM lite_claim_login() j
+ LEFT JOIN accounts a ON a.id=j.account_id
+ LEFT JOIN lite_units u ON u.id=j.source_id`).
 		Scan(&j.ID, &j.UnitID, &j.OrderID, &j.AccountID, &j.Attempt, &j.Retries, &j.Trace, &j.Email, &j.Name, &j.Sealed, &j.Version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return j, nil
@@ -37,20 +42,21 @@ func (r *accountRepository) LoginActive(ctx context.Context, j service.LiteLogin
 	return err
 }
 
-func (r *accountRepository) LoginProgress(ctx context.Context, j service.LiteLogin, step string) error {
-	result, err := r.sql.ExecContext(ctx, `UPDATE lite_authorizations SET
+func (r *accountRepository) LoginProgress(ctx context.Context, j service.LiteLogin, step string) (time.Time, error) {
+	db, err := r.audioDatabase()
+	if err != nil {
+		return time.Time{}, err
+	}
+	var updated time.Time
+	err = db.QueryRowContext(ctx, `UPDATE lite_authorizations SET
  phase=CASE WHEN $3='' THEN phase ELSE $3 END,
  handoff_id=CASE WHEN $3='' THEN handoff_id WHEN $3='login_manual' THEN nullif($4,'')::uuid ELSE NULL END,
  updated_at=CASE WHEN $3='' THEN updated_at ELSE now() END,lease_until=now()+interval '3 minutes'
- WHERE id=$1 AND attempts=$2 AND status='checking'`, j.ID, j.Attempt, step, j.HandoffID)
-	if err != nil {
-		return err
+ WHERE id=$1 AND attempts=$2 AND status='checking' RETURNING updated_at`, j.ID, j.Attempt, step, j.HandoffID).Scan(&updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, service.ErrLiteLoginChanged
 	}
-	n, err := result.RowsAffected()
-	if err == nil && n == 0 {
-		return service.ErrLiteLoginChanged
-	}
-	return err
+	return updated, err
 }
 
 func (r *accountRepository) CompleteLogin(ctx context.Context, j service.LiteLogin, credentials map[string]any) (int64, error) {

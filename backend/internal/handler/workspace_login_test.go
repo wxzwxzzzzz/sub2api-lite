@@ -6,9 +6,22 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLoginHandoffList(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := &WorkspaceHandler{logins: service.NewLiteLoginSessions()}
+	router := gin.New()
+	router.GET("/login", h.PendingLogins)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/login", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	require.Contains(t, w.Body.String(), `"data":[]`)
+}
 
 func TestLoginHandoffExpired(t *testing.T) {
 	gin.SetMode(gin.TestMode)

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 )
@@ -18,6 +19,10 @@ var (
 	ErrLiteLoginControl     = errors.New("浏览器连接已变化，请重新连接")
 	ErrLiteLoginCapacity    = errors.New("其他任务正在自动登录，请稍后再交回")
 	ErrLiteLoginUnavailable = errors.New("暂时无法连接登录浏览器，请重试")
+	ErrLiteLoginCode        = errors.New("验证码错误，请重新输入")
+	ErrLiteLoginEmailCode   = errors.New("邮箱验证码错误，请重新输入")
+	ErrLiteLoginPhoneCode   = errors.New("短信验证码错误，请重新输入")
+	ErrLiteLoginTOTP        = errors.New("2FA 验证失败，请重新输入")
 )
 
 type LiteLoginRef struct {
@@ -30,6 +35,18 @@ type LiteLoginStatus struct {
 	Reason    string `json:"reason"`
 	ExpiresAt int64  `json:"expires_at"`
 	Busy      bool   `json:"busy"`
+}
+
+// Only expose display fields and the reference to this specific pause.
+type LitePendingLogin struct {
+	ID        int64     `json:"id"`
+	Attempt   int       `json:"attempts"`
+	HandoffID string    `json:"handoff_id"`
+	UpdatedAt time.Time `json:"updated_at"`
+	AccountID int64     `json:"account_id"`
+	Name      string    `json:"name"`
+	Email     string    `json:"email"`
+	LiteLoginStatus
 }
 
 type LiteLoginCommand struct {
@@ -52,13 +69,14 @@ type liteLoginRun struct {
 
 // Every pause owns a distinct context, even when it reuses the same desktop.
 type liteLoginSession struct {
-	ctx             context.Context
-	end             context.CancelFunc
-	id, dir, reason string
-	permit          *loginPermit
-	mu              sync.Mutex
-	viewer          *LiteLoginViewer
-	returning       bool
+	ctx       context.Context
+	end       context.CancelFunc
+	dir       string
+	pending   LitePendingLogin
+	permit    *loginPermit
+	mu        sync.Mutex
+	viewer    *LiteLoginViewer
+	returning bool
 }
 
 func NewLiteLoginSessions() *LiteLoginSessions {
@@ -106,7 +124,7 @@ func (s *LiteLoginSessions) CancelInactive(ctx context.Context, id int64) {
 	}
 }
 
-func (s *LiteLoginSessions) register(ctx context.Context, j LiteLogin, dir string, e liteLoginEvent, permit *loginPermit) bool {
+func (s *LiteLoginSessions) register(ctx context.Context, j LiteLogin, dir string, e liteLoginEvent, updated time.Time, permit *loginPermit) bool {
 	if s == nil {
 		return false
 	}
@@ -120,7 +138,10 @@ func (s *LiteLoginSessions) register(ctx context.Context, j LiteLogin, dir strin
 		run.session.end()
 	}
 	pause, end := context.WithDeadline(ctx, time.UnixMilli(e.ExpiresAt))
-	run.session = &liteLoginSession{ctx: pause, end: end, id: e.HandoffID, dir: dir, reason: e.Reason, permit: permit}
+	run.session = &liteLoginSession{ctx: pause, end: end, dir: dir, permit: permit, pending: LitePendingLogin{
+		ID: j.ID, Attempt: j.Attempt, HandoffID: e.HandoffID, UpdatedAt: updated, AccountID: j.AccountID, Name: j.Name, Email: j.Email,
+		LiteLoginStatus: LiteLoginStatus{Reason: e.Reason, ExpiresAt: e.ExpiresAt},
+	}}
 	permit.release()
 	return true
 }
@@ -150,7 +171,7 @@ func (s *LiteLoginSessions) lookup(ctx context.Context, id int64, ref LiteLoginR
 	}
 	s.mu.Lock()
 	run := s.running[id]
-	if run == nil || run.attempt != ref.Attempt || run.session == nil || run.session.id != ref.HandoffID {
+	if run == nil || run.attempt != ref.Attempt || run.session == nil || run.session.pending.HandoffID != ref.HandoffID {
 		s.mu.Unlock()
 		return nil, ErrLiteLoginGone
 	}
@@ -169,6 +190,39 @@ func (s *LiteLoginSessions) lookup(ctx context.Context, id int64, ref LiteLoginR
 	return pause, nil
 }
 
+// The UI polls this small in-memory list. Status, Desktop and Control still
+// validate the durable lease before granting access to a particular round.
+func (s *LiteLoginSessions) Pending() []LitePendingLogin {
+	result := make([]LitePendingLogin, 0)
+	if s == nil {
+		return result
+	}
+	s.mu.Lock()
+	var pauses []*liteLoginSession
+	for _, run := range s.running {
+		if run.session != nil {
+			pauses = append(pauses, run.session)
+		}
+	}
+	s.mu.Unlock()
+	for _, p := range pauses {
+		p.mu.Lock()
+		if p.ctx.Err() == nil && !p.returning {
+			item := p.pending
+			item.Busy = p.viewer != nil
+			result = append(result, item)
+		}
+		p.mu.Unlock()
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].ExpiresAt == result[j].ExpiresAt {
+			return result[i].ID < result[j].ID
+		}
+		return result[i].ExpiresAt < result[j].ExpiresAt
+	})
+	return result
+}
+
 func (s *LiteLoginSessions) Status(ctx context.Context, id int64, ref LiteLoginRef) (LiteLoginStatus, error) {
 	pause, err := s.lookup(ctx, id, ref)
 	if err != nil {
@@ -179,8 +233,9 @@ func (s *LiteLoginSessions) Status(ctx context.Context, id int64, ref LiteLoginR
 	if pause.ctx.Err() != nil || pause.returning {
 		return LiteLoginStatus{}, ErrLiteLoginGone
 	}
-	expiry, _ := pause.ctx.Deadline()
-	return LiteLoginStatus{Reason: pause.reason, ExpiresAt: expiry.UnixMilli(), Busy: pause.viewer != nil}, nil
+	status := pause.pending.LiteLoginStatus
+	status.Busy = pause.viewer != nil
+	return status, nil
 }
 
 type LiteLoginViewer struct {
@@ -244,6 +299,10 @@ func (s *LiteLoginSessions) Control(ctx context.Context, id int64, cmd LiteLogin
 		return ErrLiteLoginControl
 	}
 	if cmd.Type == "continue" {
+		// Keep the viewer connected when a rejected code still needs correction.
+		if err = pause.command(LiteLoginCommand{Type: "check"}); err != nil {
+			return err
+		}
 		if !pause.permit.tryAcquire() {
 			return ErrLiteLoginCapacity
 		}
@@ -268,7 +327,7 @@ func (p *liteLoginSession) command(cmd LiteLoginCommand) error {
 	client := &http.Client{
 		Timeout: 5 * time.Second,
 		Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return new(net.Dialer).DialContext(ctx, "unix", filepath.Join(p.dir, p.id+".sock"))
+			return new(net.Dialer).DialContext(ctx, "unix", filepath.Join(p.dir, p.pending.HandoffID+".sock"))
 		}},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
@@ -290,6 +349,18 @@ func (p *liteLoginSession) command(cmd LiteLoginCommand) error {
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusGone {
 		return ErrLiteLoginGone
+	}
+	if resp.StatusCode == http.StatusUnprocessableEntity {
+		switch resp.Header.Get("X-Verification-Error") {
+		case "email_code_rejected":
+			return ErrLiteLoginEmailCode
+		case "phone_code_rejected":
+			return ErrLiteLoginPhoneCode
+		case "totp_rejected":
+			return ErrLiteLoginTOTP
+		default:
+			return ErrLiteLoginCode
+		}
 	}
 	if resp.StatusCode != http.StatusNoContent {
 		return ErrLiteLoginControl

@@ -22,6 +22,8 @@ before(async () => {
     if (req.method === 'POST') received.push({ path: url.pathname, mode, body: new URLSearchParams(body) })
     if (url.pathname === '/authorize' || url.pathname === '/log-in') {
       if (mode.startsWith('handoff_')) res.setHeader('Set-Cookie', 'login_session=kept; HttpOnly; SameSite=Lax; Path=/')
+      if (mode === 'handoff_wrong_email') return res.writeHead(302, { Location: '/email-verification' + query }).end()
+      if (mode === 'handoff_wrong_sms') return res.writeHead(302, { Location: '/verify-phone' + query }).end()
       if (mode === 'region' || mode === 'forbidden') {
         res.writeHead(403, { 'Content-Type': 'application/json' })
         return res.end(JSON.stringify({ error: { code: mode === 'region' ? 'unsupported_country_region_territory' : 'request_forbidden', type: 'request_forbidden' } }))
@@ -76,6 +78,23 @@ before(async () => {
       res.writeHead(303, { Location: '/oauth/consent' + query })
       return res.end()
     }
+    if (url.pathname === '/api/accounts/verify-email' || url.pathname === '/api/accounts/verify-phone') {
+      res.writeHead(401, { 'Content-Type': 'application/json' })
+      return res.end(JSON.stringify({ error: { code: mode === 'handoff_wrong_email' ? 'wrong_email_otp_code' : 'invalid_otp' } }))
+    }
+    if (url.pathname === '/email-verification' && mode === 'handoff_wrong_email' ||
+        url.pathname === '/verify-phone' && mode === 'handoff_wrong_sms') {
+      const endpoint = mode === 'handoff_wrong_email' ? 'verify-email' : 'verify-phone'
+      return res.end(`<input name="code" autofocus autocomplete="one-time-code"><p></p><script>
+        document.querySelector('input').oninput = async ({target}) => {
+          if (target.value.endsWith('correct')) location.assign('/manual-verified${query}')
+          else {
+            await fetch('/api/accounts/${endpoint}${query}', {method: 'POST'})
+            document.querySelector('p').textContent = 'Incorrect code'
+          }
+        }
+      </script>`)
+    }
     if (url.pathname === '/add-phone') return res.end(mode === 'handoff_phone' ?
       form('/manual-verified' + query, '<input type="tel" name="phone" autofocus oninput="this.form.submit()">') : '<input type="tel"><p>Verify phone</p>')
     if (url.pathname === '/challenge') return res.end('<p>Verify you are human</p>')
@@ -108,6 +127,15 @@ test('only an explicit provider code identifies a deleted account', () => {
   assert.equal(loginError({ error: { code: 'account_deactivated' } }), 'account_deactivated')
   assert.equal(loginError({ error: { code: 'email_verification_required' } }), 'email_verification_required')
   assert.equal(loginError({ error: { code: 'phone_verification_required' } }), 'phone_verification_required')
+})
+test('distinguishes email, phone, authenticator and unknown verification codes', () => {
+  assert.equal(loginError({ error: { code: 'wrong_email_otp_code' } }, '/mfa', 'totp'), 'email_code_rejected')
+  assert.equal(loginError({ error: 'wrong_sms_otp_code' }), 'phone_code_rejected')
+  assert.equal(loginError({ code: 'invalid_otp' }, '/api/accounts/verify-email', 'totp'), 'email_code_rejected')
+  assert.equal(loginError({ code: 'invalid_otp' }, '/api/accounts/mfa/verify', 'phone_verification_required'), 'phone_code_rejected')
+  assert.equal(loginError({ code: 'invalid_otp' }, '/api/accounts/mfa/verify', 'totp'), 'totp_rejected')
+  assert.equal(loginError({ code: 'invalid_totp' }), 'totp_rejected')
+  assert.equal(loginError({ code: 'invalid_otp' }), 'verification_code_rejected')
 })
 test('email, password, fresh TOTP and consent finish in the background', async () => {
   const steps = []
@@ -249,6 +277,27 @@ for (const [mode, value, field] of [['handoff_phone', '+12025550123', 'phone'], 
     assert.equal(received.filter(e => e.mode === mode && e.path === '/api/accounts/password').length, 1)
     assert.ok(!JSON.stringify(session.events).includes(value))
     await assert.rejects(session.send({ type: 'continue' }))
+  })
+}
+
+for (const [mode, reason] of [['handoff_wrong_email', 'email_code_rejected'], ['handoff_wrong_sms', 'phone_code_rejected']]) {
+  desktopTest(`${mode} stays on the same round for correction`, async t => {
+    const session = await manualLogin(t, mode)
+    assert.equal(await session.send({ type: 'text', text: 'bad-code' }), 204)
+    for (let i = 0; i < 100 && !session.events.some(e => e.step === 'login_manual_error'); i++) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal(session.events.find(e => e.step === 'login_manual_error')?.reason, reason)
+    assert.equal(await session.send({ type: 'check' }), 422)
+    assert.equal(await session.send({ type: 'text', text: 'correct' }), 204)
+    for (let i = 0; i < 100 && !session.events.some(e => e.step === 'login_manual_resume'); i++) {
+      if (await session.send({ type: 'check' }).catch(() => 409) === 204) break
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal(await session.send({ type: 'continue' }), 204)
+    assert.deepEqual(await session.result, { code: 'sample-code', state: 'sample-state' })
+    assert.equal(session.events.filter(e => e.step === 'login_manual').length, 1)
+    assert.ok(!JSON.stringify(session.events).includes('bad-code'))
   })
 }
 

@@ -4,6 +4,7 @@ import { RouterView, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import Toast from '@/components/common/Toast.vue'
+import LoginHandoffHost from '@/components/account/LoginHandoffHost.vue'
 
 const route = useRoute()
 const appStore = useAppStore()
@@ -20,5 +21,6 @@ onMounted(() => {
 
 <template>
   <RouterView />
+  <LoginHandoffHost />
   <Toast />
 </template>

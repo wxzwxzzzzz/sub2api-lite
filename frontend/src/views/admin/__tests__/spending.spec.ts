@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import { bookAPI, type Books } from '@/api/purchaseBook'
 import PurchaseBooks from '../PurchaseBooks.vue'
@@ -15,6 +16,7 @@ vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess, showInfo, sh
 vi.mock('@/components/account/AccountReview.vue', () => ({ default: { props: ['account'], template: '<div data-testid="review">{{ account.id }}</div>' } }))
 vi.mock('../MerchantQuality.vue', () => ({ default: {} }))
 vi.mock('@/components/common/BaseDialog.vue', () => ({ default: { template: '<div><slot/></div>' } }))
+beforeEach(() => { setActivePinia(createPinia()) })
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers() })
 
 describe('消费清单', () => {

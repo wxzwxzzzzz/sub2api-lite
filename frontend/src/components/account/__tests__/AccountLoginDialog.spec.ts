@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { bookAPI, type Books, type Job } from '@/api/purchaseBook'
 import { adminAPI } from '@/api/admin'
+import { createPinia } from 'pinia'
+import LoginHandoffHost from '../LoginHandoffHost.vue'
 import AccountLoginDialog from '../AccountLoginDialog.vue'
 
 vi.mock('@/api/client', () => ({ apiClient: {} }))
@@ -9,16 +11,25 @@ vi.mock('@/api/admin', () => ({ adminAPI: { accounts: { getById: vi.fn() } } }))
 const account = { id: 7, name: '测试账号' }
 const queued = { id: 19, account_id: 7, status: 'login', phase: 'login_queued', updated_at: '2026-12-19T00:00:00Z' } as Job
 let books: Books
-const mountDialog = (props = {}) => mount(AccountLoginDialog, {
-  props: { account, ...props },
-  global: { stubs: {
+vi.mock('@/api/loginHandoff', () => ({ loginHandoffAPI: {
+  pending: async () => books.jobs.filter(job => job.status === 'checking' && job.phase === 'login_manual')
+    .map(job => ({ ...job, name: account.name, expires_at: Date.now() + 480000 }))
+} }))
+let host: VueWrapper
+const mountDialog = (props = {}) => {
+  const pinia = createPinia()
+  const global = { plugins: [pinia], stubs: {
     BaseDialog: { template: '<section><slot/><footer><slot name="footer"/></footer></section>' },
     LoginHandoff: { props: ['job'], template: '<div data-testid="browser"><button @click="$emit(\'close\')">稍后处理</button></div>' }
   } }
-})
+  const dialog = mount(AccountLoginDialog, { props: { account, ...props }, global })
+  host = mount(LoginHandoffHost, { global })
+  return dialog
+}
 enableAutoUnmount(afterEach)
 beforeEach(() => {
   vi.useFakeTimers()
+  localStorage.clear()
   vi.clearAllMocks()
   books = { stock: [], jobs: [], accounts: [], orders: [], holds: [], cash: [], receipts: [],
     account_login_material: { 7: true } } as unknown as Books
@@ -78,7 +89,7 @@ describe('账号自动重新登录', () => {
     })
     const view = mountDialog()
     await flushPromises()
-    if (state.phase === 'login_manual') await view.get('[data-testid="browser"] button').trigger('click')
+    if (state.phase === 'login_manual') await host.get('[data-testid="browser"] button').trigger('click')
     await view.findAll('button').find(b => b.text() === '取消登录')!.trigger('click')
     await flushPromises()
     expect(bookAPI.save).toHaveBeenCalledWith('cancel_login', { job_id: queued.id, attempt: 2, updated_at: queued.updated_at })
@@ -131,26 +142,26 @@ describe('账号自动重新登录', () => {
     const view = mountDialog()
     await flushPromises()
     expect(bookAPI.save).not.toHaveBeenCalled()
-    expect(view.get('[data-testid="browser"]').exists()).toBe(true)
-    await view.get('[data-testid="browser"] button').trigger('click')
+    expect(host.get('[data-testid="browser"]').exists()).toBe(true)
+    await host.get('[data-testid="browser"] button').trigger('click')
     await vi.advanceTimersByTimeAsync(3000)
     await flushPromises()
-    expect(view.find('[data-testid="browser"]').exists()).toBe(false)
+    expect(host.find('[data-testid="browser"]').exists()).toBe(false)
     expect(view.text()).toContain('等待用户操作')
     await view.findAll('button').find(b => b.text() === '打开浏览器')!.trigger('click')
-    expect(view.get('[data-testid="browser"]').exists()).toBe(true)
+    expect(host.get('[data-testid="browser"]').exists()).toBe(true)
     expect(bookAPI.save).not.toHaveBeenCalled()
   })
 
   it('同一次登录再次等待验证时打开新一轮接管', async () => {
     books.jobs = [{ ...queued, status: 'checking', phase: 'login_manual', attempts: 2, handoff_id: 'first' }]
-    const view = mountDialog()
+    mountDialog()
     await flushPromises()
-    await view.get('[data-testid="browser"] button').trigger('click')
+    await host.get('[data-testid="browser"] button').trigger('click')
     books.jobs[0].handoff_id = 'second'
     await vi.advanceTimersByTimeAsync(3000)
     await flushPromises()
-    expect(view.find('[data-testid="browser"]').exists()).toBe(true)
+    expect(host.find('[data-testid="browser"]').exists()).toBe(true)
   })
 
   it('不会把关联的接码卡密当作账号登录资料', async () => {
@@ -167,11 +178,11 @@ describe('账号自动重新登录', () => {
     books.jobs = [{ ...queued, status: 'checking', phase: 'login_manual' }]
     const view = mountDialog()
     await flushPromises()
-    expect(view.find('[data-testid="browser"]').exists()).toBe(true)
+    expect(host.find('[data-testid="browser"]').exists()).toBe(true)
     books.jobs = []
     await vi.advanceTimersByTimeAsync(3000)
     await flushPromises()
-    expect(view.find('[data-testid="browser"]').exists()).toBe(false)
+    expect(host.find('[data-testid="browser"]').exists()).toBe(false)
     expect(view.text()).toContain('已找到保存的登录资料')
     expect(bookAPI.save).not.toHaveBeenCalled()
   })
@@ -202,9 +213,11 @@ describe('账号自动重新登录', () => {
     })
     const view = mountDialog({ account: { id: 0, name: '待登录账号' }, unit: 3 })
     await flushPromises()
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushPromises()
     expect(bookAPI.save).toHaveBeenCalledTimes(1)
     expect(bookAPI.save).toHaveBeenCalledWith('login', { unit_ids: [3] })
-    expect(view.get('[data-testid="browser"]').exists()).toBe(true)
+    expect(host.get('[data-testid="browser"]').exists()).toBe(true)
     expect(view.findAll('button').some(b => b.text() === '手动授权')).toBe(false)
   })
 

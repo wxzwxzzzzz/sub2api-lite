@@ -4,10 +4,10 @@
       <strong v-if="account.name" class="block break-all">{{ account.name }}</strong>
       <p class="text-gray-500 dark:text-gray-400">{{ adding ? '填写登录资料后自动登录，成功后加入账号池。' : '使用已保存资料自动登录。' }}遇到手机、邮箱或人机验证时等待用户操作。</p>
       <p v-if="loading && !books" class="text-gray-500">正在读取登录资料…</p>
-      <div v-if="current" class="rounded-lg bg-gray-50 p-3 dark:bg-dark-700" role="status">
+      <div v-if="current" :data-login-job="current.id" class="rounded-lg bg-gray-50 p-3 dark:bg-dark-700" role="status">
         <p>{{ names[current.phase || current.status] || names[current.status] || current.status }}</p>
         <p v-if="current.reason && current.status !== 'done'" class="mt-1 text-xs text-gray-500">{{ names[current.reason] || current.reason }}</p>
-        <button v-if="current.phase === 'login_manual' && current.status === 'checking'" class="btn btn-primary mt-3" @click="browserOpen = true">打开浏览器</button>
+        <button v-if="current.phase === 'login_manual' && current.status === 'checking'" class="btn btn-primary mt-3" @click="handoffs.open(current)">打开浏览器</button>
         <a class="mt-2 block text-xs text-primary-600 hover:underline" :href="'/operations?job=' + current.id" target="_blank" rel="noopener">操作日志 ↗</a>
       </div>
       <template v-if="books && !running && current?.status !== 'done'">
@@ -39,18 +39,16 @@
       <button v-if="!books && !loading" class="btn btn-primary" @click="initialize">重新加载</button>
     </template>
   </BaseDialog>
-  <LoginHandoff v-if="browserOpen && current" :key="manualAttempt(current)" :job="current" :name="account.name || current.proposed_name || newName || '添加账号'"
-    @close="browserOpen = false" @ended="handoffEnded" />
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
-import { bookAPI, cancelLoginJob, manualAttempt, names, type Books } from '@/api/purchaseBook'
+import { bookAPI, cancelLoginJob, names, type Books } from '@/api/purchaseBook'
 import { adminAPI } from '@/api/admin'
 import type { Account } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import LoginHandoff from './LoginHandoff.vue'
+import { useLoginHandoffs } from '@/stores/loginHandoffs'
 
 const props = defineProps<{ account: { id: number; name: string }; unit?: number }>()
 const emit = defineEmits<{ close: []; manual: []; complete: [account: Account] }>()
@@ -59,7 +57,9 @@ const newName = ref(props.account.name)
 const books = ref<Books>()
 const jobId = ref<number>()
 const loading = ref(false), submitting = ref(false), editing = ref(false)
-const content = ref(''), error = ref(''), browserOpen = ref(false)
+const handoffs = useLoginHandoffs()
+const content = ref(''), error = ref('')
+const browserOpen = computed(() => !!jobId.value && handoffs.active?.id === jobId.value)
 const current = computed(() => books.value?.jobs.find(j => j.id === jobId.value))
 const running = computed(() => !!current.value && ['login', 'checking', 'renew', 'verify'].includes(current.value.status))
 const hasMaterial = computed(() => !!(props.unit && books.value?.delivery_units?.[props.unit]) ||
@@ -67,12 +67,11 @@ const hasMaterial = computed(() => !!(props.unit && books.value?.delivery_units?
   !!books.value?.stock.some(s => s.product === 'account' && s.state === 'used' && s.account_id === props.account.id &&
     !s.void_at && books.value?.delivery_units?.[s.id]))
 let alive = true, completed = false
-const seenManual = new Set<string>()
 
 async function observe() {
   const job = current.value
   if (!alive) return
-  if (!job) { browserOpen.value = false; return }
+  if (!job) return
   if (job.status === 'done' && !completed) {
     const id = props.account.id || job.account_id
     if (!id) throw new Error('登录结果缺少账号，请刷新核对')
@@ -80,14 +79,6 @@ async function observe() {
     if (!alive) return
     completed = true
     emit('complete', account)
-  } else if (job.status === 'checking' && job.phase === 'login_manual') {
-    const attempt = manualAttempt(job)
-    if (!seenManual.has(attempt)) {
-      seenManual.add(attempt)
-      browserOpen.value = true
-    }
-  } else if (browserOpen.value) {
-    browserOpen.value = false
   }
 }
 async function refresh() {
@@ -170,10 +161,7 @@ function latestJob(activeOnly = false) {
     (!activeOnly || ['login', 'checking', 'renew', 'verify'].includes(j.status)))
     .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id - a.id)[0]
 }
-function handoffEnded() {
-  browserOpen.value = false
-  void refresh()
-}
+watch(browserOpen, open => { if (!open) void refresh() })
 onMounted(initialize)
 onUnmounted(() => { alive = false; content.value = '' })
 useIntervalFn(() => {

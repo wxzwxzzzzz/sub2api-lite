@@ -181,12 +181,15 @@ export const names: Record<string, string> = {
   login_consent: '确认授权', login_response: '登录响应', login_exchange: '保存授权', login_complete: '登录完成', login_failed: '登录失败',
   login_use_password: '切换密码登录', login_totp_method: '选择验证器', login_workspace: '选择个人工作区',
   login_diagnostic: '登录异常详情', claim_login: '领取登录任务', save_login: '保存登录结果',
-  login_manual: '等待用户操作', login_manual_resume: '继续自动登录',
+  login_manual: '等待用户操作', login_manual_resume: '继续自动登录', login_manual_error: '手动验证未通过',
   login_manual_timeout: '等待用户操作超时', login_manual_cancelled: '已结束本次登录',
   login_manual_end: '已结束本次登录',
   cancel_login: '取消登录', login_cancelled: '已取消登录',
   login_credentials_missing: '缺少登录资料，请补充邮箱----密码----2FA', login_runtime: '登录执行器未就绪',
   password_rejected: '密码不正确', totp_rejected: '2FA 验证失败', totp_missing: '缺少 2FA 密钥', invalid_totp: '2FA 密钥格式有误',
+  email_code_rejected: '邮箱验证码错误', phone_code_rejected: '短信验证码错误', verification_code_rejected: '验证码错误',
+  login_email_code_rejected: '邮箱验证码错误', login_phone_code_rejected: '短信验证码错误',
+  login_verification_code_rejected: '验证码错误', login_totp_rejected: '2FA 验证失败',
   phone_verification_required: '需要短信验证', email_verification_required: '需要邮箱验证码',
   security_check: '需要真人验证', workspace_required: '需要选择工作区', account_deactivated: '上游已停用',
   region_unsupported: '登录出口所在地区不受支持，请检查全局代理',
@@ -261,10 +264,11 @@ export const bookAPI = {
     }
   }
 }
-export function manualAttempt(job: Job) {
+export type LoginRef = Pick<Job, 'id' | 'attempts' | 'handoff_id'>
+export function manualAttempt(job: LoginRef) {
   return [job.id, job.attempts ?? 0, job.handoff_id].join(':')
 }
-export function cancelLoginJob(job: Job) {
+export function cancelLoginJob(job: LoginRef & Pick<Job, 'phase' | 'updated_at'>) {
   return bookAPI.save('cancel_login', {
     job_id: job.id, attempt: job.attempts ?? 0, updated_at: job.updated_at,
     handoff_id: job.phase === 'login_manual' ? job.handoff_id : undefined

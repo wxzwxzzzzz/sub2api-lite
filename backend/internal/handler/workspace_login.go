@@ -45,8 +45,16 @@ func loginError(c *gin.Context, err error) {
 		status = http.StatusGone
 	case errors.Is(err, service.ErrLiteLoginBusy), errors.Is(err, service.ErrLiteLoginControl), errors.Is(err, service.ErrLiteLoginCapacity):
 		status = http.StatusConflict
+	case service.ErrLiteLoginCode == err, service.ErrLiteLoginEmailCode == err, service.ErrLiteLoginPhoneCode == err, service.ErrLiteLoginTOTP == err:
+		status = http.StatusUnprocessableEntity
 	}
 	response.Error(c, status, err.Error())
+}
+
+func (h *WorkspaceHandler) PendingLogins(c *gin.Context) {
+	middleware.SkipAudit(c)
+	c.Header("Cache-Control", "no-store")
+	response.Success(c, h.logins.Pending())
 }
 
 func (h *WorkspaceHandler) LoginHandoff(c *gin.Context) {

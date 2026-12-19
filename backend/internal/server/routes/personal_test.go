@@ -23,7 +23,7 @@ func TestPersonalRouteSurface(t *testing.T) {
 		endpoints[route.Method+" "+route.Path] = true
 	}
 	for _, path := range []string{
-		"/access", "/proxy", "/usage", "/activity", "/procurement/analysis", "/procurement/login/:id/desktop",
+		"/access", "/proxy", "/usage", "/activity", "/procurement/analysis", "/procurement/login", "/procurement/login/:id/desktop",
 		"/admin/dashboard/stats", "/admin/accounts", "/admin/accounts/training-settings",
 		"/admin/accounts/automation-settings",
 	} {
