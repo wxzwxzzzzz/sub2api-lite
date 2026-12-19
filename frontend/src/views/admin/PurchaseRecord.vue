@@ -69,7 +69,7 @@ const amount = ref('')
 const currency = offer?.currency || 'CNY'
 const formatHint = computed(() => kind.value === 'phone'
   ? '自动跳过空行。如有「卡密内容」标题，从下一行开始识别。'
-  : '仅识别 a----b----c 格式，三段均不能为空')
+  : '仅识别 帐号----密码----2fa 格式，三段均不能为空')
 const parsed = computed(() => parseDelivery(text.value, kind.value))
 const items = computed(() => parsed.value.items)
 const invalidLines = computed(() => parsed.value.invalidLines)
