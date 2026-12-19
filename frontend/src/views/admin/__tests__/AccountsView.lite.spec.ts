@@ -282,7 +282,8 @@ describe('Lite account cards', () => {
       expect(stats.map(el => el.text())).toEqual(['今日 12 次', '1.3M Token', '$3.40'])
       expect(stats[1].attributes('title')).toBe('1,250,321 Token')
       const actions = view.get('[data-testid="card-actions"]')
-      expect(actions.findAll('button').slice(0, 5).map(b => b.text())).toEqual(['详情', '刷新', '测试', '重新登录', '统计'])
+      const expected = compact ? ['刷新', '详情', '测试', '重新登录', '统计'] : ['详情', '测试', '重新登录', '统计']
+      expect(actions.findAll('button').slice(0, expected.length).map(b => b.text())).toEqual(expected)
       expect(actions.find('[title="common.more"]').exists()).toBe(false)
       expect(view.getComponent(AccountCard).text()).not.toContain('admin.accounts.columns.priority')
     }

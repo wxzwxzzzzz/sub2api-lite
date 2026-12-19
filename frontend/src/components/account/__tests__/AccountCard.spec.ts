@@ -127,12 +127,13 @@ describe('personal account card', () => {
     expect(card.text()).not.toContain('undefined%')
   })
 
-  it('keeps quota controls and shows refresh and statistics in the action row', async () => {
+  it('places refresh first in the quota row and keeps statistics in the footer', async () => {
     const card = mountCard()
     expect(card.get('time').attributes('datetime')).toBe('2026-12-17T10:41:56Z')
     expect(card.find('[data-testid="account-priority-cell"]').exists()).toBe(false)
-    expect(card.get('.quota-actions').findAll('button')).toHaveLength(3)
-    expect(card.get('[data-testid="card-actions"] [data-testid="query-usage"]').text()).toBe('刷新')
+    expect(card.get('.quota-actions').findAll('button')).toHaveLength(4)
+    expect(card.get('.quota-actions button:first-child').text()).toBe('刷新')
+    expect(card.find('[data-testid="card-actions"] [data-testid="query-usage"]').exists()).toBe(false)
     expect(card.find('[data-testid="referral-open"]').exists()).toBe(false)
     await card.get('[data-testid="query-usage"]').trigger('click')
     await card.get('[data-testid="card-stats"]').trigger('click')
@@ -148,7 +149,7 @@ describe('personal account card', () => {
     await card.setProps({ compact: true })
     expect(card.find('.quota-actions, time, [data-testid="account-priority-cell"]').exists()).toBe(false)
     expect(card.get('[data-testid="card-stats"]').text()).toBe('统计')
-    expect(card.get('[data-testid="query-usage"]').text()).toBe('刷新')
+    expect(card.get('[data-testid="card-actions"] button:first-child').text()).toBe('刷新')
     expect(card.text()).toContain('5h')
     expect(card.text()).toContain('7d')
     expect(card.text()).toContain('详情')

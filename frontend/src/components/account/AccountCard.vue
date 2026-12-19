@@ -88,7 +88,17 @@
           </template>
           <template v-else>{{ t(hasReading ? 'admin.accounts.usageWindow.quotaRefreshFailedCached' : 'admin.accounts.usageWindow.quotaRefreshFailedUnknown') }}</template>
         </div>
-        <OpenAIQuotaResetCell :account="account" @quota-checked="emit('quota-checked')" @account-updated="emit('updated', $event)" @reset="emit('query')" />
+        <OpenAIQuotaResetCell :account="account" :class="{ 'quota-with-refresh': canRefresh }"
+          @quota-checked="emit('quota-checked')" @account-updated="emit('updated', $event)" @reset="emit('query')">
+          <template #pre-actions>
+            <button v-if="canRefresh" type="button" data-testid="query-usage"
+              class="inline-flex items-center gap-1 text-primary-700 hover:bg-primary-50 dark:text-primary-300 dark:hover:bg-primary-900/30"
+              :title="refreshTitle" :disabled="usageLoading || refreshing" @click="emit('query')">
+              <Icon name="refresh" size="xs" :class="{ 'animate-spin': usageLoading }" />
+              {{ refreshLabel }}
+            </button>
+          </template>
+        </OpenAIQuotaResetCell>
       </div>
     </template>
     <div class="mt-auto space-y-1 border-t border-gray-100 pt-2 dark:border-dark-700">
@@ -99,13 +109,12 @@
         <span v-if="stats?.cost" class="font-medium text-gray-800 dark:text-gray-100">&#36;{{ stats.cost.toFixed(2) }}</span>
       </button>
       <div class="-mx-1 flex flex-wrap items-center justify-between gap-x-0.5" data-testid="card-actions">
+        <button v-if="compact && canRefresh && !snapshot && !accessPending" type="button" class="card-action" data-testid="query-usage"
+          :title="refreshTitle" :disabled="usageLoading || refreshing" @click="emit('query')">{{ refreshLabel }}</button>
         <button class="card-action" :title="zh ? '详情' : 'Details'" @click="snapshot ? emit('review') : emit('details')">{{ zh ? '详情' : 'Details' }}</button>
         <button v-if="overview?.verification && canReauth" class="card-action" data-testid="manual-reauth"
           :title="zh ? '自动登录，遇到验证时等待用户操作' : 'Sign in automatically and complete verification when prompted'" @click="emit('reauth')">{{ zh ? '重新登录' : 'Sign in again' }}</button>
         <template v-if="!snapshot && !accessPending">
-          <button v-if="canRefresh" class="card-action" data-testid="query-usage"
-            :title="zh ? '刷新此账号的额度和 401 状态' : 'Check quota and authorization'" :disabled="usageLoading || refreshing"
-            @click="emit('query')">{{ usageLoading ? (zh ? '刷新中' : 'Checking') : (zh ? '刷新' : 'Refresh') }}</button>
           <button class="card-action" :title="t('admin.accounts.testConnection')" @click="emit('test')">{{ zh ? '测试' : 'Test' }}</button>
           <button v-if="canReauth" class="card-action" :title="t('admin.accounts.reAuthorize')" @click="emit('reauth')">{{ account.platform === 'openai' && account.type === 'oauth' ? (zh ? '重新登录' : 'Sign in again') : (zh ? '重授权' : 'Reauth') }}</button>
           <button v-if="canDuplicate" class="card-action" :title="t('admin.accounts.duplicateAccount')" @click="emit('duplicate')">{{ zh ? '复制' : 'Copy' }}</button>
@@ -161,6 +170,8 @@ const zh = computed(() => locale.value.startsWith('zh'))
 const concurrency = computed(() => props.liveCount === undefined ? props.account.current_concurrency ?? 0 : props.liveCount)
 const active = computed(() => (concurrency.value ?? 0) > 0)
 const fixed = computed(() => props.account.extra?.concurrency_mode === 'fixed')
+const refreshTitle = computed(() => zh.value ? '刷新此账号的额度和 401 状态' : 'Check quota and authorization')
+const refreshLabel = computed(() => props.usageLoading ? (zh.value ? '刷新中' : 'Checking') : (zh.value ? '刷新' : 'Refresh'))
 const canRefresh = computed(() => props.overview?.refreshable ?? (
   props.account.platform === 'openai' && props.account.type === 'oauth' &&
   props.account.parent_account_id == null && !props.account.extra?.synthetic_ui_test
@@ -297,6 +308,10 @@ const usageText = computed(() => {
 </script>
 
 <style scoped>
+.quota-with-refresh :deep(.quota-actions) {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1.4fr) minmax(max-content, 1fr) minmax(max-content, 1fr) minmax(0, 1.1fr);
+}
 .card-action {
   @apply inline-flex h-7 min-w-6 shrink-0 items-center justify-center rounded-md px-1 text-xs font-medium text-gray-600 hover:bg-primary-50 hover:text-primary-700 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-dark-700;
 }
