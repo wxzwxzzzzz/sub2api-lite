@@ -57,6 +57,16 @@ describe('商家七日表现', () => {
     b.stock[2].state = 'void'
     expect(counts()).toMatchObject({ banned: 2, verification: 0 })
   })
+  it('重登中的二验仍计入限制，通过验证后解除，封禁和作废库存不重复算二验', () => {
+    const { b } = sample()
+    b.jobs = [1, 2, 3].map(id => ({ id, unit_id: id, status: 'checking', reason: 'timeout',
+      verification_reason: 'email_verification_required' })) as Books['jobs']
+    b.stock[2].void_at = day(4)
+    const counts = () => merchantQuality(b, '', undefined, now)[0]
+    expect(counts()).toMatchObject({ banned: 1, verification: 1 })
+    b.jobs[1].status = 'done'
+    expect(counts()).toMatchObject({ banned: 1, verification: 0 })
+  })
   it('仅记账的历史采购计入已购和支出，不凭空增加库存和七日样本', () => {
     const { b, order } = sample()
     b.orders = [{ ...order, status: 'recorded', paid_at: null } as Order]
@@ -121,7 +131,7 @@ describe('商家七日表现', () => {
       5: { charged_at: day(1), target_unit: null, reason: 'no_source' },
       6: { charged_at: day(2), target_unit: null, reason: 'no_owner' }
     }
-    expect(sourceCounts(b, b.stock)).toEqual({ degraded: 1, removed: 1, upstream: 1 })
+    expect(sourceCounts(b, b.stock)).toEqual({ degraded: 1, removed: 1, banned: 1, verification: 0 })
     const charges = phoneCosts(b)
     expect(charges.allocated.size).toBe(0)
     expect(charges.unassigned.get('CNY')?.amount).toBe(135)

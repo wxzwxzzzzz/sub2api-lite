@@ -92,9 +92,14 @@
             :class="{ 'hover:underline': shop.url }"
             class="min-w-0 break-words rounded bg-gray-100 px-1.5 text-gray-700 dark:bg-dark-700 dark:text-gray-200">{{ name }}</component>
         </p>
-        <p v-if="summary.has(shop.id)" class="mt-1 text-xs text-gray-600 dark:text-gray-300">
-          已购 {{ summary.get(shop.id)?.paid }} · {{ product === 'chatgpt-plus' ? '已启用' : '已消耗' }} {{ summary.get(shop.id)?.used }}
-          <template v-if="product === 'chatgpt-plus'"> · 曾降智 {{ summary.get(shop.id)?.bad }} · 已移除 {{ summary.get(shop.id)?.removed }}</template>
+        <p v-if="shop.summary" class="mt-1 text-xs tabular-nums text-gray-600 dark:text-gray-300 [&>span]:whitespace-nowrap">
+          <span>已购 <Metric :value="shop.summary.purchased" /></span>
+          <template v-if="product === 'chatgpt-plus'">
+            · <span>曾降智 <Metric :value="shop.summary.degraded" /></span>
+            · <span>需二验 <Metric :value="shop.summary.verification" /></span>
+            · <span>已封禁 <Metric :value="shop.summary.banned" /></span>
+          </template>
+          <template v-else> · <span>已消耗 <Metric :value="shop.summary.consumed" /></span></template>
         </p>
 
         <div v-for="offer in expanded.has(shop.id) ? shop.offers : shop.offers.slice(0, 1)" :key="offer.id"
@@ -167,7 +172,8 @@ import { workspaceAPI, type MerchantNameHistory, type ProcurementOffer, type Pro
 import Icon from '@/components/icons/Icon.vue'
 import { availability, formatQuote, groupMerchants, type ShopOffer } from './procurement'
 import MerchantName from '@/components/common/MerchantName.vue'
-import { sourceCounts } from './merchantQuality'
+import { offerSummaries } from './merchantQuality'
+import Metric from './MerchantMetric.vue'
 import { bookAPI } from '@/api/purchaseBook'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ProcurementTrend from './ProcurementTrend.vue'
@@ -213,7 +219,9 @@ const loaded = ref(false)
 const degraded = ref(false)
 const error = ref('')
 const expanded = ref(new Set<string>())
-const merchants = computed(() => groupMerchants(offers.value, search.value, merchantNames.value))
+const summaries = shallowRef<ReturnType<typeof offerSummaries>>()
+const merchants = computed(() => groupMerchants(offers.value, search.value, merchantNames.value)
+  .map(shop => ({ ...shop, summary: summaries.value?.get(shop.id) })))
 const hasMore = computed(() => nextOffset.value > 0 && nextOffset.value <= 300 && nextOffset.value < total.value)
 
 function resetFilters() {
@@ -254,6 +262,7 @@ function schedule() {
 
 async function load(offset: number, manual = false) {
   if (loading.value) return
+  if (!offset) void refreshSummary()
   loading.value = true
   error.value = ''
   requestedOffset.value = offset
@@ -312,34 +321,20 @@ function stop() {
   window.clearTimeout(timer)
 }
 
-type ShopSummary = { paid: number; used: number; bad: number; removed: number }
-const summary = shallowRef(new Map<string, ShopSummary>())
 async function refreshSummary() {
-  const books = await bookAPI.read()
-  const rows = new Map<string, ShopSummary>()
-  const sources = new Map<number, string>()
-  const product = props.product === 'chatgpt-plus' ? 'account' : 'phone'
-  for (const order of books.orders) {
-    if (order.paid == null || order.product !== product || order.platform === 'manual') continue
-    const key = books.merchants?.[order.merchant_id]?.sourceId || order.external_id
-    sources.set(order.merchant_id, key)
-    const row = rows.get(key) ?? { paid: 0, used: 0, bad: 0, removed: 0 }
-    row.paid += order.quantity
-    row.used += order.used
-    rows.set(key, row)
+  try {
+    summaries.value = offerSummaries(await bookAPI.read(), props.product === 'chatgpt-plus' ? 'account' : 'phone')
+  } catch {
+    summaries.value = undefined
   }
-  for (const [key, row] of rows) {
-    const counts = sourceCounts(books, books.stock.filter(s => s.product === product && sources.get(s.merchant_id) === key))
-    row.bad = counts.degraded
-    row.removed = counts.removed
-  }
-  summary.value = rows
 }
 onActivated(() => {
   active = true
-  void refreshSummary().catch(()=>{summary.value=new Map()})
   if (!loaded.value || Date.now() - Date.parse(observedAt.value) >= intervalMinutes.value * 60000) load(0)
-  else schedule()
+  else {
+    void refreshSummary()
+    schedule()
+  }
 })
 onDeactivated(stop)
 onBeforeUnmount(stop)

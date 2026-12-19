@@ -1,6 +1,7 @@
-import type { Books, Order, Stock } from '@/api/purchaseBook'
+import type { Books, Order, Product, Stock } from '@/api/purchaseBook'
 import type { OverviewRows } from '@/api/admin/accountAudio'
-import { inventoryJobs, inventoryStatus } from './inventory'
+import { inventoryJobs } from './inventory'
+import { jobIssue } from '@/utils/accountOverview'
 import { nameMatcher } from '@/utils/nameSearch'
 import { merchantTerms } from '@/utils/merchant'
 
@@ -17,18 +18,45 @@ function group<T, K>(values: T[], by: (v: T) => K) {
   return map
 }
 
-export function sourceCounts(b: Books, units: Stock[], jobs = inventoryJobs(b).byUnit) {
-  const degraded = new Set<number>(), removed = new Set<number>(), upstream = new Set<number>()
+function purchased(o: Order) {
+  return (o.paid_at || o.status === 'recorded') && o.paid != null && o.status !== 'cancelled'
+}
+
+function sourceIndex(b: Books) {
+  return { jobs: inventoryJobs(b).byUnit, owners: new Map(b.accounts.map(a => [a.id, a])) }
+}
+
+export function sourceCounts(b: Books, units: Stock[], { jobs, owners } = sourceIndex(b)) {
+  const degraded = new Set<number>(), removed = new Set<number>()
+  const banned = new Set<number>(), verification = new Set<number>()
   for (const s of units) {
     if (s.product !== 'account') continue
-    if (inventoryStatus(s, jobs.get(s.id)?.[0]) === 'banned') upstream.add(s.account_id || -s.id)
-    if (!s.account_id) continue
+    const id = s.account_id || -s.id
     const history = b.source_history?.[s.id]
-    if (history?.degraded_at) degraded.add(s.account_id)
-    if (history?.removed_at) removed.add(s.account_id)
-    if (history?.upstream_at) upstream.add(s.account_id)
+    const job = jobs.get(s.id)?.[0]
+    // A login can be in progress while the account still requires verification.
+    const issue = job && jobIssue(job)
+    if (issue === 'banned' || history?.upstream_at) banned.add(id)
+    else if (issue === 'verification' && !s.void_at && !owners.get(id)?.upstream_at) verification.add(id)
+    if (history?.degraded_at) degraded.add(id)
+    if (history?.removed_at) removed.add(id)
   }
-  return { degraded: degraded.size, removed: removed.size, upstream: upstream.size }
+  return { degraded: degraded.size, removed: removed.size, banned: banned.size, verification: verification.size }
+}
+
+export function offerSummaries(b: Books, product: Product) {
+  const shops = group(b.orders.filter(o => o.product === product && o.platform !== 'manual' && purchased(o)),
+    o => b.merchants?.[o.merchant_id]?.sourceId || o.external_id)
+  const stock = group(b.stock, s => s.order_id)
+  const index = sourceIndex(b)
+  return new Map([...shops].map(([id, orders]) => {
+    const units = orders.flatMap(o => stock.get(o.id) ?? [])
+    return [id, {
+      purchased: orders.reduce((n, o) => n + o.quantity, 0),
+      consumed: orders.reduce((n, o) => n + o.used, 0),
+      ...sourceCounts(b, units, index)
+    }]
+  }))
 }
 
 export function phoneCosts(b: Books) {
@@ -53,21 +81,20 @@ export function phoneCosts(b: Books) {
 }
 
 export function merchantQuality(b: Books, search: string, live?: OverviewRows, now = Date.now(), phone = phoneCosts(b).allocated) {
-  const orders = b.orders.filter(o => o.product === 'account' && (o.paid_at || o.status === 'recorded') && o.paid != null && o.status !== 'cancelled')
+  const orders = b.orders.filter(o => o.product === 'account' && purchased(o))
   const byOrder = new Map(orders.map(o => [o.id, o]))
   const accountUnits = b.stock.filter(s => s.product === 'account' && byOrder.has(s.order_id))
   const stocks = group(accountUnits, key)
-  const owners = new Map(b.accounts.map(a => [a.id, a]))
+  const index = sourceIndex(b)
   const match = nameMatcher(search)
-  const jobs = inventoryJobs(b).byUnit
   return [...group(orders, key)].filter(([, batches]) =>
     batches.some(o => match(...merchantTerms(o.shop, b.merchants?.[o.merchant_id])))
   ).map(([k, batches]) => {
     const base = batches[0]
     const units = stocks.get(k) ?? []
-    const history = sourceCounts(b, units, jobs)
+    const history = sourceCounts(b, units, index)
     const ids = new Set(units.flatMap(s => s.account_id ? [s.account_id] : []))
-    const accounts = [...ids].flatMap(id => owners.get(id) ?? [])
+    const accounts = [...ids].flatMap(id => index.owners.get(id) ?? [])
     const paid = batches.reduce((sum, o) => sum + (o.paid ?? 0), 0)
     const accountUnits = batches.reduce((sum, o) => sum + o.quantity, 0)
     const cost = paid + units.reduce((sum, s) => sum + (phone.get(s.id) ?? 0), 0)
@@ -86,7 +113,7 @@ export function merchantQuality(b: Books, search: string, live?: OverviewRows, n
         const s = items[0]
         const paid = items.reduce((sum, item) => sum + item.cost, 0)
         const service = items.reduce((sum, item) => sum + (phone.get(item.id) ?? 0), 0)
-        return { id, owner: owners.get(id), unit: s, paid, service, cost: paid + service,
+        return { id, owner: index.owners.get(id), unit: s, paid, service, cost: paid + service,
           verdict: b.week[s.id] ?? 'pending', evidence: b.week_details?.[s.id] }
       })
     return {
@@ -99,9 +126,7 @@ export function merchantQuality(b: Books, search: string, live?: OverviewRows, n
       storedNow: units.filter(s => ['ready', 'reserved'].includes(s.state)).length,
       available: live ? accounts.filter(a => live[a.id]?.category === 'available' &&
         enabled.some(s => s.account_id === a.id && !s.void_at)).length : '—',
-      degraded: history.degraded, removed: history.removed, banned: history.upstream,
-      verification: units.filter(s => !s.void_at &&
-        inventoryStatus(s, jobs.get(s.id)?.[0], !!owners.get(s.account_id ?? 0)?.upstream_at) === 'verification').length
+      ...history
     }
   })
 }
