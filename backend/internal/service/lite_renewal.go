@@ -68,6 +68,12 @@ func (s *AccountUsageService) runRenewals(ctx context.Context) {
 	if !ok || s.openAIQuotaService == nil {
 		return
 	}
+	// A user can take several minutes to finish verification. Keep token
+	// renewals running while the dedicated login worker waits for that user.
+	loginCtx, stopLogins := context.WithCancel(ctx)
+	loginDone := make(chan struct{})
+	go func() { defer close(loginDone); s.runLogins(loginCtx) }()
+	defer func() { stopLogins(); <-loginDone }()
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	var nextCapture time.Time
@@ -88,10 +94,6 @@ func (s *AccountUsageService) runRenewals(ctx context.Context) {
 		if err != nil || job.ID == 0 {
 			if err != nil && ctx.Err() == nil {
 				RecordLiteActivity(r, LiteActivity{Scope: "authorization", Step: "claim_job", Outcome: "failed", Reason: "storage"})
-			}
-			if err == nil && s.runInventoryLogin(ctx) {
-				timer.Reset(time.Second)
-				continue
 			}
 			timer.Reset(15 * time.Second)
 			continue

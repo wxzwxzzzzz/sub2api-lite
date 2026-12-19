@@ -146,7 +146,7 @@ WORKDIR /app
 COPY --from=backend-builder --chown=sub2api:sub2api /app/sub2api /app/sub2api
 COPY --from=backend-builder --chown=sub2api:sub2api /app/backend/resources /app/resources
 COPY --from=login-deps --chown=sub2api:sub2api /app/tools/login /app/tools/login
-COPY --chown=sub2api:sub2api tools/login/login.mjs /app/tools/login/login.mjs
+COPY --chown=sub2api:sub2api tools/login/login.mjs tools/login/handoff.mjs /app/tools/login/
 ENV LITE_LOGIN_BROWSER=/usr/bin/chromium LITE_LOGIN_HEADLESS=0
 
 # Create data directory

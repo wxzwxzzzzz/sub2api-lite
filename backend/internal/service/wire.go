@@ -193,6 +193,7 @@ func ProvideAccountUsageService(
 	tlsFPProfileService *TLSFingerprintProfileService,
 	opsService *OpsService,
 	loginCipher SecretEncryptor,
+	loginSessions *LiteLoginSessions,
 ) *AccountUsageService {
 	service := NewAccountUsageService(
 		accountRepo,
@@ -211,6 +212,7 @@ func ProvideAccountUsageService(
 		service.opsMonitoring = opsService
 	}
 	service.loginCipher = loginCipher
+	service.loginSessions = loginSessions
 	return service
 }
 
@@ -861,6 +863,7 @@ var ProviderSet = wire.NewSet(
 	NewAntigravityGatewayService,
 	ProvideRateLimitService,
 	ProvideAccountUsageService,
+	NewLiteLoginSessions,
 	ProvideAccountTestService,
 	ProvideOllamaCloudUsageService,
 	ProvideOpenCodeGoUsageService,

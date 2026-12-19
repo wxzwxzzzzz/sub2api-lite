@@ -18,14 +18,15 @@ type WorkspaceHandler struct {
 	repo   service.PersonalRepository
 	offers *procurementFeed
 	cipher service.SecretEncryptor
+	logins *service.LiteLoginSessions
 }
 
-func NewWorkspaceHandler(keys *service.APIKeyService, repo service.PersonalRepository, cipher service.SecretEncryptor) *WorkspaceHandler {
+func NewWorkspaceHandler(keys *service.APIKeyService, repo service.PersonalRepository, cipher service.SecretEncryptor, logins *service.LiteLoginSessions) *WorkspaceHandler {
 	offers := newProcurementFeed(repo)
 	if offers != nil {
 		offers.journal, _ = repo.(service.LiteActivityWriter)
 	}
-	return &WorkspaceHandler{keys: keys, repo: repo, offers: offers, cipher: cipher}
+	return &WorkspaceHandler{keys: keys, repo: repo, offers: offers, cipher: cipher, logins: logins}
 }
 
 func (h *WorkspaceHandler) key(c *gin.Context) (int64, string, bool) {

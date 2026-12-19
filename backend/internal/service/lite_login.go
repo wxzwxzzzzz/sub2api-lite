@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/google/uuid"
 )
 
 type LiteLogin struct {
@@ -48,6 +49,7 @@ type liteLoginInput struct {
 	AuthorizeURL string `json:"authorize_url"`
 	RedirectURI  string `json:"redirect_uri"`
 	ProxyURL     string `json:"proxy_url,omitempty"`
+	ManualToken  string `json:"manual_token,omitempty"`
 }
 
 func ParseLiteLogin(line, expected string) (liteLoginInput, error) {
@@ -69,6 +71,7 @@ type liteLoginEvent struct {
 	Reason    string `json:"reason"`
 	Path      string `json:"path"`
 	Status    int    `json:"status"`
+	Port      int    `json:"port"`
 	Code      string `json:"code"`
 	State     string `json:"state"`
 }
@@ -81,6 +84,14 @@ func executeLiteLogin(ctx context.Context, input liteLoginInput, report func(lit
 		script = "tools/login/login.mjs"
 	}
 	cmd := exec.CommandContext(ctx, "node", script)
+	// Let Playwright close its Chromium child before forcing the worker down.
+	cmd.Cancel = func() error {
+		if err := cmd.Process.Signal(os.Interrupt); err != nil {
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	cmd.WaitDelay = 5 * time.Second
 	data, err := json.Marshal(input)
 	if err != nil {
 		return liteLoginEvent{}, err
@@ -144,10 +155,39 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 	if j.ID == 0 {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 12*time.Minute)
 	defer cancel()
+	defer s.loginSessions.remove(j.ID)
+	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
+	heartbeatDone := make(chan struct{})
+	go func() {
+		defer close(heartbeatDone)
+		ticker := time.NewTicker(20 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-heartbeatCtx.Done():
+				return
+			case <-ticker.C:
+				if store.LoginProgress(heartbeatCtx, j, "") != nil {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	defer func() { stopHeartbeat(); <-heartbeatDone }()
+	manualToken := uuid.NewString()
+	manualReason := ""
 	started := time.Now()
 	record := func(e liteLoginEvent) {
+		if e.Step == "login_manual" {
+			manualReason = e.Reason
+			s.loginSessions.register(j.ID, &liteLoginSession{port: e.Port, token: manualToken, ctx: ctx,
+				validate: func(checkCtx context.Context) error { return store.LoginProgress(checkCtx, j, "") }})
+		} else if e.Step == "login_manual_resume" || e.Step == "login_manual_end" {
+			s.loginSessions.remove(j.ID)
+		}
 		a := LiteActivity{Trace: j.Trace, Scope: "authorization", Step: e.Step, AccountID: j.AccountID, OrderID: j.OrderID, JobID: j.ID,
 			Outcome: "started", Reason: e.Reason, Info: LiteActivityInfo{UnitID: j.UnitID, Attempt: j.Attempt, Status: e.Status,
 				Endpoint: e.Path, ErrorType: e.ErrorType, ErrorCode: e.ErrorCode, DurationMS: time.Since(started).Milliseconds()}}
@@ -155,8 +195,10 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 			a.Outcome = "failed"
 		}
 		RecordLiteActivity(s.accountRepo, a)
-		if err := store.LoginProgress(ctx, j, e.Step); err != nil {
-			cancel()
+		if e.Step != "login_response" && e.Step != "login_diagnostic" {
+			if err := store.LoginProgress(ctx, j, e.Step); err != nil {
+				cancel()
+			}
 		}
 	}
 	fail := func(reason string) {
@@ -165,6 +207,9 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 		} // The durable lease lets the next process continue.
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			reason = "timeout"
+			if manualReason != "" {
+				reason = manualReason
+			}
 		}
 		saveCtx, stop := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 		defer stop()
@@ -191,6 +236,9 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 			fail("login_credentials_missing")
 		}
 		return true
+	}
+	if s.loginSessions != nil {
+		input.ManualToken = manualToken
 	}
 	var proxyID *int64
 	proxies, err := oauth.proxyRepo.ListActive(ctx)
@@ -250,4 +298,21 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 	RecordLiteActivity(s.accountRepo, LiteActivity{Trace: j.Trace, Scope: "authorization", Step: "login_complete", AccountID: aid, OrderID: j.OrderID, JobID: j.ID,
 		Outcome: "ok", Info: LiteActivityInfo{UnitID: j.UnitID, Attempt: j.Attempt, DurationMS: time.Since(started).Milliseconds()}})
 	return true
+}
+
+func (s *AccountUsageService) runLogins(ctx context.Context) {
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		if s.runInventoryLogin(ctx) {
+			timer.Reset(time.Second)
+		} else {
+			timer.Reset(15 * time.Second)
+		}
+	}
 }

@@ -24,8 +24,17 @@ func (r *accountRepository) ClaimLogin(ctx context.Context) (j service.LiteLogin
 }
 
 func (r *accountRepository) LoginProgress(ctx context.Context, j service.LiteLogin, step string) error {
-	_, err := r.sql.ExecContext(ctx, `UPDATE lite_authorizations SET phase=$3,updated_at=now()
+	result, err := r.sql.ExecContext(ctx, `UPDATE lite_authorizations SET
+ phase=CASE WHEN $3='' THEN phase ELSE $3 END,
+ updated_at=CASE WHEN $3='' THEN updated_at ELSE now() END,lease_until=now()+interval '3 minutes'
  WHERE id=$1 AND attempts=$2 AND status='checking'`, j.ID, j.Attempt, step)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return service.ErrLiteLoginChanged
+	}
 	return err
 }
 

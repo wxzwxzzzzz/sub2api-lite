@@ -16,6 +16,7 @@ before(async () => {
     res.setHeader('Content-Type', 'text/html')
     if (req.method === 'POST') received.push({ path: url.pathname, mode, body: new URLSearchParams(body) })
     if (url.pathname === '/authorize' || url.pathname === '/log-in') {
+      if (mode.startsWith('handoff_')) res.setHeader('Set-Cookie', 'login_session=kept; HttpOnly; SameSite=Lax; Path=/')
       if (mode === 'region' || mode === 'forbidden') {
         res.writeHead(403, { 'Content-Type': 'application/json' })
         return res.end(JSON.stringify({ error: { code: mode === 'region' ? 'unsupported_country_region_territory' : 'request_forbidden', type: 'request_forbidden' } }))
@@ -39,7 +40,7 @@ before(async () => {
         const code = { deleted: 'account_deleted', deactivated: 'account_deactivated', email_code: 'email_verification_required', phone_code: 'phone_verification_required', bad_password: 'incorrect_password' }[mode]
         return res.end(JSON.stringify({ error: { code } }))
       }
-      const next = mode === 'phone' ? '/add-phone' : mode === 'captcha' ? '/challenge' : mode === 'email' ? '/email-verification' : mode === 'methods' ? '/mfa-select' : mode === 'password_only' ? '/oauth/consent' : '/mfa'
+      const next = mode === 'phone' || mode === 'handoff_phone' ? '/add-phone' : mode === 'captcha' ? '/challenge' : mode === 'email' || mode === 'handoff_email' ? '/email-verification' : mode === 'methods' ? '/mfa-select' : mode === 'password_only' ? '/oauth/consent' : '/mfa'
       res.writeHead(303, { Location: next + query })
       return res.end()
     }
@@ -56,10 +57,17 @@ before(async () => {
       res.writeHead(303, { Location: `http://localhost:1455/auth/callback?code=sample-code&state=${mode === 'bad_state' ? 'different' : 'sample-state'}` })
       return res.end()
     }
-    if (url.pathname === '/add-phone') return res.end('<input type="tel"><p>Verify phone</p>')
+    if (url.pathname === '/manual-verified') {
+      if (!req.headers.cookie?.includes('login_session=kept')) return res.writeHead(403).end('Session lost')
+      res.writeHead(303, { Location: '/oauth/consent' + query })
+      return res.end()
+    }
+    if (url.pathname === '/add-phone') return res.end(mode === 'handoff_phone' ?
+      form('/manual-verified' + query, '<input type="tel" name="phone">') : '<input type="tel"><p>Verify phone</p>')
     if (url.pathname === '/challenge') return res.end('<p>Verify you are human</p>')
     if (url.pathname === '/email-verification') return res.end(['methods', 'use_password'].includes(mode) ?
-      `<a href="/log-in/password${query}">${mode === 'methods' ? 'Continue with password' : 'Use password'}</a>` : '<input autocomplete="one-time-code"><p>Email verification</p>')
+      `<a href="/log-in/password${query}">${mode === 'methods' ? 'Continue with password' : 'Use password'}</a>` : mode === 'handoff_email' ?
+        form('/manual-verified' + query, '<input autocomplete="one-time-code" name="code">') : '<input autocomplete="one-time-code"><p>Email verification</p>')
     res.end('<p>Loading</p>')
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -146,4 +154,61 @@ test('an unknown page times out and releases its browser', async () => {
   const params = input('unknown')
   params.authorize_url = `${base}/unknown?state=sample-state`
   await assert.rejects(completeLogin(params, () => {}, { ...options, timeout: 500 }), /^Error: timeout$/)
+})
+
+async function manualLogin(mode, extra = {}) {
+  const token = 'test-handoff-token-with-enough-entropy'
+  let ready
+  const started = new Promise(resolve => { ready = resolve })
+  const events = []
+  const result = completeLogin({ ...input(mode), manual_token: token }, event => {
+    events.push(event)
+    if (event.step === 'login_manual') ready(event.port)
+  }, { ...options, manualTimeout: 10000, ...extra })
+  result.catch(() => {})
+  const port = await Promise.race([started, result.then(() => { throw new Error('manual_step_missing') })])
+  const url = `http://127.0.0.1:${port}`
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
+  const send = action => fetch(url + '/input', { method: 'POST', headers, body: JSON.stringify(action) })
+  return { result, events, url, headers, send }
+}
+
+for (const [mode, value, field] of [['handoff_phone', '+12025550123', 'phone'], ['handoff_email', '123456', 'code']]) {
+  test(`user completes ${mode} in the original browser session`, async () => {
+    const session = await manualLogin(mode)
+    try {
+      assert.equal((await fetch(session.url + '/frame')).status, 403)
+      const frame = await (await fetch(session.url + '/frame', { headers: session.headers })).json()
+      assert.equal(Buffer.from(frame.image, 'base64').readUInt16BE(0), 0xffd8)
+      assert.ok(frame.expires_at > Date.now())
+      assert.equal((await session.send({ type: 'click', x: 1200, y: -1 })).status, 400)
+      assert.equal((await session.send(null)).status, 400)
+      for (const action of [{ type: 'click', x: 30, y: 18 }, { type: 'key', key: 'ControlOrMeta+A' }, { type: 'text', text: value }, { type: 'key', key: 'Enter' }, { type: 'continue' }]) {
+        assert.equal((await session.send(action)).status, 204)
+      }
+      assert.deepEqual(await session.result, { code: 'sample-code', state: 'sample-state' })
+      assert.equal(received.find(e => e.mode === mode && e.path === '/manual-verified').body.get(field), value)
+      assert.equal(received.filter(e => e.mode === mode && e.path === '/api/accounts/password').length, 1)
+      assert.ok(!JSON.stringify(session.events).includes(value))
+      await assert.rejects(fetch(session.url + '/frame', { headers: session.headers }))
+    } finally {
+      await session.send({ type: 'cancel' }).catch(() => {})
+      await session.result.catch(() => {})
+    }
+  })
+}
+
+test('cancelling user input preserves the verification reason and closes the browser endpoint', async () => {
+  const session = await manualLogin('handoff_phone')
+  assert.equal((await session.send({ type: 'cancel' })).status, 204)
+  await assert.rejects(session.result, /^Error: phone_verification_required$/)
+  assert.ok(session.events.some(e => e.step === 'login_manual_cancelled'))
+  await assert.rejects(fetch(session.url + '/frame', { headers: session.headers }))
+})
+
+test('user input timeout preserves the verification reason without a retryable timeout', async () => {
+  const session = await manualLogin('handoff_email', { manualTimeout: 150 })
+  await assert.rejects(session.result, /^Error: email_verification_required$/)
+  assert.ok(session.events.some(e => e.step === 'login_manual_timeout'))
+  await assert.rejects(fetch(session.url + '/frame', { headers: session.headers }))
 })

@@ -24,7 +24,7 @@ func (fn offerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func TestProcurementOffers(t *testing.T) {
 	t.Setenv("LITE_PRICEAI_PROXY", "")
-	h := NewWorkspaceHandler(nil, nil, nil)
+	h := NewWorkspaceHandler(nil, nil, nil, nil)
 	calls := 0
 	h.offers.client.Transport = offerTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
@@ -104,7 +104,7 @@ func (s *historyStub) PriceHistory(_ context.Context, _, link string, since, unt
 
 func TestProcurementHistoryRange(t *testing.T) {
 	store := &historyStub{}
-	h := NewWorkspaceHandler(nil, store, nil)
+	h := NewWorkspaceHandler(nil, store, nil, nil)
 	query := func(q string) int {
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
@@ -186,7 +186,7 @@ func (s *procurementSettingsStub) SetProcurementInterval(_ context.Context, minu
 func TestProcurementIntervalSettings(t *testing.T) {
 	t.Setenv("LITE_PRICEAI_PROXY", "")
 	store := &procurementSettingsStub{minutes: 10}
-	h := NewWorkspaceHandler(nil, store, nil)
+	h := NewWorkspaceHandler(nil, store, nil, nil)
 	require.Equal(t, 10*time.Minute, h.offers.interval())
 	save := func(value string) int {
 		w := httptest.NewRecorder()
@@ -215,7 +215,7 @@ func TestProcurementIntervalSettings(t *testing.T) {
 func TestProcurementSamplingLifecycle(t *testing.T) {
 	t.Setenv("LITE_PRICEAI_PROXY", "")
 	store := &procurementSettingsStub{minutes: 23}
-	h := NewWorkspaceHandler(nil, store, nil)
+	h := NewWorkspaceHandler(nil, store, nil, nil)
 	synctest.Test(t, func(t *testing.T) {
 		h.offers.changed = make(chan struct{}, 1)
 		calls := 0

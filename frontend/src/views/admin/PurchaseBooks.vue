@@ -41,6 +41,12 @@
     </div>
     <p v-if="error" role="alert" class="text-rose-600">{{ error }}</p>
     <p v-if="!books && !error">读取中…</p>
+    <div v-if="section === 'stock' && manualJobs.length" class="card flex flex-wrap items-center gap-3 border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/20">
+      <span class="text-amber-800 dark:text-amber-300">{{ manualJobs.length }} 个账号等待用户操作</span>
+      <button v-for="job in manualJobs" :key="job.id" class="btn btn-secondary" @click="manualJob = job">
+        {{ job.proposed_name || '账号 #' + (job.account_id || job.unit_id) }} · 打开浏览器
+      </button>
+    </div>
     <template v-if="books">
       <template v-if="inTrash">
         <p class="text-xs text-gray-500">已删除的采购暂不计入库存、支出和商家统计。恢复后保留原卡密和登记时间。</p>
@@ -133,11 +139,11 @@
                   </td>
                   <td>{{ s.shop }}<small><button @click="go('orders', s.order_id)">#{{ s.order_id }} · 第 {{ s.ordinal }} 份</button></small></td>
                   <td>
-                    <span class="inline-flex items-center gap-1.5 font-medium" :class="statusColor(state)"
+                    <span class="inline-flex items-center gap-1.5 font-medium" :class="job?.phase === 'login_manual' ? 'text-amber-700 dark:text-amber-400' : statusColor(state)"
                       :title="s.used_at ? '关联于 ' + dateTime(s.used_at) : undefined">
-                      <span class="h-1.5 w-1.5 rounded-full bg-current"></span>{{ inventoryLabels[state] || names[state] }}
+                      <span class="h-1.5 w-1.5 rounded-full bg-current"></span>{{ job?.phase === 'login_manual' ? '等待用户操作' : inventoryLabels[state] || names[state] }}
                     </span>
-                    <small v-if="job && state === 'processing'">{{ names[job.phase || job.status] || names[job.status] }}</small>
+                    <small v-if="job && state === 'processing' && job.phase !== 'login_manual'">{{ names[job.phase || job.status] || names[job.status] }}</small>
                     <small v-else-if="job?.reason && job.status !== 'done' && ['failed', 'verification', 'banned', 'waiting'].includes(state)"
                       class="max-w-52 truncate" :title="names[job.reason] || job.reason">{{ names[job.reason] || job.reason }}</small>
                     <small v-else-if="s.phone_verified && !s.account_id">已接码</small>
@@ -152,6 +158,7 @@
                     <small v-if="s.phone_cost">购号 {{ money(s.cost, s.currency) }} ＋ 接码 {{ money(s.phone_cost, s.currency) }}</small>
                   </td>
                   <td class="space-x-3 text-right">
+                    <button v-if="job?.status === 'checking' && job.phase === 'login_manual'" class="font-semibold" @click="manualJob = job">打开浏览器</button>
                     <button v-if="canLogin(s)" :disabled="busy || startingLogin !== undefined" @click="loginFromStock(s)">
                       {{ startingLogin === s.id ? '提交中…' : '登录' }}
                     </button>
@@ -269,6 +276,9 @@
     </BaseDialog>
     <BookAction v-if="edit" :edit="edit" :books="books" @close="edit = undefined" @saved="saved" />
     <AccountReview v-if="review" :account="review" @close="review = undefined" />
+    <LoginHandoff v-if="manualJob" :key="manualJob.id" :job="manualJob.id"
+      :name="manualJob.proposed_name || '账号 #' + (manualJob.account_id || manualJob.unit_id)"
+      @close="closeHandoff" @ended="handoffEnded" />
   </section>
 </template>
 
@@ -304,6 +314,7 @@ import { useClipboard } from '@/composables/useClipboard'
 import { purchaseMonth, purchaseSummary } from './checkout'
 import MerchantQuality from './MerchantQuality.vue'
 import AccountReview from '@/components/account/AccountReview.vue'
+import LoginHandoff from '@/components/account/LoginHandoff.vue'
 const props = defineProps<{ section: string }>()
 const route = useRoute(),
   router = useRouter(),
@@ -564,6 +575,26 @@ async function saved() {
   await load()
 }
 onMounted(load)
+const manualJob = ref<Job>()
+const seenManual = new Set<string>()
+const manualAttempt = (job: Job) => job.id + ':' + (job.attempts ?? 0)
+const manualJobs = computed(() => books.value?.jobs.filter(j => j.status === 'checking' && j.phase === 'login_manual') ?? [])
+function closeHandoff() {
+  if (manualJob.value) seenManual.add(manualAttempt(manualJob.value))
+  manualJob.value = undefined
+}
+function handoffEnded() {
+  closeHandoff()
+  void load()
+}
+watch(manualJobs, jobs => {
+  if (props.section !== 'stock' || document.hidden || manualJob.value || edit.value || materialsOpen.value || delivery.value) return
+  const next = jobs.find(j => !seenManual.has(manualAttempt(j)))
+  if (next) {
+    seenManual.add(manualAttempt(next))
+    manualJob.value = next
+  }
+})
 useIntervalFn(() => {
   if (
     props.section === 'stock' && books.value?.jobs.some(j => ['login', 'checking', 'renew', 'verify'].includes(j.status)) &&
