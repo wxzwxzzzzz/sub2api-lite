@@ -1,10 +1,7 @@
 name: sub2api-lite-personal
 services:
   app:
-    build:
-      context: .
-      args:
-        VERSION: "0.2.30-lite"
+    build: .
     # Only the default bridge gateway may forward this loopback-bound port.
     command:
       - /bin/sh
@@ -12,7 +9,7 @@ services:
       - |
         export LITE_LOCAL_PEER="$$(ip -4 route show default | awk 'NR == 1 { print $$3 }')"
         test -n "$$LITE_LOCAL_PEER"
-        exec /app/sub2api
+        exec xvfb-run -a /app/sub2api
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
