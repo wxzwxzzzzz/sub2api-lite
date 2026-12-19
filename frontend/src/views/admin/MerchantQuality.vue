@@ -1,6 +1,6 @@
 <template>
   <div v-if="rows.length" class="card overflow-auto">
-    <div class="merchant-line border-b text-xs text-gray-500 dark:border-dark-700">
+    <div class="merchant-line border-b text-xs text-gray-500 dark:border-dark-700 dark:text-gray-400">
       <span>商家</span><span>订单</span><span>账号</span><span>购号实付</span>
       <span>当前可用</span><span>曾降智</span><span>需二验</span><span>已封禁</span>
       <span title="曾降智、需二验或已封禁的账号去重后，除以购号总数">死号率</span><span></span>
@@ -20,7 +20,8 @@
           </div>
         </div>
         <Metric :value="r.orders" /><Metric :value="r.accountUnits" />
-        <Metric :value="r.paid" :currency="r.currency" /><Metric :value="r.available" />
+        <Metric :value="r.paid" :currency="r.currency" />
+        <Metric :value="r.available || '-'" :title="r.available === '—' ? '暂时无法读取' : undefined" />
         <span v-for="key in riskCounts" :key="key" :class="{ 'risk-value font-bold': r[key] }">{{ r[key] || '-' }}</span>
         <span :class="{ 'risk-value font-bold': r.deadRate }" :title="`去重后 ${r.dead} 个 / 共购入 ${r.accountUnits} 个`">
           {{ r.deadRate ? (r.deadRate * 100).toFixed(1) + '%' : '-' }}
