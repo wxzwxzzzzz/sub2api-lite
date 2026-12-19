@@ -117,7 +117,7 @@ describe('personal account card', () => {
     expect(card.get('[data-testid="audio-check"]').text()).toContain('401 认证失败')
     await card.setProps({ compact: true })
     expect(card.text()).toContain('异常 401')
-    expect(card.text()).not.toContain('降智禁用')
+    expect(card.text()).not.toContain('禁用原因：降智')
   })
 
   it('keeps unknown usage distinct from a zero reading', () => {
@@ -279,10 +279,10 @@ describe('personal account card', () => {
       audio: { checked_at: '2026-12-17T11:00:00Z', verdict: 'healthy' as const, automatic: false, reason: 'audio_accepted' }
     }
     await card.setProps({ overview })
-    expect(card.get('[data-testid="disable-info"]').text()).toContain('主动禁用')
+    expect(card.get('[data-testid="disable-info"]').text()).toContain('禁用原因：手动')
     expect(card.get('[data-testid="audio-check"] time').attributes('datetime')).toBe(overview.audio.checked_at)
     await card.setProps({ compact: true, overview: { ...overview, disable_reason: 'degraded', audio: { ...overview.audio, verdict: 'degraded' } } })
-    expect(card.get('[data-testid="disable-info"]').text()).toContain('降智禁用')
+    expect(card.get('[data-testid="disable-info"]').text()).toContain('禁用原因：降智')
     expect(card.get('[data-testid="disable-info"] time').attributes('datetime')).toBe(overview.disabled_at)
     expect(card.get('[data-testid="audio-check"]').text()).toContain('降智')
     expect(card.findAll('time')).toHaveLength(2)

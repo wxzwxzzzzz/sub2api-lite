@@ -70,7 +70,7 @@
     </div>
     <div v-if="!snapshot && !account.schedulable && overview?.disable_reason" class="flex items-center justify-between gap-1 text-[11px] tabular-nums text-gray-500 dark:text-gray-400" data-testid="disable-info">
       <span :class="{ 'text-rose-600 dark:text-rose-400': overview.disable_reason === 'degraded' }">
-        {{ overview.disable_reason === 'degraded' ? (zh ? '降智禁用' : 'Paused for degradation') : (zh ? '主动禁用' : 'Manually disabled') }}
+        {{ overview.disable_reason === 'degraded' ? (zh ? '禁用原因：降智' : 'Paused for degradation') : (zh ? '禁用原因：手动' : 'Manually disabled') }}
       </span>
       <time v-if="overview.disabled_at" :datetime="overview.disabled_at" :title="formatDateTime(overview.disabled_at)">{{ shortDate(overview.disabled_at) }}</time>
       <span v-else>—</span>

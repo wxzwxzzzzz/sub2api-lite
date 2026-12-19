@@ -410,7 +410,7 @@ describe('Lite account cards', () => {
     expect(view.get('[data-testid="category-degraded"]').text()).toMatch(/降智\s*1/)
     expect(view.get('[data-testid="category-paused"]').text()).toMatch(/暂停\s*1/)
     expect(view.get('button[role="switch"]').attributes('aria-checked')).toBe('false')
-    expect(view.get('[data-testid="disable-info"]').text()).toContain('降智禁用')
+    expect(view.get('[data-testid="disable-info"]').text()).toContain('禁用原因：降智')
     listAccounts.mockResolvedValue({ items: [{ ...listRow, schedulable: false }], total: 1, pages: 1 })
     await view.get('[data-testid="category-degraded"]').trigger('click')
     await flushPromises()
