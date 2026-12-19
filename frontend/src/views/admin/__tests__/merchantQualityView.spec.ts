@@ -30,7 +30,8 @@ describe('商家表现', () => {
     expect(w.emitted('filter')).toBeUndefined()
     expect(w.get('details').attributes('open')).toBeUndefined()
     const cells = w.findAll('summary.merchant-line > span').slice(0, 8)
-    expect(cells.map(c => c.text())).toEqual(['1', '1', '¥2.80', '1', '-', '-', '-', '-'])
+    expect(cells.map(c => c.text())).toEqual(['1', '1', '¥2.80', '1', '-', '-', '-', '0%'])
+    expect(cells[7].attributes('title')).toContain('去重后 0 个 / 共购入 1 个')
     expect(w.get('div.merchant-line').text()).toContain('死号率')
     expect(w.get('div.merchant-line').text()).not.toContain('本地移除')
     expect(w.find('.risk-value').exists()).toBe(false)
@@ -38,6 +39,16 @@ describe('商家表现', () => {
     expect(w.get('tbody td:last-child .font-bold').text()).toBe('¥2.80')
     await w.setProps({ search: '另一家' })
     expect(w.find('details').exists()).toBe(false)
+  })
+
+  it('没有购号总数时无法计算死号率，与已购账号零死号区分', async () => {
+    vi.spyOn(accountAudio, 'overview').mockResolvedValue({})
+    const empty = { ...books, orders: [{ ...books.orders[0], quantity: 0 }], stock: [] }
+    const w = mount(MerchantQuality, { props: { books: empty, search: '' }, global: { stubs: { RouterLink: true } } })
+    await flushPromises()
+    expect(w.get('summary [title="暂无购号记录"]').text()).toBe('-')
+    expect(w.find('.risk-value').exists()).toBe(false)
+    w.unmount()
   })
 
   it('按去重后的死号率为整行的非零风险数字着色，保留一位小数', async () => {

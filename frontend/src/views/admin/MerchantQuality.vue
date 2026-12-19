@@ -23,8 +23,8 @@
         <Metric :value="r.paid" :currency="r.currency" />
         <Metric :value="r.available || '-'" :title="r.available === '—' ? '暂时无法读取' : undefined" />
         <span v-for="key in riskCounts" :key="key" :class="{ 'risk-value font-bold': r[key] }">{{ r[key] || '-' }}</span>
-        <span :class="{ 'risk-value font-bold': r.deadRate }" :title="`去重后 ${r.dead} 个 / 共购入 ${r.accountUnits} 个`">
-          {{ r.deadRate ? (r.deadRate * 100).toFixed(1) + '%' : '-' }}
+        <span :class="{ 'risk-value font-bold': r.deadRate }" :title="r.accountUnits ? `去重后 ${r.dead} 个 / 共购入 ${r.accountUnits} 个` : '暂无购号记录'">
+          {{ r.accountUnits ? formatRate(r.deadRate) : '-' }}
         </span>
         <span class="text-center text-gray-400 transition-transform group-open:rotate-90">›</span>
       </summary>
@@ -92,6 +92,10 @@ const props = defineProps<{ books: Books; search: string }>()
 defineEmits<{ review: [owner: Owner] }>()
 const { favorites, blocked } = useMerchantFlags('chatgpt-plus')
 const riskCounts = ['degraded', 'verification', 'banned'] as const
+
+function formatRate(rate: number) {
+  return rate === 0 ? '0%' : (rate * 100).toFixed(1) + '%'
+}
 
 function riskColor(rate: number) {
   return rate <= 0.5
