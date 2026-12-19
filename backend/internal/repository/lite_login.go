@@ -23,11 +23,26 @@ func (r *accountRepository) ClaimLogin(ctx context.Context) (j service.LiteLogin
 	return j, err
 }
 
+func (r *accountRepository) LoginActive(ctx context.Context, j service.LiteLogin) error {
+	db, err := r.audioDatabase()
+	if err != nil {
+		return err
+	}
+	var active bool
+	err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM lite_authorizations
+ WHERE id=$1 AND attempts=$2 AND status='checking')`, j.ID, j.Attempt).Scan(&active)
+	if err == nil && !active {
+		return service.ErrLiteLoginChanged
+	}
+	return err
+}
+
 func (r *accountRepository) LoginProgress(ctx context.Context, j service.LiteLogin, step string) error {
 	result, err := r.sql.ExecContext(ctx, `UPDATE lite_authorizations SET
  phase=CASE WHEN $3='' THEN phase ELSE $3 END,
+ handoff_id=CASE WHEN $3='' THEN handoff_id WHEN $3='login_manual' THEN nullif($4,'')::uuid ELSE NULL END,
  updated_at=CASE WHEN $3='' THEN updated_at ELSE now() END,lease_until=now()+interval '3 minutes'
- WHERE id=$1 AND attempts=$2 AND status='checking'`, j.ID, j.Attempt, step)
+ WHERE id=$1 AND attempts=$2 AND status='checking'`, j.ID, j.Attempt, step, j.HandoffID)
 	if err != nil {
 		return err
 	}

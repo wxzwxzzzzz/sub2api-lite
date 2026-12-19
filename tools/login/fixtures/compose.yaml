@@ -1,0 +1,53 @@
+# Disposable integration environment. No published ports, host data or outbound network.
+services:
+  app:
+    image: ${LITE_TEST_IMAGE:?Set the local application image}
+    environment:
+      AUTO_SETUP: "true"
+      SERVER_HOST: "127.0.0.1"
+      SERVER_PORT: "8080"
+      SERVER_MODE: release
+      RUN_MODE: simple
+      DATABASE_HOST: postgres
+      DATABASE_PORT: "5432"
+      DATABASE_USER: lite
+      DATABASE_DBNAME: lite
+      DATABASE_PASSWORD: isolated-fixture
+      DATABASE_SSLMODE: disable
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      JWT_SECRET: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      TOTP_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      LITE_LOGIN_SCRIPT: /app/tools/login/fixtures/mock-worker.mjs
+    volumes:
+      - .:/app/tools/login/fixtures:ro
+      - ../login.test.mjs:/app/tools/login/login.test.mjs:ro
+    tmpfs: [/app/data]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "5", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 3s
+      timeout: 6s
+      retries: 15
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: lite
+      POSTGRES_DB: lite
+      POSTGRES_PASSWORD: isolated-fixture
+    tmpfs: [/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lite -d lite"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:8-alpine
+    tmpfs: [/data]
+networks:
+  default:
+    internal: true

@@ -16,6 +16,7 @@
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
+    "@novnc/novnc": "1.7.0",
     "@tanstack/vue-virtual": "^3.13.23",
     "@vueuse/core": "^10.7.0",
     "axios": "^1.20.0",
@@ -31,6 +32,7 @@
   "devDependencies": {
     "@intlify/message-compiler": "11.4.25",
     "@types/node": "^20.10.5",
+    "@types/novnc__novnc": "1.7.0",
     "@typescript-eslint/eslint-plugin": "^7.18.0",
     "@typescript-eslint/parser": "^7.18.0",
     "@vitejs/plugin-vue": "^5.2.3",

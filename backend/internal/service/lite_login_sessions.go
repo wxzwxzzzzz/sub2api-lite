@@ -3,137 +3,296 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
-	"io"
+	"net"
 	"net/http"
-	"strconv"
+	"path/filepath"
 	"sync"
 	"time"
 )
 
-var ErrLiteLoginGone = errors.New("登录操作已结束，请刷新登录状态")
+var (
+	ErrLiteLoginGone        = errors.New("本轮接管已结束，请刷新登录状态")
+	ErrLiteLoginBusy        = errors.New("该浏览器已在其他窗口打开，请先关闭原窗口")
+	ErrLiteLoginControl     = errors.New("浏览器连接已变化，请重新连接")
+	ErrLiteLoginCapacity    = errors.New("其他任务正在自动登录，请稍后再交回")
+	ErrLiteLoginUnavailable = errors.New("暂时无法连接登录浏览器，请重试")
+)
 
-type liteLoginSession struct {
-	port     int
-	token    string
-	ctx      context.Context
-	validate func(context.Context) error
+type LiteLoginRef struct {
+	Attempt   int    `json:"attempt"`
+	HandoffID string `json:"handoff_id"`
+	Viewer    string `json:"viewer"`
 }
 
-// The browser endpoint and its capability exist only for the active attempt.
-// Neither is persisted or returned to the management browser.
+type LiteLoginStatus struct {
+	Reason    string `json:"reason"`
+	ExpiresAt int64  `json:"expires_at"`
+	Busy      bool   `json:"busy"`
+}
+
+type LiteLoginCommand struct {
+	LiteLoginRef
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
+}
+
 type LiteLoginSessions struct {
-	mu       sync.RWMutex
-	sessions map[int64]*liteLoginSession
-	running  map[int64]*liteLoginRun
-	client   *http.Client
+	mu      sync.Mutex
+	running map[int64]*liteLoginRun
 }
 
 type liteLoginRun struct {
+	attempt  int
 	cancel   context.CancelFunc
 	validate func(context.Context) error
+	session  *liteLoginSession
+}
+
+// Every pause owns a distinct context, even when it reuses the same desktop.
+type liteLoginSession struct {
+	ctx             context.Context
+	end             context.CancelFunc
+	id, dir, reason string
+	permit          *loginPermit
+	mu              sync.Mutex
+	viewer          *LiteLoginViewer
+	returning       bool
 }
 
 func NewLiteLoginSessions() *LiteLoginSessions {
-	return &LiteLoginSessions{
-		sessions: make(map[int64]*liteLoginSession),
-		running:  make(map[int64]*liteLoginRun),
-		client: &http.Client{
-			Timeout:       8 * time.Second,
-			Transport:     &http.Transport{Proxy: nil},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-	}
+	return &LiteLoginSessions{running: make(map[int64]*liteLoginRun)}
 }
 
-func (s *LiteLoginSessions) track(id int64, cancel context.CancelFunc, validate func(context.Context) error) func() {
+func (s *LiteLoginSessions) track(id int64, attempt int, cancel context.CancelFunc, validate func(context.Context) error) func() {
 	if s == nil {
 		return func() {}
 	}
-	run := &liteLoginRun{cancel: cancel, validate: validate}
+	run := &liteLoginRun{attempt: attempt, cancel: cancel, validate: validate}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if old := s.running[id]; old != nil {
+		if old.attempt >= attempt {
+			cancel()
+			return func() {}
+		}
+		old.cancel()
+	}
 	s.running[id] = run
-	s.mu.Unlock()
 	return func() {
 		s.mu.Lock()
+		defer s.mu.Unlock()
 		if s.running[id] == run {
+			if run.session != nil {
+				run.session.end()
+			}
 			delete(s.running, id)
 		}
-		s.mu.Unlock()
 	}
 }
 
-// 持久取消提交后再终止执行器。重新核对同一执行，避免取消请求的迟到响应影响用户后来发起的登录。
+// Recheck the same execution after the database commits cancellation. A late
+// response must never terminate a subsequent attempt with the same job ID.
 func (s *LiteLoginSessions) CancelInactive(ctx context.Context, id int64) {
 	if s == nil {
 		return
 	}
-	s.mu.RLock()
+	s.mu.Lock()
 	run := s.running[id]
-	s.mu.RUnlock()
+	s.mu.Unlock()
 	if run != nil && errors.Is(run.validate(ctx), ErrLiteLoginChanged) {
 		run.cancel()
 	}
 }
 
-func (s *LiteLoginSessions) register(id int64, session *liteLoginSession) {
-	if s == nil || session.port < 1 || session.port > 65535 {
-		return
+func (s *LiteLoginSessions) register(ctx context.Context, j LiteLogin, dir string, e liteLoginEvent, permit *loginPermit) bool {
+	if s == nil {
+		return false
 	}
 	s.mu.Lock()
-	s.sessions[id] = session
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	run := s.running[j.ID]
+	if run == nil || run.attempt != j.Attempt || ctx.Err() != nil {
+		return false
+	}
+	if run.session != nil {
+		run.session.end()
+	}
+	pause, end := context.WithDeadline(ctx, time.UnixMilli(e.ExpiresAt))
+	run.session = &liteLoginSession{ctx: pause, end: end, id: e.HandoffID, dir: dir, reason: e.Reason, permit: permit}
+	permit.release()
+	return true
 }
 
-func (s *LiteLoginSessions) remove(id int64) {
+func (s *LiteLoginSessions) remove(j LiteLogin) {
 	if s == nil {
 		return
 	}
 	s.mu.Lock()
-	delete(s.sessions, id)
+	var pause *liteLoginSession
+	if run := s.running[j.ID]; run != nil && run.attempt == j.Attempt && run.session != nil {
+		pause = run.session
+		run.session = nil
+	}
 	s.mu.Unlock()
+	if pause != nil {
+		// An acknowledged resume can reach stdout before its HTTP response.
+		pause.mu.Lock()
+		pause.end()
+		pause.mu.Unlock()
+	}
 }
 
-func (s *LiteLoginSessions) Forward(ctx context.Context, id int64, input []byte) ([]byte, int, error) {
+func (s *LiteLoginSessions) lookup(ctx context.Context, id int64, ref LiteLoginRef) (*liteLoginSession, error) {
 	if s == nil {
-		return nil, http.StatusGone, ErrLiteLoginGone
+		return nil, ErrLiteLoginGone
 	}
-	s.mu.RLock()
-	session := s.sessions[id]
-	s.mu.RUnlock()
-	if session == nil || session.ctx.Err() != nil {
-		return nil, http.StatusGone, ErrLiteLoginGone
+	s.mu.Lock()
+	run := s.running[id]
+	if run == nil || run.attempt != ref.Attempt || run.session == nil || run.session.id != ref.HandoffID {
+		s.mu.Unlock()
+		return nil, ErrLiteLoginGone
 	}
-	if err := session.validate(ctx); err != nil {
+	pause := run.session
+	s.mu.Unlock()
+	if pause.ctx.Err() != nil {
+		return nil, ErrLiteLoginGone
+	}
+	if err := run.validate(ctx); err != nil {
 		if errors.Is(err, ErrLiteLoginChanged) {
-			return nil, http.StatusGone, ErrLiteLoginGone
+			run.cancel()
+			return nil, ErrLiteLoginGone
 		}
-		return nil, http.StatusServiceUnavailable, errors.New("暂时无法核对登录任务")
+		return nil, ErrLiteLoginUnavailable
 	}
-	requestCtx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(session.ctx, cancel)
-	defer func() { stop(); cancel() }()
-	method, path := http.MethodGet, "/frame"
-	if input != nil {
-		method, path = http.MethodPost, "/input"
-	}
-	req, err := http.NewRequestWithContext(requestCtx, method, "http://127.0.0.1:"+strconv.Itoa(session.port)+path, bytes.NewReader(input))
+	return pause, nil
+}
+
+func (s *LiteLoginSessions) Status(ctx context.Context, id int64, ref LiteLoginRef) (LiteLoginStatus, error) {
+	pause, err := s.lookup(ctx, id, ref)
 	if err != nil {
-		return nil, http.StatusBadGateway, ErrLiteLoginGone
+		return LiteLoginStatus{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+session.token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.client.Do(req)
+	pause.mu.Lock()
+	defer pause.mu.Unlock()
+	if pause.ctx.Err() != nil || pause.returning {
+		return LiteLoginStatus{}, ErrLiteLoginGone
+	}
+	expiry, _ := pause.ctx.Deadline()
+	return LiteLoginStatus{Reason: pause.reason, ExpiresAt: expiry.UnixMilli(), Busy: pause.viewer != nil}, nil
+}
+
+type LiteLoginViewer struct {
+	Conn    net.Conn
+	Context context.Context
+	cancel  context.CancelFunc
+	pause   *liteLoginSession
+	id      string
+}
+
+func (v *LiteLoginViewer) disconnect() {
+	v.cancel()
+	_ = v.Conn.Close()
+}
+
+func (v *LiteLoginViewer) Close() {
+	v.disconnect()
+	v.pause.mu.Lock()
+	defer v.pause.mu.Unlock()
+	if v.pause.viewer == v {
+		v.pause.viewer = nil
+	}
+}
+
+func (s *LiteLoginSessions) Desktop(ctx context.Context, id int64, ref LiteLoginRef) (*LiteLoginViewer, error) {
+	pause, err := s.lookup(ctx, id, ref)
 	if err != nil {
-		if session.ctx.Err() != nil {
-			return nil, http.StatusGone, ErrLiteLoginGone
+		return nil, err
+	}
+	pause.mu.Lock()
+	defer pause.mu.Unlock()
+	if pause.ctx.Err() != nil || pause.returning {
+		return nil, ErrLiteLoginGone
+	}
+	if pause.viewer != nil {
+		return nil, ErrLiteLoginBusy
+	}
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(pause.ctx, "unix", filepath.Join(pause.dir, "desktop.sock"))
+	if err != nil {
+		return nil, ErrLiteLoginUnavailable
+	}
+	viewCtx, cancel := context.WithCancel(pause.ctx)
+	v := &LiteLoginViewer{Conn: conn, Context: viewCtx, cancel: cancel, pause: pause, id: ref.Viewer}
+	context.AfterFunc(viewCtx, func() { _ = conn.Close() })
+	pause.viewer = v
+	return v, nil
+}
+
+func (s *LiteLoginSessions) Control(ctx context.Context, id int64, cmd LiteLoginCommand) error {
+	pause, err := s.lookup(ctx, id, cmd.LiteLoginRef)
+	if err != nil {
+		return err
+	}
+	pause.mu.Lock()
+	defer pause.mu.Unlock()
+	if pause.ctx.Err() != nil || pause.returning {
+		return ErrLiteLoginGone
+	}
+	if pause.viewer == nil || pause.viewer.id != cmd.Viewer {
+		return ErrLiteLoginControl
+	}
+	if cmd.Type == "continue" {
+		if !pause.permit.tryAcquire() {
+			return ErrLiteLoginCapacity
 		}
-		return nil, http.StatusBadGateway, errors.New("暂时无法连接登录浏览器")
+		// Revoke the input path synchronously before letting Playwright resume.
+		pause.returning = true
+		pause.viewer.disconnect()
+		pause.viewer = nil
+	}
+	err = pause.command(cmd)
+	if cmd.Type == "continue" {
+		if err == nil {
+			pause.end()
+		} else {
+			pause.returning = false
+			pause.permit.release()
+		}
+	}
+	return err
+}
+
+func (p *liteLoginSession) command(cmd LiteLoginCommand) error {
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return new(net.Dialer).DialContext(ctx, "unix", filepath.Join(p.dir, p.id+".sock"))
+		}},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	data, _ := json.Marshal(struct {
+		Type string `json:"type"`
+		Text string `json:"text,omitempty"`
+	}{cmd.Type, cmd.Text})
+	req, err := http.NewRequestWithContext(p.ctx, http.MethodPost, "http://worker/", bytes.NewReader(data))
+	if err != nil {
+		return ErrLiteLoginUnavailable
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		if p.ctx.Err() != nil {
+			return ErrLiteLoginGone
+		}
+		return ErrLiteLoginUnavailable
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024+1))
-	if err != nil || len(data) > 2*1024*1024 {
-		return nil, http.StatusBadGateway, errors.New("暂时无法读取登录页面")
+	if resp.StatusCode == http.StatusGone {
+		return ErrLiteLoginGone
 	}
-	return data, resp.StatusCode, nil
+	if resp.StatusCode != http.StatusNoContent {
+		return ErrLiteLoginControl
+	}
+	return nil
 }

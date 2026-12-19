@@ -21,6 +21,7 @@ func RegisterPersonalRoutes(v1 *gin.RouterGroup, h *handler.Handlers, owner midd
 	authenticated.POST("/procurement/delivery/:id", h.Workspace.ReadDelivery)
 	authenticated.GET("/procurement/login/:id", h.Workspace.LoginHandoff)
 	authenticated.POST("/procurement/login/:id", h.Workspace.LoginHandoff)
+	authenticated.GET("/procurement/login/:id/desktop", h.Workspace.LoginDesktop)
 	authenticated.GET("/procurement/results/:request", h.Workspace.BookResult)
 	authenticated.GET("/procurement/analysis", h.Workspace.TrackOperation("analysis", "compare"), h.Workspace.Analysis)
 	authenticated.POST("/procurement/actions/:action", h.Workspace.BookCommand)

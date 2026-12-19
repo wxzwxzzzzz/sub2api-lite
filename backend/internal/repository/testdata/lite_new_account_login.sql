@@ -37,7 +37,8 @@ BEGIN
  ASSERT (SELECT count(*)=before_accounts FROM accounts);
  ASSERT lite_fail_login(jid,k.attempt,'network',k.trace,k.version,30);
  ASSERT (SELECT retry_at>now() AND retry_count=1 FROM lite_authorizations WHERE id=jid);
- ASSERT lite_cancel_login(gen_random_uuid(),jsonb_build_object('job_id',jid))=jid;
+ ASSERT lite_cancel_login(gen_random_uuid(),jsonb_build_object('job_id',jid,'attempt',k.attempt,
+   'updated_at',(SELECT updated_at FROM lite_authorizations WHERE id=jid)))=jid;
  ASSERT NOT EXISTS(SELECT FROM lite_claim_login());
  ASSERT lite_complete_new_account_login(jid,k.attempt,k.trace,creds)=0;
  ASSERT (SELECT count(*)=before_accounts FROM accounts);

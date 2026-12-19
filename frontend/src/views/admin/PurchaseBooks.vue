@@ -288,7 +288,7 @@
     <ReAuthAccountModal v-if="manualOwner" show prefer-manual :account="manualOwner" :verification-required="manualVerification"
       @close="manualOwner = undefined" @reauthorized="manualOwner = undefined; load()" />
     <AccountReview v-if="review" :account="review" @close="review = undefined" />
-    <LoginHandoff v-if="manualJob" :key="manualJob.id" :job="manualJob.id"
+    <LoginHandoff v-if="manualJob" :key="manualAttempt(manualJob)" :job="manualJob"
       :name="manualJob.proposed_name || '账号 #' + (manualJob.account_id || manualJob.unit_id)"
       @close="closeHandoff" @ended="handoffEnded" />
   </section>
@@ -302,6 +302,7 @@ import { useIntervalFn } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import {
   bookAPI,
+  cancelLoginJob, manualAttempt,
   phoneDelivery, phoneReason,
   dateTime,
   money,
@@ -352,7 +353,7 @@ async function cancelLogin(job: Job) {
   if (cancellingJobs.value.has(job.id)) return
   cancellingJobs.value.add(job.id)
   try {
-    await bookAPI.save('cancel_login', { job_id: job.id })
+    await cancelLoginJob(job)
     await load()
   } catch (e) {
     app.showError((e as Error).message || '无法取消登录，请刷新核对')
@@ -644,7 +645,6 @@ async function saved() {
 onMounted(load)
 const manualJob = ref<Job>()
 const seenManual = new Set<string>()
-const manualAttempt = (job: Job) => job.id + ':' + (job.attempts ?? 0)
 const manualJobs = computed(() => books.value?.jobs.filter(j => j.status === 'checking' && j.phase === 'login_manual') ?? [])
 function closeHandoff() {
   if (manualJob.value) seenManual.add(manualAttempt(manualJob.value))
@@ -655,6 +655,8 @@ function handoffEnded() {
   void load()
 }
 watch(manualJobs, jobs => {
+  const opened = manualJob.value
+  if (opened && !jobs.some(j => manualAttempt(j) === manualAttempt(opened))) closeHandoff()
   if (props.section !== 'stock' || document.hidden || manualJob.value || loginOwner.value || manualOwner.value || edit.value || materialsOpen.value || delivery.value) return
   const next = jobs.find(j => !seenManual.has(manualAttempt(j)))
   if (next) {

@@ -81,7 +81,7 @@ describe('账号自动重新登录', () => {
     if (state.phase === 'login_manual') await view.get('[data-testid="browser"] button').trigger('click')
     await view.findAll('button').find(b => b.text() === '取消登录')!.trigger('click')
     await flushPromises()
-    expect(bookAPI.save).toHaveBeenCalledWith('cancel_login', { job_id: queued.id })
+    expect(bookAPI.save).toHaveBeenCalledWith('cancel_login', { job_id: queued.id, attempt: 2, updated_at: queued.updated_at })
     expect(view.text()).toContain('已取消登录')
     expect(view.findAll('button').some(b => b.text() === '取消登录')).toBe(false)
     await vi.advanceTimersByTimeAsync(30000)
@@ -140,6 +140,17 @@ describe('账号自动重新登录', () => {
     await view.findAll('button').find(b => b.text() === '打开浏览器')!.trigger('click')
     expect(view.get('[data-testid="browser"]').exists()).toBe(true)
     expect(bookAPI.save).not.toHaveBeenCalled()
+  })
+
+  it('同一次登录再次等待验证时打开新一轮接管', async () => {
+    books.jobs = [{ ...queued, status: 'checking', phase: 'login_manual', attempts: 2, handoff_id: 'first' }]
+    const view = mountDialog()
+    await flushPromises()
+    await view.get('[data-testid="browser"] button').trigger('click')
+    books.jobs[0].handoff_id = 'second'
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushPromises()
+    expect(view.find('[data-testid="browser"]').exists()).toBe(true)
   })
 
   it('不会把关联的接码卡密当作账号登录资料', async () => {

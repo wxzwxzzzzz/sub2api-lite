@@ -12,7 +12,8 @@ BEGIN
  payload:=jsonb_build_object('account_id',aid,'items',jsonb_build_array(jsonb_build_object(
    'email','cancel@example.invalid','fingerprint','cancel-material','sealed','encrypted')));
  ASSERT lite_queue_account_login(gen_random_uuid(),payload)=jid;
- payload:=jsonb_build_object('job_id',jid);
+ SELECT jsonb_build_object('job_id',jid,'attempt',attempts,'updated_at',updated_at)
+ INTO payload FROM lite_authorizations WHERE id=jid;
  request:=gen_random_uuid();
  ASSERT lite_cancel_login(request,payload)=jid;
  ASSERT lite_cancel_login(request,payload)=jid;
@@ -29,6 +30,21 @@ BEGIN
  ASSERT (SELECT status='login' FROM lite_authorizations WHERE id=jid);
  SELECT * INTO STRICT k FROM lite_claim_login();
  ASSERT k.job_id=jid;
+ -- A delayed command with a new request ID cannot cancel a later attempt.
+ BEGIN
+   PERFORM lite_cancel_login(gen_random_uuid(),payload);
+   RAISE EXCEPTION 'stale attempt accepted';
+ EXCEPTION WHEN raise_exception THEN ASSERT SQLERRM='登录任务已变化，请刷新后重试'; END;
+ UPDATE lite_authorizations SET phase='login_manual',handoff_id=gen_random_uuid() WHERE id=jid;
+ SELECT jsonb_build_object('job_id',jid,'attempt',attempts,'handoff_id',handoff_id)
+ INTO payload FROM lite_authorizations WHERE id=jid;
+ ASSERT lite_book_details()->'jobs' @> jsonb_build_array(jsonb_build_object('id',jid,'handoff_id',payload->>'handoff_id'));
+ UPDATE lite_authorizations SET handoff_id=gen_random_uuid() WHERE id=jid;
+ BEGIN
+   PERFORM lite_cancel_login(gen_random_uuid(),payload);
+   RAISE EXCEPTION 'stale handoff accepted';
+ EXCEPTION WHEN raise_exception THEN ASSERT SQLERRM='登录任务已变化，请刷新后重试'; END;
+ SELECT payload||jsonb_build_object('handoff_id',handoff_id) INTO payload FROM lite_authorizations WHERE id=jid;
  ASSERT lite_cancel_login(gen_random_uuid(),payload)=jid;
  ASSERT NOT lite_fail_login(jid,k.attempt,'network',k.trace,k.version,30);
  creds:='{"email":"cancel@example.invalid","chatgpt_account_id":"cancel-test","access_token":"new","refresh_token":"new-refresh"}';
@@ -41,6 +57,8 @@ BEGIN
  SELECT * INTO STRICT k FROM lite_claim_login();
  ASSERT lite_fail_login(jid,k.attempt,'network',k.trace,k.version,30);
  ASSERT (SELECT retry_at>now() FROM lite_authorizations WHERE id=jid);
+ SELECT jsonb_build_object('job_id',jid,'attempt',attempts,'updated_at',updated_at)
+ INTO payload FROM lite_authorizations WHERE id=jid;
  ASSERT lite_cancel_login(gen_random_uuid(),payload)=jid;
  ASSERT NOT EXISTS(SELECT FROM lite_claim_login());
 
@@ -60,7 +78,7 @@ BEGIN
  ASSERT lite_queue_inventory_login(gen_random_uuid(),jsonb_build_object('unit_ids',jsonb_build_array(uid)))=1;
  SELECT * INTO STRICT k FROM lite_claim_login();
  inventory_job:=k.job_id;
- ASSERT lite_cancel_login(gen_random_uuid(),jsonb_build_object('job_id',inventory_job))=inventory_job;
+ ASSERT lite_cancel_login(gen_random_uuid(),jsonb_build_object('job_id',inventory_job,'attempt',k.attempt))=inventory_job;
  ASSERT NOT lite_fail_login(inventory_job,k.attempt,'network',k.trace,k.version,30);
  BEGIN
    PERFORM lite_complete_inventory_login(inventory_job,k.attempt,k.trace,

@@ -3,63 +3,89 @@ package service
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"strconv"
+	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 )
 
 func TestLiteLoginHandoff(t *testing.T) {
-	const frame = `{"image":"sample","reason":"phone_verification_required","expires_at":123}`
-	var requests int
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		require.Equal(t, "Bearer private-capability", r.Header.Get("Authorization"))
-		if r.Method == http.MethodPost {
-			require.Equal(t, "/input", r.URL.Path)
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		require.Equal(t, "/frame", r.URL.Path)
-		_, _ = w.Write([]byte(frame))
-	}))
-	defer server.Close()
-	address, err := url.Parse(server.URL)
+	dir := t.TempDir()
+	listener, err := net.Listen("unix", filepath.Join(dir, "desktop.sock"))
 	require.NoError(t, err)
-	port, err := strconv.Atoi(address.Port())
-	require.NoError(t, err)
-	sessions := NewLiteLoginSessions()
+	defer listener.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	valid := true
-	sessions.register(17, &liteLoginSession{ctx: ctx, port: port, token: "private-capability", validate: func(context.Context) error {
+	sessions := NewLiteLoginSessions()
+	job := LiteLogin{ID: 17, Attempt: 3}
+	defer sessions.track(job.ID, job.Attempt, cancel, func(context.Context) error {
 		if !valid {
 			return ErrLiteLoginChanged
 		}
 		return nil
-	}})
-	data, status, err := sessions.Forward(ctx, 17, nil)
+	})()
+	permit := &loginPermit{slots: make(chan struct{}, 1)}
+	require.True(t, permit.tryAcquire())
+	defer permit.close()
+	event := liteLoginEvent{HandoffID: uuid.NewString(), Reason: "security_check", ExpiresAt: time.Now().Add(time.Minute).UnixMilli()}
+	require.True(t, sessions.register(ctx, job, dir, event, permit))
+	require.Empty(t, permit.slots)
+	ref := LiteLoginRef{Attempt: 3, HandoffID: event.HandoffID, Viewer: uuid.NewString()}
+	status, err := sessions.Status(ctx, job.ID, ref)
 	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, status)
-	require.Equal(t, frame, string(data))
-	_, status, err = sessions.Forward(ctx, 17, []byte(`{"type":"text","text":"123456"}`))
+	require.False(t, status.Busy)
+	require.Equal(t, event.ExpiresAt, status.ExpiresAt)
+	v1, err := sessions.Desktop(ctx, job.ID, ref)
 	require.NoError(t, err)
-	require.Equal(t, http.StatusNoContent, status)
+	peer, err := listener.Accept()
+	require.NoError(t, err)
+	defer peer.Close()
+	other := ref
+	other.Viewer = uuid.NewString()
+	_, err = sessions.Desktop(ctx, job.ID, other)
+	require.ErrorIs(t, err, ErrLiteLoginBusy)
+	require.ErrorIs(t, sessions.Control(ctx, job.ID, LiteLoginCommand{LiteLoginRef: other, Type: "continue"}), ErrLiteLoginControl)
+	v1.Close()
+	v2, err := sessions.Desktop(ctx, job.ID, other)
+	require.NoError(t, err)
+	defer v2.Close()
+	require.ErrorIs(t, sessions.Control(ctx, job.ID, LiteLoginCommand{LiteLoginRef: ref, Type: "continue"}), ErrLiteLoginControl)
+	control, err := net.Listen("unix", filepath.Join(dir, event.HandoffID+".sock"))
+	require.NoError(t, err)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if v2.Context.Err() == nil {
+			t.Error("viewer still active during resume")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})}
+	go func() { _ = server.Serve(control) }()
+	defer server.Close()
+	permit.slots <- struct{}{}
+	require.ErrorIs(t, sessions.Control(ctx, job.ID, LiteLoginCommand{LiteLoginRef: other, Type: "continue"}), ErrLiteLoginCapacity)
+	require.NoError(t, v2.Context.Err())
+	<-permit.slots
+	require.NoError(t, sessions.Control(ctx, job.ID, LiteLoginCommand{LiteLoginRef: other, Type: "continue"}))
+	require.Len(t, permit.slots, 1)
+	_, err = sessions.Desktop(ctx, job.ID, ref)
+	require.ErrorIs(t, err, ErrLiteLoginGone)
+	event.HandoffID = uuid.NewString()
+	require.True(t, sessions.register(ctx, job, dir, event, permit))
+	_, err = sessions.Status(ctx, job.ID, ref)
+	require.ErrorIs(t, err, ErrLiteLoginGone)
+	ref.HandoffID = event.HandoffID
+	v3, err := sessions.Desktop(ctx, job.ID, ref)
+	require.NoError(t, err)
+	defer v3.Close()
+	sessions.remove(LiteLogin{ID: job.ID, Attempt: 2})
+	require.NoError(t, v3.Context.Err())
 	valid = false
-	_, status, err = sessions.Forward(ctx, 17, nil)
-	require.ErrorIs(t, err, ErrLiteLoginGone)
-	require.Equal(t, http.StatusGone, status)
-	require.Equal(t, 2, requests, "an old attempt must never reach the browser")
-	valid = true
-	cancel()
-	_, _, err = sessions.Forward(context.Background(), 17, nil)
-	require.ErrorIs(t, err, ErrLiteLoginGone)
-	sessions.remove(17)
-	_, _, err = sessions.Forward(context.Background(), 17, nil)
-	require.True(t, errors.Is(err, ErrLiteLoginGone))
+	sessions.CancelInactive(ctx, job.ID)
+	require.ErrorIs(t, v3.Context.Err(), context.Canceled)
 }
 
 func TestLiteLoginCancellation(t *testing.T) {
@@ -67,7 +93,7 @@ func TestLiteLoginCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var validation error
-	release := sessions.track(17, cancel, func(context.Context) error { return validation })
+	release := sessions.track(17, 1, cancel, func(context.Context) error { return validation })
 	sessions.CancelInactive(context.Background(), 17)
 	require.NoError(t, ctx.Err(), "有效的新登录不能被迟到的取消信号中止")
 	validation = errors.New("database unavailable")
@@ -79,7 +105,7 @@ func TestLiteLoginCancellation(t *testing.T) {
 
 	next, cancelNext := context.WithCancel(context.Background())
 	defer cancelNext()
-	releaseNext := sessions.track(17, cancelNext, func(context.Context) error { return ErrLiteLoginChanged })
+	releaseNext := sessions.track(17, 2, cancelNext, func(context.Context) error { return ErrLiteLoginChanged })
 	defer releaseNext()
 	release()
 	sessions.CancelInactive(context.Background(), 17)

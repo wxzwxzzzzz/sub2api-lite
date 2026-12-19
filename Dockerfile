@@ -116,7 +116,8 @@ LABEL org.opencontainers.image.source="https://github.com/Wei-Shaw/sub2api"
 RUN apk add --no-cache \
     nodejs \
     chromium \
-    xvfb-run \
+    tigervnc \
+    font-wqy-zenhei \
     tini \
     ca-certificates \
     tzdata \
@@ -146,7 +147,8 @@ WORKDIR /app
 COPY --from=backend-builder --chown=sub2api:sub2api /app/sub2api /app/sub2api
 COPY --from=backend-builder --chown=sub2api:sub2api /app/backend/resources /app/resources
 COPY --from=login-deps --chown=sub2api:sub2api /app/tools/login /app/tools/login
-COPY --chown=sub2api:sub2api tools/login/login.mjs tools/login/handoff.mjs /app/tools/login/
+COPY --chown=sub2api:sub2api tools/login/login.mjs tools/login/handoff.mjs tools/login/desktop.mjs /app/tools/login/
+COPY tools/login/browser-policy.json /etc/chromium/policies/managed/login.json
 ENV LITE_LOGIN_BROWSER=/usr/bin/chromium LITE_LOGIN_HEADLESS=0
 
 # Create data directory
@@ -161,8 +163,8 @@ EXPOSE 8080
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-    CMD wget -q -T 5 -O /dev/null http://localhost:${SERVER_PORT:-8080}/health || exit 1
+    CMD wget -q -T 5 -O /dev/null http://127.0.0.1:${SERVER_PORT:-8080}/health || exit 1
 
 # Run the application (entrypoint fixes /app/data ownership then execs as sub2api)
 ENTRYPOINT ["/sbin/tini", "-g", "--", "/app/docker-entrypoint.sh"]
-CMD ["xvfb-run", "-a", "/app/sub2api"]
+CMD ["/app/sub2api"]

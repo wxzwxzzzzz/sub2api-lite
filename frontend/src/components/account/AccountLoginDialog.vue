@@ -39,14 +39,14 @@
       <button v-if="!books && !loading" class="btn btn-primary" @click="initialize">重新加载</button>
     </template>
   </BaseDialog>
-  <LoginHandoff v-if="browserOpen && current" :job="current.id" :name="account.name || current.proposed_name || newName || '添加账号'"
+  <LoginHandoff v-if="browserOpen && current" :key="manualAttempt(current)" :job="current" :name="account.name || current.proposed_name || newName || '添加账号'"
     @close="browserOpen = false" @ended="handoffEnded" />
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
-import { bookAPI, names, type Books } from '@/api/purchaseBook'
+import { bookAPI, cancelLoginJob, manualAttempt, names, type Books } from '@/api/purchaseBook'
 import { adminAPI } from '@/api/admin'
 import type { Account } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -81,7 +81,7 @@ async function observe() {
     completed = true
     emit('complete', account)
   } else if (job.status === 'checking' && job.phase === 'login_manual') {
-    const attempt = job.id + ':' + (job.attempts ?? 0)
+    const attempt = manualAttempt(job)
     if (!seenManual.has(attempt)) {
       seenManual.add(attempt)
       browserOpen.value = true
@@ -145,7 +145,7 @@ async function cancelLogin() {
   submitting.value = true
   error.value = ''
   try {
-    await bookAPI.save('cancel_login', { job_id: current.value.id })
+    await cancelLoginJob(current.value)
     await refresh()
   } catch (e) {
     if (alive) error.value = (e as Error).message || '无法取消登录，请刷新核对'

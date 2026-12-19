@@ -1,6 +1,8 @@
 import { chromium } from 'playwright-core'
 import { createHmac } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
+import { setTimeout as delay } from 'node:timers/promises'
+import { startDesktop } from './desktop.mjs'
 import { openHandoff } from './handoff.mjs'
 
 export function totp(secret, now = Date.now()) {
@@ -67,59 +69,107 @@ export async function completeLogin(input, report = () => {}, options = {}) {
     if (proxy.username) launch.proxy.username = decodeURIComponent(proxy.username)
     if (proxy.password) launch.proxy.password = decodeURIComponent(proxy.password)
   }
-  let browser, page
-  try { browser = await chromium.launch(launch) } catch (error) {
-    report({ step: 'login_diagnostic', error_type: error.name })
-    throw new Error('login_runtime')
-  }
+  let browser, page, desktop
+  const origin = new URL(input.authorize_url).origin
+  const redirect = new URL(input.redirect_uri)
+  const signal = options.signal
   try {
-    const context = await browser.newContext({ viewport: { width: 1100, height: 720 } })
+    if (input.desktop_dir) {
+      desktop = await startDesktop(input.desktop_dir, signal)
+      Object.assign(launch, {
+        headless: false, env: desktop.env,
+        handleSIGINT: false, handleSIGTERM: false,
+        args: ['--window-position=0,0', '--window-size=1280,900', '--kiosk']
+      })
+    }
+    signal?.throwIfAborted()
+    browser = await chromium.launch(launch)
+  } catch (error) {
+    await desktop?.close()
+    report({ step: 'login_diagnostic', error_type: error.name })
+    throw new Error(signal?.aborted ? 'login_cancelled' : 'login_runtime')
+  }
+  let interrupt
+  try {
+    const context = await browser.newContext({ viewport: null, acceptDownloads: false })
     page = await context.newPage()
     page.setDefaultTimeout(options.timeout || 90000)
-    let finished = false
-    let fail
-    const failure = new Promise((_, reject) => { fail = reject })
-    let complete
+    let finished = false, failure, complete
     const callback = new Promise(resolve => { complete = resolve })
-    let manualActive = false, manualReason = '', manualKey = '', manualDeadline = 0, signalManual
-    let manualSignal
-    const resetManual = () => { manualSignal = new Promise(resolve => { signalManual = resolve }) }
-    resetManual()
+    let manualActive = false, manualReason = '', manualDeadline = 0
+    let actions = new AbortController()
+    let rejectFailure
+    const failed = new Promise((_, reject) => { rejectFailure = reject })
+    failed.catch(() => {})
+    const fail = error => {
+      if (finished || failure) return
+      failure = error
+      actions.abort()
+      rejectFailure(error)
+    }
+    interrupt = () => fail(new Error('login_cancelled'))
+    signal?.addEventListener('abort', interrupt, { once: true })
+    if (signal?.aborted) interrupt()
+    desktop?.exited.then(() => fail(new Error('login_runtime')))
+    page.on('close', () => fail(new Error('login_cancelled')))
     const needsManual = reason => {
-      if (manualActive || finished) return
-      if (!input.manual_token) return fail(new Error(reason))
-      manualReason ||= reason
-      signalManual({ manual: true })
+      if (manualActive || manualReason || finished || failure) return
+      if (!desktop) return fail(new Error(reason))
+      manualReason = reason
+      actions.abort()
     }
-    const wait = async action => {
-      const result = await Promise.race([action, failure, callback, manualSignal])
-      if (result?.manual) throw new Error('manual_required')
-      return result
+    // Wait for Playwright to acknowledge cancellation before granting input.
+    // A race with a notification alone would leave retries in the background.
+    const check = () => {
+      if (failure) throw failure
+      if (finished) throw new Error('login_callback')
+      if (manualReason) throw new Error('manual_required')
     }
-    const nextPage = async after => {
+    const act = async run => {
+      check()
+      try { return await run(actions.signal) } finally { check() }
+    }
+    const nextPage = async (after, signal) => {
       for (;;) {
+        signal.throwIfAborted()
         try {
-          const handle = await page.waitForFunction(loginPage, { after }, { polling: 100 })
+          const handle = await page.waitForFunction(loginPage, { after }, { polling: 100, signal })
           try { return await handle.jsonValue() } finally { await handle.dispose().catch(() => {}) }
         } catch (error) {
-          // A user's submit can navigate between the predicate and reading
-          // its result. Retry the observation in the new document.
           if (!/Execution context was destroyed|Cannot find context with specified id|JSHandle is disposed/i.test(error?.message)) throw error
         }
       }
     }
-    const redirect = new URL(input.redirect_uri)
+    if (desktop) {
+      // Keep the login tab on its provider. Embedded verification frames and
+      // assets can still come from other origins.
+      await context.route('**/*', route => {
+        const request = route.request()
+        if (request.isNavigationRequest()) {
+          let frame
+          try { frame = request.frame() } catch { return route.abort('aborted') }
+          if (frame.parentFrame()) return route.continue()
+          const url = new URL(request.url())
+          if (url.origin === redirect.origin && url.pathname === redirect.pathname) return route.abort('aborted')
+          if (url.origin !== origin) return route.abort('aborted')
+        }
+        return route.continue()
+      })
+      context.on('page', popup => { if (popup !== page) void popup.close().catch(() => {}) })
+    }
     // Observe navigation requests because HTTP redirects can reach the callback
     // without passing through Playwright's route handler.
     page.on('request', request => {
-      if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return
+      if (!request.isNavigationRequest()) return
       const url = new URL(request.url())
       if (url.origin !== redirect.origin || url.pathname !== redirect.pathname) return
+      if (request.frame() !== page.mainFrame()) return
       const state = new URL(input.authorize_url).searchParams.get('state')
       if (url.searchParams.get('state') !== state || !url.searchParams.get('code')) {
         fail(new Error('callback_invalid'))
       } else {
         finished = true
+        actions.abort()
         complete({ code: url.searchParams.get('code'), state })
       }
     })
@@ -133,7 +183,8 @@ export async function completeLogin(input, report = () => {}, options = {}) {
     })
     page.on('response', async response => {
       const url = new URL(response.url())
-      if (url.origin !== new URL(input.authorize_url).origin) return
+      if (url.origin !== origin) return
+      const observed = actions
       const status = response.status()
       if (response.headers()['cf-mitigated'] === 'challenge') {
         report({ step: 'login_response', path: url.pathname, status })
@@ -153,29 +204,25 @@ export async function completeLogin(input, report = () => {}, options = {}) {
         } catch {}
       }
       report({ step: 'login_response', path: url.pathname, status, error_code, error_type })
-      if (finished) return
+      if (finished || observed !== actions) return
       if (status < 400 && !reason) return
       reason ||= status === 429 ? 'throttled' : status >= 500 ? 'upstream' : status === 403 ? 'login_forbidden' : 'login_rejected'
       if (manualActive && !['account_deleted', 'account_deactivated'].includes(reason)) return
       if (['phone_verification_required', 'email_verification_required', 'security_check'].includes(reason)) return needsManual(reason)
       fail(new Error(reason))
     })
-    // Attach the rejection handler before navigation so a fast error response
-    // is never lost while goto is still waiting for the page.
-    failure.catch(() => {})
     report({ step: 'login_start' })
     let after = '', navigate = true, steps = 0
     while (!finished) {
       try {
         if (navigate) {
           navigate = false
-          await wait(page.goto(input.authorize_url, { waitUntil: 'domcontentloaded' }))
+          await act(signal => page.goto(input.authorize_url, { waitUntil: 'domcontentloaded', signal }))
           if (finished) break
         }
         if (++steps > 8) throw new Error('login_page_changed')
-        const result = await wait(nextPage(after))
-        if (result.code) return result
-        if (new URL(page.url()).origin !== new URL(input.authorize_url).origin) throw new Error('login_page_changed')
+        const result = await act(signal => nextPage(after, signal))
+        if (new URL(page.url()).origin !== origin) throw new Error('login_page_changed')
         after = result.key
         report({ step: `login_${result.kind}` })
         const field = selector => page.locator(selector).filter({ visible: true }).first()
@@ -183,34 +230,32 @@ export async function completeLogin(input, report = () => {}, options = {}) {
           const pattern = result.kind === 'use_password' ? /(?:use|continue|log in|sign in)\s+(?:with\s+)?(?:a\s+)?password|(?:使用|通过|改用)密码|密码登录/i : result.kind === 'totp_method' ? /authenticator|身份验证器|验证器应用/i : /personal|个人/i
           const choice = page.locator('a,button').filter({ hasText: pattern, visible: true }).first()
           if (!await choice.count()) throw new Error('workspace_required')
-          await wait(choice.click())
+          await act(signal => choice.click({ signal }))
           continue
         }
         if (result.kind === 'email') {
-          await field('input[type="email"],input[name="username"],input[name="email"]').fill(input.email)
+          await act(signal => field('input[type="email"],input[name="username"],input[name="email"]').fill(input.email, { signal }))
         } else if (result.kind === 'password') {
-          await field('input[type="password"]').fill(input.password)
+          await act(signal => field('input[type="password"]').fill(input.password, { signal }))
         } else if (result.kind === 'totp') {
           if (!input.totp_secret) {
-            if (!input.manual_token) throw new Error('totp_missing')
-            manualKey = result.key
+            if (!desktop) throw new Error('totp_missing')
             needsManual('totp_missing')
             throw new Error('manual_required')
           }
           const remaining = 30000 - Date.now() % 30000
-          if (remaining < 4000) await new Promise(resolve => setTimeout(resolve, remaining + 50))
+          if (remaining < 4000) await act(signal => delay(remaining + 50, undefined, { signal }))
           const code = totp(input.totp_secret)
           const digits = page.locator('input[maxlength="1"]').filter({ visible: true })
           if (await digits.count() === code.length) {
-            for (let i = 0; i < code.length; i++) await digits.nth(i).fill(code[i])
+            for (let i = 0; i < code.length; i++) await act(signal => digits.nth(i).fill(code[i], { signal }))
           } else {
-            await field('input[autocomplete="one-time-code"],input[name="code"],input[name="totp"],input[inputmode="numeric"]').fill(code)
+            await act(signal => field('input[autocomplete="one-time-code"],input[name="code"],input[name="totp"],input[inputmode="numeric"]').fill(code, { signal }))
           }
           // Some segmented inputs submit themselves when the last digit arrives.
           if (finished) return await callback
         } else if (result.kind !== 'consent') {
-          if (input.manual_token && ['phone_verification_required', 'email_verification_required', 'security_check'].includes(result.kind)) {
-            manualKey = result.key
+          if (desktop && ['phone_verification_required', 'email_verification_required', 'security_check'].includes(result.kind)) {
             needsManual(result.kind)
             throw new Error('manual_required')
           }
@@ -218,30 +263,30 @@ export async function completeLogin(input, report = () => {}, options = {}) {
         }
         const submit = page.locator('button[type="submit"],input[type="submit"]').filter({ visible: true }).first()
         const button = await submit.count() ? submit : page.getByRole('button', { name: /^(continue|allow|accept|log in|sign in|verify|继续|允许|同意|登录|验证)$/i }).first()
-        await wait(button.click())
+        await act(signal => button.click({ signal }))
       } catch (error) {
-        if (error?.message !== 'manual_required') throw error
+        if (failure) throw failure
+        if (finished) return await callback
+        if (!manualReason) throw error
         manualActive = true
-        manualDeadline ||= Date.now() + (options.manualTimeout ?? 8 * 60 * 1000)
-        if (!manualKey) manualKey = (await page.evaluate(loginPage, { after: '' }).catch(() => null))?.key || ''
+        manualDeadline ||= Math.min(input.deadline || Infinity, Date.now() + (options.manualTimeout ?? 8 * 60 * 1000))
+        if (Date.now() >= manualDeadline) throw new Error(manualReason)
         const handoff = await openHandoff(page, {
-          token: input.manual_token, origin: new URL(input.authorize_url).origin,
-          reason: manualReason, timeout: Math.max(1, manualDeadline - Date.now())
+          dir: input.desktop_dir, origin, reason: manualReason, expires: manualDeadline
         }, report)
         let resumed = false
         try {
-          await Promise.race([handoff.done, callback, failure])
-          resumed = true
+          await Promise.race([handoff.done, callback, failed])
+          resumed = !finished
         } finally {
           await handoff.close()
           report({ step: resumed ? 'login_manual_resume' : 'login_manual_end' })
         }
         manualActive = false
         manualReason = ''
-        after = manualKey
-        manualKey = ''
+        after = ''
         steps = 0
-        resetManual()
+        actions = new AbortController()
       }
     }
     if (finished) return await callback
@@ -250,11 +295,12 @@ export async function completeLogin(input, report = () => {}, options = {}) {
     report({ step: 'login_diagnostic', path: page ? new URL(page.url()).pathname : '', error_type: error?.name,
       error_code: error?.message?.match(/(?:net::)?ERR_[A-Z_]+|ECONN[A-Z]+/)?.[0] })
     if (error?.name === 'TimeoutError') throw new Error('timeout')
-    const known = /^(account_deleted|account_deactivated|password_rejected|totp_rejected|invalid_totp|totp_missing|phone_verification_required|email_verification_required|security_check|region_unsupported|proxy_unreachable|throttled|upstream|login_forbidden|login_rejected|login_runtime|callback_invalid|workspace_required|login_page_changed)$/
+    const known = /^(account_deleted|account_deactivated|password_rejected|totp_rejected|invalid_totp|totp_missing|phone_verification_required|email_verification_required|security_check|region_unsupported|proxy_unreachable|throttled|upstream|login_forbidden|login_rejected|login_runtime|login_cancelled|callback_invalid|workspace_required|login_page_changed)$/
     if (known.test(error?.message)) throw error
     throw new Error('network')
   } finally {
-    await browser.close()
+    if (interrupt) signal?.removeEventListener('abort', interrupt)
+    try { await browser.close() } finally { await desktop?.close() }
   }
 }
 
@@ -263,7 +309,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   for await (const chunk of process.stdin) raw += chunk
   const emit = data => process.stdout.write(`${JSON.stringify(data)}\n`)
   try {
-    const result = await completeLogin(JSON.parse(raw), emit)
+    const controller = new AbortController()
+    for (const name of ['SIGINT', 'SIGTERM']) process.once(name, () => controller.abort())
+    const result = await completeLogin(JSON.parse(raw), emit, { signal: controller.signal })
     emit({ step: 'login_callback', ...result })
   } catch (error) {
     emit({ step: 'login_failed', reason: error.message })

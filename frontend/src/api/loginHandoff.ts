@@ -1,23 +1,31 @@
 import { apiClient } from './client'
+import { buildApiUrl } from './url'
+import type { Job } from './purchaseBook'
 
-export interface LoginFrame {
-  image: string
+export interface HandoffStatus {
   reason: string
   expires_at: number
+  busy: boolean
 }
 
-export type LoginInput =
-  | { type: 'click'; x: number; y: number }
-  | { type: 'text'; text: string }
-  | { type: 'key'; key: string }
-  | { type: 'scroll'; delta: number }
-  | { type: 'continue' | 'cancel' }
+function reference(job: Job) {
+  return { attempt: job.attempts, handoff_id: job.handoff_id }
+}
+
+const path = (job: Job) => '/procurement/login/' + job.id
 
 export const loginHandoffAPI = {
-  async frame(id: number, signal?: AbortSignal) {
-    return (await apiClient.get<LoginFrame>('/procurement/login/' + id, { signal })).data
+  async status(job: Job, signal: AbortSignal) {
+    return (await apiClient.get<HandoffStatus>(path(job), { params: reference(job), signal })).data
   },
-  async input(id: number, input: LoginInput, signal?: AbortSignal) {
-    await apiClient.post('/procurement/login/' + id, input, { signal })
+  desktop(job: Job, viewer: string) {
+    const url = new URL(buildApiUrl(path(job) + '/desktop'), window.location.origin)
+    if (url.origin !== window.location.origin) throw new Error('请通过同一地址打开本机管理页面')
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+    url.search = new URLSearchParams({ attempt: String(job.attempts), handoff_id: job.handoff_id || '', viewer }).toString()
+    return url.href
+  },
+  async control(job: Job, viewer: string, command: { type: 'continue' } | { type: 'text'; text: string }, signal: AbortSignal) {
+    await apiClient.post(path(job), { ...reference(job), viewer, ...command }, { signal })
   }
 }

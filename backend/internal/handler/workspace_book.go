@@ -156,9 +156,14 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 		}
 		input.Data = data
 	}
-	if op == "cancel_login" && event.JobID == 0 {
-		response.BadRequest(c, "请选择需要取消的登录任务")
-		return
+	if op == "cancel_login" {
+		attempt, ok := input.Data["attempt"].(float64)
+		updated, _ := input.Data["updated_at"].(string)
+		_, dateErr := time.Parse(time.RFC3339Nano, updated)
+		if event.JobID == 0 || !ok || attempt < 0 || attempt != math.Trunc(attempt) || dateErr != nil {
+			response.BadRequest(c, "请刷新后选择需要取消的登录任务")
+			return
+		}
 	}
 	raw, err := json.Marshal(input.Data)
 	if err != nil {

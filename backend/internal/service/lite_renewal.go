@@ -115,9 +115,9 @@ func (s *AccountUsageService) handleRenewal(parent context.Context, j LiteRenewa
 	defer cancel()
 	if store, ok := s.accountRepo.(liteLoginStore); ok {
 		validate := func(checkCtx context.Context) error {
-			return store.LoginProgress(checkCtx, LiteLogin{ID: j.ID, Attempt: j.Attempt}, "")
+			return store.LoginActive(checkCtx, LiteLogin{ID: j.ID, Attempt: j.Attempt})
 		}
-		defer s.loginSessions.track(j.ID, cancel, validate)()
+		defer s.loginSessions.track(j.ID, j.Attempt, cancel, validate)()
 		if validate(ctx) != nil {
 			return "failed", "changed"
 		}

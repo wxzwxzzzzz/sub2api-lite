@@ -1,0 +1,6 @@
+{
+  "AllowFileSelectionDialogs": false,
+  "DownloadRestrictions": 3,
+  "PrintingEnabled": false,
+  "URLBlocklist": ["file://*", "chrome://*", "devtools://*", "view-source:*"]
+}

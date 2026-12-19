@@ -99,6 +99,9 @@ export default defineConfig(({ mode }) => {
       'vue-i18n': 'vue-i18n/dist/vue-i18n.runtime.esm-bundler.js'
     }
   },
+  // noVNC checks optional WebCodecs support with top-level await.
+  esbuild: { supported: { 'top-level-await': true } },
+  optimizeDeps: { exclude: ['@novnc/novnc'] },
   build: {
     outDir: '../backend/internal/web/dist',
     emptyOutDir: true,
@@ -110,6 +113,7 @@ export default defineConfig(({ mode }) => {
          */
         manualChunks(id: string) {
           if (id.includes('node_modules')) {
+            if (id.includes('/@novnc/novnc/')) return 'vendor-novnc'
             // Vue 核心库
             if (
               id.includes('/vue/') ||

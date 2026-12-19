@@ -1,6 +1,11 @@
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
+import { createServer, request } from 'node:http'
+import { mkdtemp, rm, stat, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { once } from 'node:events'
+import { connect } from 'node:net'
+import { startDesktop } from './desktop.mjs'
 import { completeLogin, totp, loginError } from './login.mjs'
 
 let server, base
@@ -13,7 +18,7 @@ before(async () => {
     for await (const chunk of req) body += chunk
     const query = url.search
     const mode = url.searchParams.get('mode') || 'normal'
-    res.setHeader('Content-Type', 'text/html')
+    res.setHeader('Content-Type', 'text/html; charset=utf-8')
     if (req.method === 'POST') received.push({ path: url.pathname, mode, body: new URLSearchParams(body) })
     if (url.pathname === '/authorize' || url.pathname === '/log-in') {
       if (mode.startsWith('handoff_')) res.setHeader('Set-Cookie', 'login_session=kept; HttpOnly; SameSite=Lax; Path=/')
@@ -21,11 +26,20 @@ before(async () => {
         res.writeHead(403, { 'Content-Type': 'application/json' })
         return res.end(JSON.stringify({ error: { code: mode === 'region' ? 'unsupported_country_region_territory' : 'request_forbidden', type: 'request_forbidden' } }))
       }
+      if (mode === 'handoff_pending') return res.end(`
+        <form method="post" action="/api/accounts/identify${query}">
+        <input type="email" oninput="fetch('/api/accounts/pause')">
+        <button type="submit" disabled>Continue</button>
+        <script>setTimeout(() => document.querySelector('button').disabled = false, 600)</script></form>`)
       if (mode === 'challenge_header') {
         res.setHeader('cf-mitigated', 'challenge')
         return res.end('<p>Please wait</p>')
       }
       return res.end(form('/api/accounts/identify' + query, '<input type="email" name="email">'))
+    }
+    if (url.pathname === '/api/accounts/pause') {
+      res.setHeader('cf-mitigated', 'challenge')
+      return res.end('Waiting')
     }
     if (url.pathname === '/api/accounts/identify') {
       // Exercise a delayed server response without any fixed sleep in the client.
@@ -63,11 +77,11 @@ before(async () => {
       return res.end()
     }
     if (url.pathname === '/add-phone') return res.end(mode === 'handoff_phone' ?
-      form('/manual-verified' + query, '<input type="tel" name="phone">') : '<input type="tel"><p>Verify phone</p>')
+      form('/manual-verified' + query, '<input type="tel" name="phone" autofocus oninput="this.form.submit()">') : '<input type="tel"><p>Verify phone</p>')
     if (url.pathname === '/challenge') return res.end('<p>Verify you are human</p>')
     if (url.pathname === '/email-verification') return res.end(['methods', 'use_password'].includes(mode) ?
       `<a href="/log-in/password${query}">${mode === 'methods' ? 'Continue with password' : 'Use password'}</a>` : mode === 'handoff_email' ?
-        form('/manual-verified' + query, '<input autocomplete="one-time-code" name="code">') : '<input autocomplete="one-time-code"><p>Email verification</p>')
+        form('/manual-verified' + query, '<input autocomplete="one-time-code" name="code" autofocus oninput="this.form.submit()">') : '<input autocomplete="one-time-code"><p>Email verification</p>')
     res.end('<p>Loading</p>')
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -79,7 +93,7 @@ const input = mode => ({
   email: 'demo@example.invalid', password: 'sample-password', totp_secret: 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ',
   authorize_url: `${base}/authorize?state=sample-state&mode=${mode}`, redirect_uri: 'http://localhost:1455/auth/callback'
 })
-const options = { launch: process.platform === 'win32' ? { channel: 'msedge' } : {}, timeout: 10000 }
+const options = { launch: process.platform === 'win32' ? { channel: 'msedge' } : { headless: true }, timeout: 10000 }
 
 test('TOTP follows the RFC 6238 SHA-1 vectors with six digits', () => {
   const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
@@ -156,59 +170,120 @@ test('an unknown page times out and releases its browser', async () => {
   await assert.rejects(completeLogin(params, () => {}, { ...options, timeout: 500 }), /^Error: timeout$/)
 })
 
-async function manualLogin(mode, extra = {}) {
-  const token = 'test-handoff-token-with-enough-entropy'
-  let ready
-  const started = new Promise(resolve => { ready = resolve })
+// Desktop tests run inside the Linux runtime image.
+const desktopTest = process.platform === 'linux' ? test : test.skip
+async function manualLogin(t, mode, extra = {}) {
+  const dir = await mkdtemp('/tmp/lite-login-')
+  const stop = new AbortController()
   const events = []
-  const result = completeLogin({ ...input(mode), manual_token: token }, event => {
-    events.push(event)
-    if (event.step === 'login_manual') ready(event.port)
-  }, { ...options, manualTimeout: 10000, ...extra })
+  const result = completeLogin({ ...input(mode), desktop_dir: dir }, e => events.push(e),
+    { ...options, manualTimeout: 12000, signal: stop.signal, ...extra })
   result.catch(() => {})
-  const port = await Promise.race([started, result.then(() => { throw new Error('manual_step_missing') })])
-  const url = `http://127.0.0.1:${port}`
-  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
-  const send = action => fetch(url + '/input', { method: 'POST', headers, body: JSON.stringify(action) })
-  return { result, events, url, headers, send }
+  t.after(async () => {
+    stop.abort()
+    await result.catch(() => {})
+    await rm(dir, { recursive: true, force: true })
+  })
+  const pause = async index => {
+    for (;;) {
+      const event = events.filter(e => e.step === 'login_manual')[index]
+      if (event) return event
+      await Promise.race([result.then(() => { throw new Error('missing manual pause') }), new Promise(resolve => setTimeout(resolve, 30))])
+    }
+  }
+  const first = await pause(0)
+  const send = (action, event = first) => new Promise((resolve, reject) => {
+    const req = request({ socketPath: join(dir, event.handoff_id + '.sock'), path: '/', method: 'POST', agent: false }, res => {
+      res.resume()
+      resolve(res.statusCode)
+    })
+    req.on('error', reject)
+    req.end(JSON.stringify(action))
+  })
+  return { result, events, stop, send, first, pause, socket: join(dir, 'desktop.sock') }
 }
 
-for (const [mode, value, field] of [['handoff_phone', '+12025550123', 'phone'], ['handoff_email', '123456', 'code']]) {
-  test(`user completes ${mode} in the original browser session`, async () => {
-    const session = await manualLogin(mode)
+desktopTest('two displays use separate X cookies and private RFB sockets', async t => {
+  const create = async () => {
+    const dir = await mkdtemp('/tmp/lite-login-')
+    const d = await startDesktop(dir)
+    t.after(async () => { await d.close(); await rm(dir, { recursive: true, force: true }) })
+    return d
+  }
+  const [a, b] = await Promise.all([create(), create()])
+  assert.notEqual(a.env.DISPLAY, b.env.DISPLAY)
+  assert.notEqual(a.env.XAUTHORITY, b.env.XAUTHORITY)
+  assert.notDeepEqual(await readFile(a.env.XAUTHORITY), await readFile(b.env.XAUTHORITY))
+  for (const d of [a, b]) {
+    assert.equal((await stat(d.socket)).mode & 0o777, 0o600)
+    assert.equal((await stat(d.env.XAUTHORITY)).mode & 0o777, 0o600)
+    assert.equal(d.env.DATABASE_PASSWORD, undefined)
+    const client = connect(d.socket)
+    try { assert.match(String((await once(client, 'data'))[0]), /^RFB /) } finally { client.destroy() }
+    const display = Number(d.env.DISPLAY.slice(1))
+    const x11 = connect('/tmp/.X11-unix/X' + display)
     try {
-      assert.equal((await fetch(session.url + '/frame')).status, 403)
-      const frame = await (await fetch(session.url + '/frame', { headers: session.headers })).json()
-      assert.equal(Buffer.from(frame.image, 'base64').readUInt16BE(0), 0xffd8)
-      assert.ok(frame.expires_at > Date.now())
-      assert.equal((await session.send({ type: 'click', x: 1200, y: -1 })).status, 400)
-      assert.equal((await session.send(null)).status, 400)
-      for (const action of [{ type: 'click', x: 30, y: 18 }, { type: 'key', key: 'ControlOrMeta+A' }, { type: 'text', text: value }, { type: 'key', key: 'Enter' }, { type: 'continue' }]) {
-        assert.equal((await session.send(action)).status, 204)
-      }
-      assert.deepEqual(await session.result, { code: 'sample-code', state: 'sample-state' })
-      assert.equal(received.find(e => e.mode === mode && e.path === '/manual-verified').body.get(field), value)
-      assert.equal(received.filter(e => e.mode === mode && e.path === '/api/accounts/password').length, 1)
-      assert.ok(!JSON.stringify(session.events).includes(value))
-      await assert.rejects(fetch(session.url + '/frame', { headers: session.headers }))
-    } finally {
-      await session.send({ type: 'cancel' }).catch(() => {})
-      await session.result.catch(() => {})
+      // X11 protocol 11.0 connection setup without credentials must fail.
+      x11.write(Buffer.from([0x6c, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0]))
+      assert.equal((await once(x11, 'data'))[0][0], 0)
+    } finally { x11.destroy() }
+    for (const port of [5900 + display, 6000 + display]) {
+      const tcp = connect(port, '127.0.0.1')
+      try { await assert.rejects(once(tcp, 'connect'), { code: 'ECONNREFUSED' }) } finally { tcp.destroy() }
     }
+  }
+})
+
+for (const [mode, value, field] of [['handoff_phone', '+12025550123', 'phone'], ['handoff_email', '示例123456', 'code']]) {
+  desktopTest(`user completes ${mode} in the original browser session`, async t => {
+    const session = await manualLogin(t, mode)
+    assert.ok(session.first.expires_at > Date.now())
+    assert.equal((await session.send({ type: 'click' })), 400)
+    assert.equal((await session.send({ type: 'text', text: value })), 204)
+    for (let i = 0; i < 100 && !received.some(e => e.mode === mode && e.path === '/manual-verified'); i++) {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+    assert.equal(received.find(e => e.mode === mode && e.path === '/manual-verified')?.body.get(field), value)
+    assert.equal(await session.send({ type: 'continue' }), 204)
+    assert.deepEqual(await session.result, { code: 'sample-code', state: 'sample-state' })
+    assert.equal(received.filter(e => e.mode === mode && e.path === '/api/accounts/password').length, 1)
+    assert.ok(!JSON.stringify(session.events).includes(value))
+    await assert.rejects(session.send({ type: 'continue' }))
   })
 }
 
-test('cancelling user input preserves the verification reason and closes the browser endpoint', async () => {
-  const session = await manualLogin('handoff_phone')
-  assert.equal((await session.send({ type: 'cancel' })).status, 204)
-  await assert.rejects(session.result, /^Error: phone_verification_required$/)
-  assert.ok(session.events.some(e => e.step === 'login_manual_cancelled'))
-  await assert.rejects(fetch(session.url + '/frame', { headers: session.headers }))
+desktopTest('manual pause aborts a pending automatic click before the button becomes enabled', async t => {
+  const session = await manualLogin(t, 'handoff_pending')
+  await new Promise(resolve => setTimeout(resolve, 950))
+  assert.equal(received.filter(e => e.mode === 'handoff_pending').length, 0)
+  session.stop.abort()
+  await assert.rejects(session.result, /^Error: login_cancelled$/)
 })
 
-test('user input timeout preserves the verification reason without a retryable timeout', async () => {
-  const session = await manualLogin('handoff_email', { manualTimeout: 150 })
+desktopTest('a challenge during navigation leaves a presentable page and no automated input', async t => {
+  const session = await manualLogin(t, 'challenge_header')
+  assert.equal(session.first.reason, 'security_check')
+  assert.equal(received.filter(e => e.mode === 'challenge_header').length, 0)
+  assert.equal(await session.send({ type: 'text', text: 'fixture' }), 204)
+  session.stop.abort()
+  await assert.rejects(session.result, /^Error: login_cancelled$/)
+})
+
+desktopTest('same-page recheck gets a new control socket and the original deadline', async t => {
+  const session = await manualLogin(t, 'handoff_phone')
+  assert.equal(await session.send({ type: 'continue' }), 204)
+  const next = await session.pause(1)
+  assert.notEqual(next.handoff_id, session.first.handoff_id)
+  assert.equal(next.expires_at, session.first.expires_at)
+  await assert.rejects(session.send({ type: 'continue' }))
+  session.stop.abort()
+  await assert.rejects(session.result, /^Error: login_cancelled$/)
+  await assert.rejects(once(connect(session.socket), 'connect'))
+})
+
+desktopTest('manual timeout preserves the verification reason without an automatic retry', async t => {
+  const session = await manualLogin(t, 'handoff_email', { manualTimeout: 200 })
   await assert.rejects(session.result, /^Error: email_verification_required$/)
   assert.ok(session.events.some(e => e.step === 'login_manual_timeout'))
-  await assert.rejects(fetch(session.url + '/frame', { headers: session.headers }))
+  await assert.rejects(session.send({ type: 'continue' }))
 })

@@ -67,6 +67,7 @@ export interface Cash {
   occurred_at: string
 }
 export interface Job {
+  handoff_id?: string | null
   verification_reason?: string
   phase?: string
   batch_id?: string | null
@@ -259,6 +260,15 @@ export const bookAPI = {
       throw error
     }
   }
+}
+export function manualAttempt(job: Job) {
+  return [job.id, job.attempts ?? 0, job.handoff_id].join(':')
+}
+export function cancelLoginJob(job: Job) {
+  return bookAPI.save('cancel_login', {
+    job_id: job.id, attempt: job.attempts ?? 0, updated_at: job.updated_at,
+    handoff_id: job.phase === 'login_manual' ? job.handoff_id : undefined
+  })
 }
 export function minor(v: string | number) {
   const text = String(v).trim()

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
@@ -19,7 +20,7 @@ type LiteLogin struct {
 	ID, UnitID, OrderID, AccountID int64
 	Attempt, Retries               int
 	Trace, Email, Name, Sealed     string
-	Version                        string
+	Version, HandoffID             string
 }
 
 var ErrLiteLoginChanged = errors.New("login_changed")
@@ -37,6 +38,7 @@ func (j LiteLogin) RetryDelay(reason string) int {
 
 type liteLoginStore interface {
 	ClaimLogin(context.Context) (LiteLogin, error)
+	LoginActive(context.Context, LiteLogin) error
 	LoginProgress(context.Context, LiteLogin, string) error
 	CompleteLogin(context.Context, LiteLogin, map[string]any) (int64, error)
 	FailLogin(context.Context, LiteLogin, string) error
@@ -49,7 +51,8 @@ type liteLoginInput struct {
 	AuthorizeURL string `json:"authorize_url"`
 	RedirectURI  string `json:"redirect_uri"`
 	ProxyURL     string `json:"proxy_url,omitempty"`
-	ManualToken  string `json:"manual_token,omitempty"`
+	DesktopDir   string `json:"desktop_dir,omitempty"`
+	Deadline     int64  `json:"deadline,omitempty"`
 }
 
 func ParseLiteLogin(line, expected string) (liteLoginInput, error) {
@@ -71,7 +74,8 @@ type liteLoginEvent struct {
 	Reason    string `json:"reason"`
 	Path      string `json:"path"`
 	Status    int    `json:"status"`
-	Port      int    `json:"port"`
+	HandoffID string `json:"handoff_id"`
+	ExpiresAt int64  `json:"expires_at"`
 	Code      string `json:"code"`
 	State     string `json:"state"`
 }
@@ -84,6 +88,17 @@ func executeLiteLogin(ctx context.Context, input liteLoginInput, report func(lit
 		script = "tools/login/login.mjs"
 	}
 	cmd := exec.CommandContext(ctx, "node", script)
+	// Keep application and database secrets out of the desktop process tree.
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"TZ=" + os.Getenv("TZ"),
+		"LITE_LOGIN_BROWSER=" + os.Getenv("LITE_LOGIN_BROWSER"),
+		"LITE_LOGIN_HEADLESS=" + os.Getenv("LITE_LOGIN_HEADLESS"),
+	}
+	if input.DesktopDir != "" {
+		cmd.Env = append(cmd.Env, "HOME="+input.DesktopDir, "TMPDIR="+input.DesktopDir)
+	}
+	cleanup := prepareLoginProcess(cmd)
 	// Let Playwright close its Chromium child before forcing the worker down.
 	cmd.Cancel = func() error {
 		if err := cmd.Process.Signal(os.Interrupt); err != nil {
@@ -105,6 +120,7 @@ func executeLiteLogin(ctx context.Context, input liteLoginInput, report func(lit
 	if err = cmd.Start(); err != nil {
 		return liteLoginEvent{}, errors.New("login_runtime")
 	}
+	defer cleanup()
 	var result liteLoginEvent
 	failure := ""
 	scanner := bufio.NewScanner(output)
@@ -138,7 +154,7 @@ func executeLiteLogin(ctx context.Context, input liteLoginInput, report func(lit
 	return result, nil
 }
 
-func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
+func (s *AccountUsageService) runInventoryLogin(parent context.Context, permit *loginPermit) bool {
 	store, ok := s.accountRepo.(liteLoginStore)
 	if !ok || s.loginCipher == nil || s.openAIQuotaService == nil || s.openAIQuotaService.tokenProvider == nil {
 		return false
@@ -157,13 +173,13 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 	}
 	ctx, cancel := context.WithTimeout(parent, 12*time.Minute)
 	defer cancel()
-	validate := func(checkCtx context.Context) error { return store.LoginProgress(checkCtx, j, "") }
-	defer s.loginSessions.track(j.ID, cancel, validate)()
+	validate := func(checkCtx context.Context) error { return store.LoginActive(checkCtx, j) }
+	defer s.loginSessions.track(j.ID, j.Attempt, cancel, validate)()
 	// 注册取消入口后复核持久状态，覆盖领取任务与用户取消同时发生的情况。
 	if validate(ctx) != nil {
 		return true
 	}
-	defer s.loginSessions.remove(j.ID)
+	defer s.loginSessions.remove(j)
 	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
 	heartbeatDone := make(chan struct{})
 	go func() {
@@ -183,16 +199,21 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 		}
 	}()
 	defer func() { stopHeartbeat(); <-heartbeatDone }()
-	manualToken := uuid.NewString()
+	var dir string
 	manualReason := ""
 	started := time.Now()
 	record := func(e liteLoginEvent) {
 		if e.Step == "login_manual" {
+			if uuid.Validate(e.HandoffID) != nil || e.ExpiresAt <= time.Now().UnixMilli() || !s.loginSessions.register(ctx, j, dir, e, permit) {
+				cancel()
+				return
+			}
 			manualReason = e.Reason
-			s.loginSessions.register(j.ID, &liteLoginSession{port: e.Port, token: manualToken, ctx: ctx,
-				validate: validate})
 		} else if e.Step == "login_manual_resume" || e.Step == "login_manual_end" {
-			s.loginSessions.remove(j.ID)
+			s.loginSessions.remove(j)
+			if e.Step == "login_manual_resume" {
+				manualReason = ""
+			}
 		}
 		a := LiteActivity{Trace: j.Trace, Scope: "authorization", Step: e.Step, AccountID: j.AccountID, OrderID: j.OrderID, JobID: j.ID,
 			Outcome: "started", Reason: e.Reason, Info: LiteActivityInfo{UnitID: j.UnitID, Attempt: j.Attempt, Status: e.Status,
@@ -202,7 +223,9 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 		}
 		RecordLiteActivity(s.accountRepo, a)
 		if e.Step != "login_response" && e.Step != "login_diagnostic" {
-			if err := store.LoginProgress(ctx, j, e.Step); err != nil {
+			progress := j
+			progress.HandoffID = e.HandoffID
+			if err := store.LoginProgress(ctx, progress, e.Step); err != nil {
 				cancel()
 			}
 		}
@@ -244,7 +267,14 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 		return true
 	}
 	if s.loginSessions != nil {
-		input.ManualToken = manualToken
+		dir, err = os.MkdirTemp("", "lite-login-")
+		if err != nil {
+			fail("login_runtime")
+			return true
+		}
+		defer os.RemoveAll(dir)
+		deadline, _ := ctx.Deadline()
+		input.DesktopDir, input.Deadline = dir, deadline.UnixMilli()
 	}
 	var proxyID *int64
 	proxies, err := oauth.proxyRepo.ListActive(ctx)
@@ -269,6 +299,9 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 		return true
 	}
 	record(liteLoginEvent{Step: "login_exchange"})
+	if ctx.Err() != nil {
+		return true
+	}
 	token, err := oauth.ExchangeCode(ctx, &OpenAIExchangeCodeInput{SessionID: auth.SessionID, Code: callback.Code, State: callback.State})
 	if err != nil {
 		var deleted *OAuthDeletion
@@ -306,19 +339,74 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context) bool {
 	return true
 }
 
-func (s *AccountUsageService) runLogins(ctx context.Context) {
-	timer := time.NewTimer(0)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-		}
-		if s.runInventoryLogin(ctx) {
-			timer.Reset(time.Second)
-		} else {
-			timer.Reset(15 * time.Second)
-		}
+// A waiting desktop keeps its worker but returns its automation slot. Resume
+// must reserve a slot before the worker is allowed to interact with the page.
+type loginPermit struct {
+	mu           sync.Mutex
+	slots        chan struct{}
+	held, closed bool
+}
+
+func (p *loginPermit) tryAcquire() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || p.held {
+		return false
 	}
+	select {
+	case p.slots <- struct{}{}:
+		p.held = true
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *loginPermit) release() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.held {
+		<-p.slots
+		p.held = false
+	}
+}
+
+func (p *loginPermit) close() {
+	p.mu.Lock()
+	p.closed = true
+	p.mu.Unlock()
+	p.release()
+}
+
+func (s *AccountUsageService) runLogins(ctx context.Context) {
+	const maxDesktops, maxActive = 3, 2
+	slots := make(chan struct{}, maxActive)
+	var workers sync.WaitGroup
+	for range maxDesktops {
+		workers.Go(func() {
+			timer := time.NewTimer(0)
+			defer timer.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-timer.C:
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case slots <- struct{}{}:
+				}
+				permit := &loginPermit{slots: slots, held: true}
+				claimed := s.runInventoryLogin(ctx, permit)
+				permit.close()
+				if claimed {
+					timer.Reset(time.Second)
+				} else {
+					timer.Reset(15 * time.Second)
+				}
+			}
+		})
+	}
+	workers.Wait()
 }
