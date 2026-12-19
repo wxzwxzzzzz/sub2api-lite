@@ -8,8 +8,8 @@
         </div>
         <p class="break-words text-xs leading-5 text-gray-500">{{ offer.sourceTitle }}</p>
       </div>
-      <div v-else class="grid grid-cols-2 gap-3">
-        <label>商家名称<input v-model.trim="shop" class="input" required placeholder="输入店主或商家名" /></label>
+      <div v-else class="relative grid grid-cols-[minmax(0,1fr)_6.5rem] items-start gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
+        <PurchaseMerchantInput v-model="shop" @match="merchant = $event" />
         <label>类别<select v-model="kind" class="input">
           <option value="account">{{ names.account }}</option><option value="phone">{{ names.phone }}</option>
         </select></label>
@@ -46,11 +46,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { parseDelivery } from './purchaseDelivery'
+import PurchaseMerchantInput from './PurchaseMerchantInput.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { bookAPI, minor, money, names, type Product } from '@/api/purchaseBook'
-import type { ProcurementOffer, ProcurementProduct } from '@/api/workspace'
+import type { ProcurementMerchant, ProcurementOffer, ProcurementProduct } from '@/api/workspace'
 
 const props = defineProps<{
   offer?: ProcurementOffer
@@ -60,6 +61,7 @@ const emit = defineEmits<{ close: []; saved: [id: number] }>()
 const { offer } = props
 const kind = ref<Product>(props.product === 'openai-phone-verification' ? 'phone' : 'account')
 const shop = ref(offer?.sourceStoreName?.trim() || offer?.sourceName?.trim() || offer?.sourceId || '')
+const merchant = shallowRef<ProcurementMerchant>()
 const text = ref('')
 const amount = ref('')
 const currency = offer?.currency || 'CNY'
@@ -86,6 +88,7 @@ async function save() {
   saving.value = true
   problem.value = ''
   try {
+    if (!shop.value.trim()) throw new Error('请填写商家名称')
     const paid = minor(amount.value)
     if (!quantity.value) throw new Error('未识别到有效卡密。' + formatHint.value)
     if (quantity.value > 10000)
@@ -96,7 +99,8 @@ async function save() {
       seen.set(line, i + 1)
     }
     const id = await bookAPI.save('record_purchase', {
-      shop: shop.value, source_id: offer?.sourceId, url: offer?.url,
+      shop: merchant.value?.current ?? shop.value.trim(), source_id: offer?.sourceId ?? merchant.value?.sourceId,
+      platform: merchant.value?.platform, url: offer?.url,
       product: kind.value, title: offer?.sourceTitle,
       unit_price: offer?.price != null && offer.currency === currency ? Math.round(offer.price * 100) : undefined,
       quantity: quantity.value, items: items.value, currency, amount: paid

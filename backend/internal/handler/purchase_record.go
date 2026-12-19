@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -43,10 +45,11 @@ func validPurchaseLine(kind, line string) bool {
 
 // A purchase describes a completed sale. Prices and listings may have changed
 // since then, so recording it never depends on a network request.
-func (h *WorkspaceHandler) preparePurchase(data map[string]any) (map[string]any, error) {
+func (h *WorkspaceHandler) preparePurchase(ctx context.Context, data map[string]any) (map[string]any, error) {
 	var p struct {
 		Shop     string   `json:"shop"`
 		Source   string   `json:"source_id"`
+		Platform string   `json:"platform"`
 		Title    string   `json:"title"`
 		Product  string   `json:"product"`
 		URL      string   `json:"url"`
@@ -74,6 +77,22 @@ func (h *WorkspaceHandler) preparePurchase(data map[string]any) (map[string]any,
 	}
 	platform := "manual"
 	switch {
+	case p.Platform != "":
+		if p.URL != "" || p.Source == "" {
+			return nil, errors.New("请重新选择商家")
+		}
+		merchants, err := h.repo.ProcurementMerchants(ctx, p.Source)
+		if err != nil {
+			return nil, errors.New("无法核对商家，请稍后重试")
+		}
+		// A shop may change names between opening the form and retrying
+		// a save. Keep the submitted snapshot stable for replay.
+		if !slices.ContainsFunc(merchants, func(m service.ProcurementMerchant) bool {
+			return m.Platform == p.Platform && m.SourceID == p.Source && slices.Contains(m.Names, p.Shop)
+		}) {
+			return nil, errors.New("商家信息已变更，请重新选择或手动输入")
+		}
+		platform = p.Platform
 	case p.URL == "":
 		p.Source = strings.ToLower(p.Shop)
 	case manualWZYP.MatchString(p.URL):

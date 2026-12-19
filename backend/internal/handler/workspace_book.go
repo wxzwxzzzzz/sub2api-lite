@@ -116,7 +116,7 @@ func (h *WorkspaceHandler) BookCommand(c *gin.Context) {
 		return
 	}
 	if op == "record_purchase" {
-		data, err := h.preparePurchase(input.Data)
+		data, err := h.preparePurchase(c.Request.Context(), input.Data)
 		if err != nil {
 			event.Reason = err.Error()
 			response.BadRequest(c, err.Error())

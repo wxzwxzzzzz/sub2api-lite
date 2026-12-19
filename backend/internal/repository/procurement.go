@@ -69,6 +69,59 @@ func (r *personalRepository) MerchantNames(ctx context.Context, sourceIDs []stri
 	return names, rows.Err()
 }
 
+// An empty sourceID lists the local directory. A selection can be checked
+// against the same data without loading every shop or contacting PriceAI.
+func (r *personalRepository) ProcurementMerchants(ctx context.Context, sourceID string) ([]service.ProcurementMerchant, error) {
+	return procurementMerchants(ctx, r.db, sourceID)
+}
+
+func procurementMerchants(ctx context.Context, db sqlExecutor, sourceID string) ([]service.ProcurementMerchant, error) {
+	rows, err := db.QueryContext(ctx, `WITH purchases AS (
+        SELECT m.platform, m.external_id AS source_id, btrim(o.shop) AS name,
+            min(o.created_at) AS first_seen, max(o.created_at) AS purchased
+        FROM lite_orders o JOIN lite_merchants m ON m.id = o.merchant_id
+        WHERE ($1 = '' OR m.external_id = $1) AND btrim(o.shop) NOT IN ('', '店铺待核对')
+            AND (m.platform = 'manual' OR (m.external_id NOT LIKE 'unconfirmed-%' AND btrim(o.shop) <> m.external_id))
+            -- Migration 305 moved resolved storefront slugs to their numeric
+            -- IDs. Only unresolved slugs still have their own name history.
+            AND (m.platform <> '16688' OR m.external_id !~ '^16688-[a-z0-9_-]+$'
+                OR m.external_id ~ '^16688-s[0-9]+$'
+                OR EXISTS (SELECT FROM procurement_merchant_names WHERE source_id = m.external_id))
+        GROUP BY m.platform, m.external_id, btrim(o.shop)
+    ), observations AS (
+        SELECT platform, source_id, name, first_seen, purchased, NULL::timestamptz AS quoted
+        FROM purchases
+        UNION ALL
+        SELECT coalesce(m.platform, CASE WHEN n.source_id LIKE '16688-%' THEN '16688'
+                WHEN n.source_id ~ '^(ldxp|nodebits|wzyp)-' THEN 'wzyp' ELSE 'priceai' END),
+            n.source_id, n.name, n.first_seen_at, NULL, n.last_seen_at
+        FROM procurement_merchant_names n
+        LEFT JOIN lite_merchants m ON m.external_id = n.source_id AND m.platform <> 'manual'
+        WHERE ($1 = '' OR n.source_id = $1) AND n.source_id NOT LIKE 'unconfirmed-%' AND n.name <> '店铺待核对'
+    ), names AS (
+        SELECT platform, source_id, name, min(first_seen) AS first_seen,
+            max(purchased) AS purchased, max(quoted) AS quoted
+        FROM observations GROUP BY platform, source_id, name
+    )
+    SELECT platform, source_id, array_agg(name ORDER BY first_seen, name),
+        (array_agg(name ORDER BY quoted DESC NULLS LAST, purchased DESC NULLS LAST, name))[1]
+    FROM names GROUP BY platform, source_id
+    ORDER BY max(purchased) DESC NULLS LAST, max(quoted) DESC NULLS LAST, platform, source_id`, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	merchants := []service.ProcurementMerchant{}
+	for rows.Next() {
+		var m service.ProcurementMerchant
+		if err := rows.Scan(&m.Platform, &m.SourceID, pq.Array(&m.Names), &m.Current); err != nil {
+			return nil, err
+		}
+		merchants = append(merchants, m)
+	}
+	return merchants, rows.Err()
+}
+
 func (r *personalRepository) PriceHistory(ctx context.Context, product, url string, since, until time.Time) ([]service.PricePoint, error) {
 	// PriceAI alternates the two public domains for the same 16688 goods ID.
 	// Preserve both original links on disk and include earlier observations.

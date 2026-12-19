@@ -41,6 +41,86 @@ func TestProcurementMerchantNameBackfill(t *testing.T) {
 	require.NoError(t, tx.QueryRowContext(ctx, `SELECT string_agg(source_id || '=' || name, ',' ORDER BY source_id)
 		FROM procurement_merchant_names WHERE source_id IN ('16688-s70001','16688-s70002','16688-s70003','16688-conflict')`).Scan(&result))
 	require.Equal(t, "16688-conflict=归属不明,16688-s70001=旧店,16688-s70003=稳定编号", result)
+
+	shops, err := procurementMerchants(ctx, tx, "16688-oldslug")
+	require.NoError(t, err)
+	require.Empty(t, shops)
+	shops, err = procurementMerchants(ctx, tx, "16688-s70001")
+	require.NoError(t, err)
+	require.Equal(t, []service.ProcurementMerchant{
+		{Platform: "manual", SourceID: "16688-s70001", MerchantNameHistory: service.MerchantNameHistory{Names: []string{"手工名称"}, Current: "手工名称"}},
+		{Platform: "16688", SourceID: "16688-s70001", MerchantNameHistory: service.MerchantNameHistory{Names: []string{"旧店"}, Current: "旧店"}},
+	}, shops)
+}
+
+func TestProcurementMerchantDirectory(t *testing.T) {
+	tx := testTx(t)
+	ctx := t.Context()
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO procurement_merchant_names (source_id, name, first_seen_at, last_seen_at) VALUES
+			('ldxp-directory', '初名', '2025-01-01', '2025-03-01'),
+			('ldxp-directory', '中间名', '2025-02-01', '2025-02-01'),
+			('16688-s79998', '初名', '2025-01-01', '2025-01-01');
+		WITH shops AS (
+			INSERT INTO lite_merchants (platform, external_id, name) VALUES
+				('manual', 'directory demo', 'Directory Demo'),
+				('wzyp', 'ldxp-directory', '中间名'),
+				('16688', 'unconfirmed-79999', '店铺待核对')
+			RETURNING id, name, platform
+		)
+		INSERT INTO lite_orders (merchant_id, shop, product, title, currency, quantity, method, created_at)
+		SELECT id, name, 'account', 'test', 'CNY', 1, 'other',
+			CASE WHEN platform = 'manual' THEN '2025-05-01' ELSE '2025-04-01' END::timestamptz FROM shops;
+		INSERT INTO lite_orders (merchant_id, shop, product, title, currency, quantity, method, created_at)
+		SELECT id, 'DIRECTORY Demo', 'phone', 'test', 'CNY', 1, 'other', '2025-01-01'
+		FROM lite_merchants WHERE external_id = 'directory demo';`)
+	require.NoError(t, err)
+	shops, err := procurementMerchants(ctx, tx, "")
+	require.NoError(t, err)
+	var got []service.ProcurementMerchant
+	for _, shop := range shops {
+		switch shop.SourceID {
+		case "directory demo", "ldxp-directory", "16688-s79998", "unconfirmed-79999":
+			got = append(got, shop)
+		}
+	}
+	require.Equal(t, []service.ProcurementMerchant{
+		{Platform: "manual", SourceID: "directory demo", MerchantNameHistory: service.MerchantNameHistory{Names: []string{"DIRECTORY Demo", "Directory Demo"}, Current: "Directory Demo"}},
+		{Platform: "wzyp", SourceID: "ldxp-directory", MerchantNameHistory: service.MerchantNameHistory{Names: []string{"初名", "中间名"}, Current: "初名"}},
+		{Platform: "16688", SourceID: "16688-s79998", MerchantNameHistory: service.MerchantNameHistory{Names: []string{"初名"}, Current: "初名"}},
+	}, got)
+}
+
+func TestProcurementMerchantRepeatPurchase(t *testing.T) {
+	tx := testTx(t)
+	ctx := t.Context()
+	const source = "manual-directory-test"
+	buy := func(shop, platform, sourceID, marker string) {
+		t.Helper()
+		_, err := tx.ExecContext(ctx, `SELECT lite_record_purchase(gen_random_uuid(), jsonb_build_object(
+			'shop', $1::text, 'platform', $2::text, 'source_id', $3::text, 'product', 'account',
+			'title', 'test', 'currency', 'CNY', 'amount', 99, 'quantity', 1,
+			'sealed', jsonb_build_array('sealed'), 'fingerprints', jsonb_build_array(repeat($4,64))))`,
+			shop, platform, sourceID, marker)
+		require.NoError(t, err)
+	}
+	buy("Manual-Directory-Test", "manual", source, "e")
+	shops, err := procurementMerchants(ctx, tx, source)
+	require.NoError(t, err)
+	require.Len(t, shops, 1)
+	require.Equal(t, "Manual-Directory-Test", shops[0].Current)
+	buy(shops[0].Current, shops[0].Platform, shops[0].SourceID, "f")
+
+	var orders, merchants int
+	err = tx.QueryRowContext(ctx, `SELECT count(*), count(DISTINCT merchant_id)
+		FROM lite_order_summary WHERE external_id = $1`, source).Scan(&orders, &merchants)
+	require.NoError(t, err)
+	require.Equal(t, 2, orders)
+	require.Equal(t, 1, merchants)
+	shops, err = procurementMerchants(ctx, tx, source)
+	require.NoError(t, err)
+	require.Len(t, shops, 1)
+	require.Equal(t, []string{"Manual-Directory-Test"}, shops[0].Names)
 }
 
 func TestProcurementMerchantNameHistory(t *testing.T) {

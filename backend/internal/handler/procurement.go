@@ -138,6 +138,16 @@ func (h *WorkspaceHandler) SetProcurementSettings(c *gin.Context) {
 
 var errPriceLimited = errors.New("PriceAI rate limited")
 
+func (h *WorkspaceHandler) ProcurementMerchants(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	merchants, err := h.repo.ProcurementMerchants(c.Request.Context(), "")
+	if err != nil {
+		response.InternalError(c, "无法读取商家名单")
+		return
+	}
+	response.Success(c, merchants)
+}
+
 func (h *WorkspaceHandler) ProcurementOffers(c *gin.Context) {
 	product := c.DefaultQuery("product", "chatgpt-plus")
 	_, ok := procurementEndpoints[product]

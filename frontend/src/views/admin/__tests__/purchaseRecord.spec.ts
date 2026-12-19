@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { bookAPI } from '@/api/purchaseBook'
-import type { ProcurementOffer } from '@/api/workspace'
+import { workspaceAPI, type ProcurementOffer } from '@/api/workspace'
 import BookAction from '../BookAction.vue'
 import PurchaseRecord from '../PurchaseRecord.vue'
 
@@ -12,10 +12,145 @@ afterEach(() => vi.restoreAllMocks())
 const offer = { sourceId: 'ldxp-demo', sourceStoreName: '测试店', sourceTitle: '示例',
   url: 'https://wzyp.cn/item/demo', price: 6.7, currency: 'CNY', stockCount: 0 } as ProcurementOffer
 
+const directory = [
+  { sourceId: '手填店', platform: 'manual', names: ['手填店'], current: '手填店' },
+  { sourceId: '16688-s123', platform: '16688', names: ['凌创-ai', '中间店名', 'Lc天才交易员'], current: 'Lc天才交易员' },
+  { sourceId: 'ldxp-1', platform: 'wzyp', names: ['同名店'], current: '同名店' },
+  { sourceId: 'ldxp-2', platform: 'wzyp', names: ['同名店', '改过一次'], current: '同名店' }
+]
+
+async function manualForm(fail = false) {
+  const load = vi.spyOn(workspaceAPI, 'procurementMerchants')
+  if (fail) load.mockRejectedValue(new Error('offline'))
+  else load.mockResolvedValue(directory)
+  const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(12)
+  const w = mount(PurchaseRecord)
+  await flushPromises()
+  await w.get('textarea').setValue('a----b----c')
+  await w.get('input[inputmode=decimal]').setValue('1')
+  const input = w.get<HTMLInputElement>('[role=combobox]')
+  await input.trigger('focus')
+  return { w, input, save, load }
+}
+
+describe('手动登记的商家名称', () => {
+  it('按最早店名展示，支持跨名称、拼音、首字母搜索，按现名和原编号登记', async () => {
+    const { w, input, save, load } = await manualForm()
+    expect(w.findAll('[role=option]')).toHaveLength(4)
+    await w.get('[aria-label="收起商家名单"]').trigger('click')
+    expect(w.find('[role=listbox]').exists()).toBe(false)
+    await w.get('[aria-label="展开商家名单"]').trigger('click')
+    expect(w.findAll('[role=option]')).toHaveLength(4)
+    for (const query of ['凌创', 'LINGCHUANG', 'lc-ai', '中间店名', 'tcjyy', '天才 zjdM']) {
+      await input.setValue(query)
+      expect(w.findAll('[role=option]'), query).toHaveLength(1)
+      expect(w.get('[role=option] b').text()).toBe('凌创-ai')
+      expect(w.get('[role=option]').text()).toContain('现名 Lc天才交易员')
+      expect(w.get('[role=option]').text()).toContain('曾用名 中间店名')
+    }
+    expect(load).toHaveBeenCalledOnce()
+    await w.get('[role=option]').trigger('click')
+    expect(input.element.value).toBe('凌创-ai')
+    expect(input.attributes('aria-expanded')).toBe('false')
+    await w.get('form').trigger('submit')
+    expect(save).toHaveBeenCalledWith('record_purchase', expect.objectContaining({
+      shop: 'Lc天才交易员', platform: '16688', source_id: '16688-s123', url: undefined
+    }), expect.any(String))
+  })
+
+  it.each(['  lc天才交易员  ', '凌创-ai', '中间店名'])('唯一完整名称「%s」直接输入也能关联', async name => {
+    const { w, input, save } = await manualForm()
+    await input.setValue(name)
+    await input.trigger('blur')
+    expect(w.text()).toContain('已匹配 16688-s123')
+    await w.get('form').trigger('submit')
+    expect(save.mock.calls[0][1]).toMatchObject({ shop: 'Lc天才交易员', source_id: '16688-s123', platform: '16688' })
+  })
+
+  it('可以取消自动关联，保留自己输入的名字', async () => {
+    const { w, input, save } = await manualForm()
+    await input.setValue('中间店名')
+    await w.get('#purchase-shop-hint button').trigger('click')
+    await w.get('form').trigger('submit')
+    expect(save.mock.calls[0][1]).toMatchObject({ shop: '中间店名', source_id: undefined, platform: undefined })
+  })
+
+  it.each(['同名店', 'lingchuang', '天才'])('「%s」重名或模糊匹配不擅自关联', async name => {
+    const { w, input, save } = await manualForm()
+    await input.setValue(name)
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(save).not.toHaveBeenCalled()
+    await w.get('form').trigger('submit')
+    expect(save.mock.calls[0][1]).toMatchObject({ shop: name, source_id: undefined, platform: undefined })
+  })
+
+  it('重名店可用键盘按编号选择，中文输入法确认和 Esc 不会误选', async () => {
+    const { w, input, save } = await manualForm()
+    await input.setValue('同名店')
+    expect(w.text()).toContain('有多家同名商家')
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    await input.trigger('keydown', { key: 'Enter', isComposing: true })
+    expect(input.attributes('aria-expanded')).toBe('true')
+    await input.trigger('keydown', { key: 'Escape' })
+    expect(input.attributes('aria-expanded')).toBe('false')
+    expect(w.emitted('close')).toBeUndefined()
+    await input.trigger('keydown', { key: 'ArrowUp' })
+    expect(input.attributes('aria-activedescendant')).toBe('purchase-shop-1')
+    await input.trigger('keydown', { key: 'Enter' })
+    expect(w.text()).toContain('已选 ldxp-2')
+    expect(save).not.toHaveBeenCalled()
+    await w.get('form').trigger('submit')
+    expect(save.mock.calls[0][1]).toMatchObject({ shop: '同名店', source_id: 'ldxp-2', platform: 'wzyp' })
+  })
+
+  it('以前手填的也能选，选后修改名称会清除原编号', async () => {
+    const { w, input, save } = await manualForm()
+    await input.setValue('std')
+    await w.get('[role=option]').trigger('click')
+    expect(input.element.value).toBe('手填店')
+    expect(w.text()).toContain('已选 手动登记')
+    await input.setValue('   ')
+    await w.get('form').trigger('submit')
+    expect(save).not.toHaveBeenCalled()
+    await input.setValue('  新商家  ')
+    await w.get('form').trigger('submit')
+    expect(save.mock.calls[0][1]).toMatchObject({ shop: '新商家', source_id: undefined, platform: undefined })
+  })
+
+  it('读取名单失败时仍可直接手填', async () => {
+    const { w, input, save } = await manualForm(true)
+    expect(w.text()).toContain('名单加载失败')
+    await input.setValue('新商家')
+    await w.get('form').trigger('submit')
+    expect(save.mock.calls[0][1]).toMatchObject({ shop: '新商家', source_id: undefined })
+  })
+
+  it('只在打开表单时读取已登记的名单，取消输入不会保存搜索词', async () => {
+    const { w, input, load, save } = await manualForm()
+    await input.setValue('临时搜索')
+    expect(w.text()).toContain('未找到商家')
+    w.unmount()
+    expect(save).not.toHaveBeenCalled()
+    load.mockResolvedValue([{ platform: 'manual', sourceId: '新商家', names: ['新商家'], current: '新商家' }])
+    const next = mount(PurchaseRecord)
+    await flushPromises()
+    await next.get('[role=combobox]').trigger('focus')
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(next.get('[role=option]').text()).toContain('新商家')
+    expect(next.text()).not.toContain('临时搜索')
+    await next.get('[role=option]').trigger('click')
+    await next.get('textarea').setValue('a----b----c')
+    await next.get('input[inputmode=decimal]').setValue('1')
+    await next.get('form').trigger('submit')
+    expect(save.mock.calls[0][1]).toMatchObject({ shop: '新商家', source_id: '新商家', platform: 'manual' })
+  })
+})
+
 describe('购后登记', () => {
   it('按粘贴行数记账，已下架商品也可按实付入库，不再询价', async () => {
     const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(12)
     const open = vi.spyOn(window, 'open')
+    const load = vi.spyOn(workspaceAPI, 'procurementMerchants')
     const w = mount(PurchaseRecord, { props: { offer, product: 'openai-phone-verification' } })
     await w.get('textarea').setValue(' first \r\n\r\nsecond\n')
     await w.get('input[inputmode=decimal]').setValue('12.93')
@@ -27,6 +162,7 @@ describe('购后登记', () => {
       unit_price: 670, items: ['first', 'second']
     }), expect.any(String))
     expect(open).not.toHaveBeenCalled()
+    expect(load).not.toHaveBeenCalled()
     expect(w.emitted('saved')).toEqual([[12]])
     for (const field of ['merchant_order', 'transaction_no', 'method', 'at', 'operator_name', 'payment_fee', 'project', 'payer']) {
       expect(save.mock.calls[0][1]).not.toHaveProperty(field)

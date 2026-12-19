@@ -10,6 +10,7 @@ type ProcurementPrices interface {
 	SetProcurementInterval(ctx context.Context, minutes int) error
 	RecordQuotes(ctx context.Context, product string, offset int, at time.Time, minutes int, quotes []PriceQuote) error
 	MerchantNames(ctx context.Context, sourceIDs []string) (map[string]MerchantNameHistory, error)
+	ProcurementMerchants(ctx context.Context, sourceID string) ([]ProcurementMerchant, error)
 	PriceHistory(ctx context.Context, product, url string, since, until time.Time) ([]PricePoint, error)
 	MarketHistory(ctx context.Context, product string, since, until time.Time) ([]MarketPoint, error)
 }
@@ -19,6 +20,12 @@ type ProcurementPrices interface {
 type MerchantNameHistory struct {
 	Names   []string `json:"names"`
 	Current string   `json:"current"`
+}
+
+type ProcurementMerchant struct {
+	MerchantNameHistory
+	Platform string `json:"platform"`
+	SourceID string `json:"sourceId"`
 }
 
 type PriceQuote struct {

@@ -52,6 +52,11 @@ export interface MerchantNameHistory {
   current: string
 }
 
+export interface ProcurementMerchant extends MerchantNameHistory {
+  platform: string
+  sourceId: string
+}
+
 interface ProcurementPage {
   intervalMinutes: number
   observedAt: string
@@ -67,6 +72,8 @@ interface ProcurementPage {
 export const workspaceAPI = {
   offers: async (product: ProcurementProduct, offset = 0, refresh = false) =>
     (await apiClient.get<ProcurementPage>('/procurement/offers', { params: { product, offset, refresh: refresh ? 1 : undefined } })).data,
+  procurementMerchants: async () =>
+    (await apiClient.get<ProcurementMerchant[]>('/procurement/merchants')).data,
   procurementSettings: async () =>
     (await apiClient.get<{ interval_minutes: number }>('/procurement/settings')).data,
   saveProcurementSettings: async (interval_minutes: number) =>
