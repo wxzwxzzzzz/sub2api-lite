@@ -1298,7 +1298,7 @@ export default {
       autoConcurrency: '自动并发',
       fixedConcurrency: '固定并发',
       concurrencyLimit: '并发上限',
-      autoConcurrencyHint: '新会话先选并发最少的账号，再按优先级、7d 和 5h 重置时间（越早越优先）、最久未使用排序。续聊时，原账号优先级不低且并发最多比最低值多 1 个就继续用，临时分流保留原绑定。',
+      autoConcurrencyHint: '新会话和可切换账号的续聊都先选当前并发最少的可用账号。并发相同时，依次考虑优先级、原会话绑定、7d 和 5h 重置时间（越早越优先）、最久未使用。临时分流保留原绑定。',
       concurrency: '并发数',
       loadFactor: '负载因子',
       loadFactorHint: '提高负载因子可以提高对账号的调度频率',

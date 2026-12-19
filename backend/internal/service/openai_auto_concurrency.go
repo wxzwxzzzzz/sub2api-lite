@@ -31,7 +31,7 @@ func (c automaticConcurrencyCandidate) exhausted() bool {
 }
 
 // Both scheduler variants enter here before ordinary stickiness or top-K
-// sampling. An entirely fixed pool keeps its original scheduling and wait plans.
+// sampling. Fixed limits still apply, including in an entirely fixed pool.
 func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, req OpenAIAccountScheduleRequest) (
 	selection *AccountSelectionResult, decision OpenAIAccountScheduleDecision, handled bool, err error,
 ) {
@@ -54,6 +54,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 	}
 	req.RequirePrivacySet = s.openAIGroupRequiresPrivacySet(ctx, req.GroupID)
 	candidates := make([]automaticConcurrencyCandidate, 0, len(accounts))
+	fixedOnly := true
 	var sticky *Account
 	for i := range accounts {
 		a := &accounts[i]
@@ -67,7 +68,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			(req.RequireCompact && openAICompactSupportTier(a) == 0) {
 			continue
 		}
-		handled = handled || a.AutomaticConcurrency()
+		fixedOnly = fixedOnly && !a.AutomaticConcurrency()
 		candidate := automaticCandidateAt(a, start)
 		if !candidate.exhausted() {
 			candidates = append(candidates, candidate)
@@ -76,9 +77,10 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			}
 		}
 	}
-	if !handled {
+	if fixedOnly && len(candidates) < 2 {
 		return
 	}
+	handled = true
 	defer func() { decision.LatencyMs = time.Since(start).Milliseconds() }()
 	// A continuation which needs the original response must never be moved to
 	// a less busy account. Use the normal owner checks and fixed-owner wait plan.
@@ -94,8 +96,8 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		return
 	}
 
-	// At equal priority the owner sorts first, so Redis can keep a session
-	// within one slot of the minimum without overriding an earlier priority.
+	// Redis compares live counts first. Priority and session affinity only
+	// break ties between accounts at the same minimum concurrency.
 	sort.SliceStable(candidates, func(i, j int) bool {
 		a, b := candidates[i], candidates[j]
 		if a.Priority != b.Priority {
@@ -118,9 +120,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 	decision.TopK = len(candidates)
 	limits := make([]AccountWithConcurrency, 0, len(candidates))
 	for _, a := range candidates {
-		limits = append(limits, AccountWithConcurrency{
-			ID: a.ID, MaxConcurrency: a.ConcurrencyLimit(), SessionOwner: a.ID == req.StickyAccountID,
-		})
+		limits = append(limits, AccountWithConcurrency{ID: a.ID, MaxConcurrency: a.ConcurrencyLimit()})
 	}
 	for len(limits) > 0 {
 		id, release, acquireErr := s.concurrencyService.acquireLeastBusy(ctx, cache, limits)
@@ -128,6 +128,10 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			return nil, decision, true, acquireErr
 		}
 		if id == 0 {
+			// No fixed account has a free slot. Keep the existing queue policy.
+			if fixedOnly {
+				return nil, decision, false, nil
+			}
 			break
 		}
 		i := 0

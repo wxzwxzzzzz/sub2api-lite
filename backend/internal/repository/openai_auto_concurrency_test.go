@@ -156,8 +156,8 @@ func TestLiteAutoConcurrencyStickyAndOwner(t *testing.T) {
 	first := h.take(t, "A", "")
 	require.EqualValues(t, 1, first.Account.ID)
 	second := h.take(t, "A", "")
-	require.EqualValues(t, 1, second.Account.ID)
-	h.counts(t, 2, 0)
+	require.EqualValues(t, 2, second.Account.ID)
+	h.counts(t, 1, 1)
 	second.ReleaseFunc()
 	require.NoError(t, service.NewOpenAIWSStateStore(h.bindings).BindResponseAccount(t.Context(), 0, "resp_keep", 1, time.Hour))
 	owner := h.take(t, "B", "resp_keep")
@@ -202,14 +202,16 @@ func TestLiteAutoConcurrencyFixedOnly(t *testing.T) {
 	h := newLiteConcurrencyTest(t, liteAccount(1, 2), liteAccount(2, 1))
 	first := h.take(t, "fixed", "")
 	second := h.take(t, "fixed", "")
-	require.Equal(t, first.Account.ID, second.Account.ID)
-	h.counts(t, 2, 0)
+	require.NotEqual(t, first.Account.ID, second.Account.ID)
+	h.counts(t, 1, 1)
+	require.EqualValues(t, 1, h.take(t, "fixed", "").Account.ID)
+	h.counts(t, 2, 1)
 	sel, err := h.selectAccount(t.Context(), "fixed", "", nil)
 	require.NoError(t, err)
 	require.False(t, sel.Acquired)
 	require.NotNil(t, sel.WaitPlan)
 	require.Equal(t, 2, sel.WaitPlan.MaxConcurrency)
-	h.counts(t, 2, 0)
+	h.counts(t, 2, 1)
 }
 
 func TestLiteAutoConcurrencyLiveExpiryAndRetry(t *testing.T) {
@@ -283,26 +285,29 @@ func TestLiteAutoConcurrencyStaleSnapshot(t *testing.T) {
 	h.counts(t, 0, 1, 2)
 }
 
-func TestLiteAutoConcurrencySessionTolerance(t *testing.T) {
-	a, b := liteAccount(1, 0), liteAccount(2, 0)
-	b.Priority = a.Priority
-	h := newLiteConcurrencyTest(t, a, b)
+func TestLiteAutoConcurrencySharedOwnerOnlyBreaksTies(t *testing.T) {
+	a, b, c := liteAccount(1, 0), liteAccount(2, 0), liteAccount(3, 0)
+	b.Priority, c.Priority = a.Priority, a.Priority
+	h := newLiteConcurrencyTest(t, a, b, c)
+	ctx := t.Context()
+	for _, session := range []string{"A", "B"} {
+		require.NoError(t, h.gateway.BindStickySession(ctx, nil, session, 3))
+	}
 	first := h.take(t, "A", "")
-	require.EqualValues(t, 1, first.Account.ID)
-	newSession := h.take(t, "B", "")
-	require.EqualValues(t, 2, newSession.Account.ID)
-	newSession.ReleaseFunc()
-
-	// A one-request gap is tolerated only for an existing binding.
-	second := h.take(t, "A", "")
-	require.EqualValues(t, 1, second.Account.ID)
-	spill := h.take(t, "A", "")
-	require.EqualValues(t, 2, spill.Account.ID)
-	h.counts(t, 2, 1)
+	require.EqualValues(t, 3, first.Account.ID)
+	spill := h.take(t, "B", "")
+	require.NotEqual(t, first.Account.ID, spill.Account.ID)
+	require.NoError(t, h.gateway.BindSelectedSession(ctx, nil, "B", spill))
+	third := h.take(t, "A", "")
+	h.counts(t, 1, 1, 1)
+	// The spill did not replace B's binding. With equal load the owner wins.
+	require.EqualValues(t, 3, h.take(t, "B", "").Account.ID)
+	h.counts(t, 1, 1, 2)
+	first.ReleaseFunc()
 	spill.ReleaseFunc()
-	second.ReleaseFunc()
-	require.EqualValues(t, 1, h.take(t, "A", "").Account.ID)
-	h.counts(t, 2, 0)
+	third.ReleaseFunc()
+	h.counts(t, 0, 0, 1)
+	require.NotEqualValues(t, 3, h.take(t, "B", "").Account.ID)
 }
 
 func TestLiteAutoConcurrencySessionPriorityAndRetry(t *testing.T) {
@@ -310,18 +315,18 @@ func TestLiteAutoConcurrencySessionPriorityAndRetry(t *testing.T) {
 	cache, ok := h.cache.(service.LeastBusyAccountCache)
 	require.True(t, ok)
 	ctx := t.Context()
-	// The bound account is busier and ranks behind the manual priority.
-	candidates := []service.AccountWithConcurrency{{ID: 1}, {ID: 2, SessionOwner: true}}
+	// A busier account loses even when it ranks first in tie-break order.
+	candidates := []service.AccountWithConcurrency{{ID: 2}, {ID: 1}}
 	require.NoError(t, h.db.ZAdd(ctx, liveAccountSlotKey(2), redis.Z{Score: float64(time.Now().Unix()), Member: "live"}).Err())
 	id, err := cache.AcquireLeastBusyAccount(ctx, candidates, "original")
 	require.NoError(t, err)
 	require.EqualValues(t, 1, id)
-	// Retrying after a priority change must keep the original request's slot.
-	candidates[0], candidates[1] = candidates[1], candidates[0]
+	// Retrying after the other account becomes idle must keep the original slot.
+	require.NoError(t, h.db.ZRem(ctx, liveAccountSlotKey(2), "live").Err())
 	id, err = cache.AcquireLeastBusyAccount(ctx, candidates, "original")
 	require.NoError(t, err)
 	require.EqualValues(t, 1, id)
-	h.counts(t, 1, 1)
+	h.counts(t, 1, 0)
 }
 
 func TestLiteAutoConcurrencyLiveCardsAndContinuation(t *testing.T) {
@@ -350,8 +355,9 @@ func TestLiteAutoConcurrencyLiveCardsAndContinuation(t *testing.T) {
 	fresh := bind("new", "", 2)
 	check(1, 1)
 	fresh.ReleaseFunc()
-	second := bind("thread", "", 1)
 	spill := bind("thread", "", 2)
+	check(1, 1)
+	second := bind("thread", "", 1)
 	check(2, 1)
 	require.NoError(t, service.NewOpenAIWSStateStore(h.bindings).BindResponseAccount(ctx, 0, "resp_live", 2, time.Hour))
 	spill.ReleaseFunc()

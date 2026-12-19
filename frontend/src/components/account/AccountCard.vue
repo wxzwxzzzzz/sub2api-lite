@@ -30,8 +30,9 @@
         :title="t('admin.accounts.columns.capacity')" data-testid="concurrency">
         <span v-if="active" class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
         <span v-if="active">{{ zh ? '请求中' : 'In flight' }}</span>
-        <span v-else>{{ fixed ? (zh ? '固定' : 'Fixed') : (zh ? '自动并发' : 'Auto') }}</span>
-        <span>{{ concurrency ?? '—' }}<template v-if="fixed">/{{ account.concurrency }}</template></span>
+        <span v-else-if="fixed">{{ zh ? '固定' : 'Fixed' }}</span>
+        <span v-else>{{ zh ? '并发模式：自动' : 'Concurrency: Auto' }}</span>
+        <span v-if="active || fixed || concurrency == null">{{ concurrency ?? '—' }}<template v-if="fixed">/{{ account.concurrency }}</template></span>
       </span>
     </div>
     <AccessSnapshot v-if="snapshot" :snapshot="snapshot" />

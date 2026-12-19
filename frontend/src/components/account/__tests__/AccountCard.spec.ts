@@ -70,6 +70,20 @@ describe('personal account card', () => {
     }
   })
 
+  it.each([false, true])('shows automatic mode while idle and counts in-flight requests (compact=%s)', async compact => {
+    const card = mountCard()
+    const badge = () => card.get('[data-testid="concurrency"]').text()
+    await card.setProps({ compact, liveCount: 0 })
+    expect(badge()).toBe('并发模式：自动')
+    await card.setProps({ liveCount: 2 })
+    expect(badge()).toBe('请求中2')
+    await card.setProps({ liveCount: null })
+    expect(badge()).toContain('—')
+    expect(badge()).not.toContain('请求中')
+    await card.setProps({ liveCount: 0 })
+    expect(badge()).toBe('并发模式：自动')
+  })
+
   it('shows actual automatic concurrency and only shows a limit for fixed mode', async () => {
     const card = mountCard()
     const account = { ...card.props('account'), current_concurrency: 6, concurrency: 10 }

@@ -316,7 +316,6 @@ type AcquireResult struct {
 type AccountWithConcurrency struct {
 	ID             int64
 	MaxConcurrency int
-	SessionOwner   bool // Only used for automatic slot selection.
 }
 
 type UserWithConcurrency struct {
@@ -339,7 +338,7 @@ type UserLoadInfo struct {
 }
 
 // LeastBusyAccountCache reserves one slot atomically across the ordered
-// candidates. A session owner can be one request busier than the minimum.
+// candidates. Order only breaks ties at the minimum live concurrency.
 // A zero limit still counts each in-flight request.
 type LeastBusyAccountCache interface {
 	AcquireLeastBusyAccount(ctx context.Context, candidates []AccountWithConcurrency, requestID string) (int64, error)
