@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -168,6 +169,69 @@ func TestProcurementSnapshots(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, page.Degraded)
 	require.Len(t, store.saved, 4)
+}
+
+type merchantNamesStub struct {
+	service.PersonalRepository
+	quotes []service.PriceQuote
+	ids    []string
+	names  map[string]service.MerchantNameHistory
+	err    error
+}
+
+func (s *merchantNamesStub) RecordQuotes(_ context.Context, _ string, _ int, _ time.Time, _ int, quotes []service.PriceQuote) error {
+	s.quotes = append(s.quotes, quotes...)
+	return nil
+}
+
+func (s *merchantNamesStub) MerchantNames(_ context.Context, ids []string) (map[string]service.MerchantNameHistory, error) {
+	s.ids = ids
+	return s.names, s.err
+}
+
+func TestProcurementMerchantNames(t *testing.T) {
+	t.Setenv("LITE_PRICEAI_PROXY", "")
+	store := &merchantNamesStub{names: map[string]service.MerchantNameHistory{
+		"shop": {Names: []string{"初名", "新名"}, Current: "新名"},
+	}}
+	h := NewWorkspaceHandler(nil, store, nil, nil)
+	h.offers.client.Transport = offerTransport(func(*http.Request) (*http.Response, error) {
+		body := `{"offers":[
+			{"sourceId":" shop ","sourceStoreName":" 新名 ","sourceName":"login","url":"https://example.org/1"},
+			{"sourceId":"no-link","sourceStoreName":"无链接"},
+			{"sourceStoreName":"无编号","url":"https://example.org/2"},
+			{"sourceId":"no-name","sourceName":"login","url":"https://example.org/3"}
+		],"total":4,"merchantNames":{"shop":{"names":["伪造"]}}}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	get := func() string {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/procurement/offers", nil)
+		h.ProcurementOffers(c)
+		require.Equal(t, http.StatusOK, w.Code)
+		return w.Body.String()
+	}
+	body := get()
+	require.Contains(t, body, `"shop":{"names":["初名","新名"],"current":"新名"}`)
+	require.NotContains(t, body, "伪造")
+	require.Equal(t, []string{"shop", "no-link", "no-name"}, store.ids)
+	require.Len(t, store.quotes, 4)
+	require.Equal(t, "shop", store.quotes[0].Merchant)
+	require.Equal(t, "新名", store.quotes[0].StoreName)
+	require.Equal(t, "无链接", store.quotes[1].StoreName)
+	require.Empty(t, store.quotes[2].StoreName)
+	require.Empty(t, store.quotes[3].StoreName)
+
+	// The listing is cached, but another product has since seen the original name again.
+	store.names["shop"] = service.MerchantNameHistory{Names: []string{"初名", "新名"}, Current: "初名"}
+	require.Contains(t, get(), `"current":"初名"`)
+	store.names, store.err = nil, errors.New("read failed")
+	body = get()
+	require.Contains(t, body, `"namesFailed":true`)
+	require.Contains(t, body, `"sourceId":"shop"`)
+	require.NotContains(t, body, "伪造")
+	require.Len(t, store.quotes, 4)
 }
 
 type procurementSettingsStub struct {

@@ -21,6 +21,7 @@
 
     <ProcurementTrend v-if="loaded || error" class="card px-5 py-4" :product="product" :observed-at="observedAt" :interval-minutes="intervalMinutes" />
     <div v-if="historyFailed" role="alert" class="text-sm text-amber-700 dark:text-amber-300">{{ t('procurement.saveHistoryFailed') }}</div>
+    <div v-if="namesFailed" role="alert" class="text-sm text-amber-700 dark:text-amber-300">{{ t('procurement.namesFailed') }}</div>
 
     <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
       <div class="flex items-center gap-3 tabular-nums" aria-live="polite">
@@ -51,7 +52,7 @@
     <div v-else-if="merchants.length" class="merchant-grid">
       <article v-for="shop in merchants" :key="shop.id" class="card min-w-0 px-4 py-3.5 transition-[opacity,filter]"
         :class="blocked.has(shop.id) ? 'grayscale opacity-50 hover:opacity-75' : 'hover:border-primary-300 dark:hover:border-primary-700'">
-        <header class="flex h-7 items-center gap-1.5">
+        <header class="flex min-h-7 items-center gap-1.5">
           <button type="button" class="shop-action -ml-1 hover:text-amber-500" :aria-pressed="favorites.has(shop.id)"
             :class="favorites.has(shop.id) ? 'text-amber-500' : 'text-gray-400'"
             :aria-label="t(favorites.has(shop.id) ? 'procurement.unfavorite' : 'procurement.favorite', { name: shop.name })"
@@ -59,7 +60,8 @@
             @click="toggleShopFlag(favorites, shop.id)">
             <Icon name="star" :class="{ 'fill-current': favorites.has(shop.id) }" />
           </button>
-          <h3 class="min-w-0 flex-1 truncate text-sm font-semibold text-gray-900 dark:text-gray-100" :title="shop.name">
+          <h3 class="min-w-0 flex-1 text-sm font-semibold text-gray-900 dark:text-gray-100" :title="shop.name"
+            :class="shop.name !== shop.currentName || shop.previousNames.length ? 'break-words' : 'truncate'">
             <a v-if="shop.url" :href="shop.url" target="_blank" rel="noopener noreferrer" class="hover:text-primary-600">
               {{ shop.name }} <Icon name="externalLink" size="xs" class="inline text-gray-400" />
             </a>
@@ -78,6 +80,14 @@
             <Icon name="ban" size="sm" :stroke-width="blocked.has(shop.id) ? 2.5 : 1.7" />
           </button>
         </header>
+        <p v-if="shop.name !== shop.currentName" class="mt-1 break-words text-xs leading-5 text-gray-700 dark:text-gray-200">
+          <span class="mr-1.5 text-gray-500 dark:text-gray-400">{{ t('procurement.currentName') }}</span>{{ shop.currentName }}
+        </p>
+        <p v-if="shop.previousNames.length" class="mt-1 flex flex-wrap gap-x-1.5 gap-y-1 text-xs leading-5">
+          <span class="text-gray-500 dark:text-gray-400">{{ t('procurement.previousNames') }}</span>
+          <span v-for="name in shop.previousNames" :key="name"
+            class="min-w-0 break-words rounded bg-gray-100 px-1.5 text-gray-700 dark:bg-dark-700 dark:text-gray-200">{{ name }}</span>
+        </p>
         <RouterLink v-if="summary.has(shop.id)" class="mt-1 block text-xs text-primary-600 hover:underline dark:text-primary-400"
           :to="{path:'/admin/procurement',query:{view:'orders',merchant:summary.get(shop.id)?.id}}">
           已购 {{ summary.get(shop.id)?.paid }} · {{ product === 'chatgpt-plus' ? '已启用' : '已消耗' }} {{ summary.get(shop.id)?.used }}
@@ -149,7 +159,7 @@
 import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useStorage } from '@vueuse/core'
-import { workspaceAPI, type ProcurementOffer, type ProcurementProduct } from '@/api/workspace'
+import { workspaceAPI, type MerchantNameHistory, type ProcurementOffer, type ProcurementProduct } from '@/api/workspace'
 import Icon from '@/components/icons/Icon.vue'
 import { availability, formatQuote, groupMerchants } from './procurement'
 import { sourceCounts } from './merchantQuality'
@@ -182,12 +192,14 @@ const blocked = useStorage('procurement.' + props.product + '.blocked', new Set(
   'ldxp-av20r3ge' // bend AI
 ]))
 const offers = shallowRef<ProcurementOffer[]>([])
+const merchantNames = shallowRef(new Map<string, MerchantNameHistory>())
 const total = ref(0)
 const nextOffset = ref(0)
 const requestedOffset = ref(0)
 const generatedAt = ref('')
 const observedAt = ref('')
 const historyFailed = ref(false)
+const namesFailed = ref(false)
 const history = shallowRef<{ shop: string; offer: ProcurementOffer } | null>(null)
 let loadedThrough = 0
 const loading = ref(false)
@@ -196,7 +208,7 @@ const loaded = ref(false)
 const degraded = ref(false)
 const error = ref('')
 const expanded = ref(new Set<string>())
-const merchants = computed(() => groupMerchants(offers.value, search.value))
+const merchants = computed(() => groupMerchants(offers.value, search.value, merchantNames.value))
 const hasMore = computed(() => nextOffset.value > 0 && nextOffset.value <= 300 && nextOffset.value < total.value)
 
 function resetFilters() {
@@ -242,9 +254,11 @@ async function load(offset: number, manual = false) {
   requestedOffset.value = offset
   try {
     const byId = new Map((offset ? offers.value : []).map(offer => [offer.id, offer]))
+    const names = new Map(offset ? merchantNames.value : undefined)
     const lastOffset = offset || Math.max(0, loadedThrough)
     let stale = offset > 0 && degraded.value
     let missed = offset > 0 && historyFailed.value
+    let missingNames = offset > 0 && namesFailed.value
     let timestamp = observedAt.value
     let latest = generatedAt.value
     let count = total.value
@@ -253,6 +267,8 @@ async function load(offset: number, manual = false) {
     do {
       const page = await workspaceAPI.offers(props.product, current, manual)
       for (const offer of page.offers) byId.set(offer.id, offer)
+      for (const [id, history] of Object.entries(page.merchantNames ?? {})) names.set(id, history)
+      missingNames ||= !!page.namesFailed
       count = page.total
       if (!current) {
         intervalMinutes.value = page.intervalMinutes
@@ -267,12 +283,14 @@ async function load(offset: number, manual = false) {
     } while (true)
     loadedThrough = current
     offers.value = [...byId.values()]
+    merchantNames.value = names
     total.value = count
     nextOffset.value = next
     generatedAt.value = latest
     observedAt.value = timestamp
     degraded.value = stale
     historyFailed.value = missed
+    namesFailed.value = missingNames
     loaded.value = true
   } catch (cause) {
     error.value = (cause as { status?: number }).status === 429 ? 'procurement.limited' : 'procurement.failed'

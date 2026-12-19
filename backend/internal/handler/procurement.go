@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -59,6 +60,14 @@ type procurementPage struct {
 	Total           int                `json:"total"`
 	GeneratedAt     string             `json:"generatedAt"`
 	Degraded        bool               `json:"degraded"`
+}
+
+// Keep local history out of the upstream decoder and the shared page cache.
+// Another product or page may have recorded a new name since this page loaded.
+type procurementOffersResponse struct {
+	procurementPage
+	MerchantNames map[string]service.MerchantNameHistory `json:"merchantNames,omitempty"`
+	NamesFailed   bool                                   `json:"namesFailed,omitempty"`
 }
 
 type procurementFeed struct {
@@ -157,8 +166,23 @@ func (h *WorkspaceHandler) ProcurementOffers(c *gin.Context) {
 	case err != nil:
 		response.Error(c, http.StatusBadGateway, "Unable to load PriceAI offers")
 	default:
-		result := *page
+		result := procurementOffersResponse{procurementPage: *page}
 		result.IntervalMinutes = int(h.offers.minutes.Load())
+		ids := make([]string, 0, len(page.Offers))
+		for _, offer := range page.Offers {
+			if offer.SourceID != "" {
+				ids = append(ids, offer.SourceID)
+			}
+		}
+		if len(ids) > 0 && h.offers.history != nil {
+			ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+			defer cancel()
+			result.MerchantNames, err = h.offers.history.MerchantNames(ctx, ids)
+			if err != nil {
+				result.NamesFailed = true
+				log.Printf("[Procurement] merchant names: %v", err)
+			}
+		}
 		response.Success(c, result)
 	}
 }
@@ -224,12 +248,16 @@ func (f *procurementFeed) record(ctx context.Context, product string, offset int
 	}
 	quotes := make([]service.PriceQuote, 0, len(page.Offers))
 	for _, o := range page.Offers {
-		if o.URL == "" {
-			continue
-		}
+		// SourceName can be the operator's login or phone number. Only
+		// associate public store names with stable, non-fallback IDs.
 		merchant := o.SourceID
+		storeName := strings.TrimSpace(o.SourceStoreName)
 		if merchant == "" {
 			merchant = o.URL
+			storeName = ""
+		}
+		if o.URL == "" && storeName == "" {
+			continue
 		}
 		if o.StockCount != nil && *o.StockCount < 0 {
 			o.StockCount = nil
@@ -239,7 +267,7 @@ func (f *procurementFeed) record(ctx context.Context, product string, offset int
 		if o.MinOrderQuantity != nil && o.StockCount != nil && *o.StockCount < *o.MinOrderQuantity {
 			available = false
 		}
-		quotes = append(quotes, service.PriceQuote{URL: o.URL, Merchant: merchant, Price: o.Price,
+		quotes = append(quotes, service.PriceQuote{URL: o.URL, Merchant: merchant, StoreName: storeName, Price: o.Price,
 			Currency: o.Currency, Stock: o.StockCount, Available: available})
 	}
 	if len(quotes) == 0 {
@@ -379,6 +407,9 @@ func (f *procurementFeed) fetch(ctx context.Context, endpoint string) (*procurem
 	}
 	if page.Offers == nil || len(page.Offers) > procurementPageSize || page.Total < 0 {
 		return nil, errors.New("invalid PriceAI page")
+	}
+	for i := range page.Offers {
+		page.Offers[i].SourceID = strings.TrimSpace(page.Offers[i].SourceID)
 	}
 	return &page, nil
 }

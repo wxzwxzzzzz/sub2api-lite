@@ -1,4 +1,4 @@
-import type { ProcurementOffer } from '@/api/workspace'
+import type { MerchantNameHistory, ProcurementOffer } from '@/api/workspace'
 import { nameMatcher } from '@/utils/nameSearch'
 import { sanitizeUrl } from '@/utils/url'
 
@@ -22,28 +22,36 @@ function compareOffers(a: ProcurementOffer, b: ProcurementOffer) {
 interface Merchant {
   id: string
   name: string
+  currentName: string
+  previousNames: string[]
   url: string
   offers: ProcurementOffer[]
 }
 
-export function groupMerchants(offers: ProcurementOffer[], search = '') {
+export function groupMerchants(offers: ProcurementOffer[], search = '', names?: ReadonlyMap<string, MerchantNameHistory>) {
   const matches = nameMatcher(search)
   const groups = new Map<string, Merchant>()
   for (const offer of offers) {
-    const name = offer.sourceStoreName.trim() || offer.sourceName.trim() || offer.sourceId
-    if (!matches(name)) continue
-
     // Titles and display names can be identical across independent shops.
     const id = offer.sourceId || 'offer:' + offer.id
     let merchant = groups.get(id)
     if (!merchant) {
-      merchant = { id, name, url: sanitizeUrl(offer.shopUrl), offers: [] }
+      const history = names?.get(offer.sourceId)
+      const displayed = offer.sourceStoreName.trim()
+      // A cached listing can predate the most recent observation on another page.
+      const currentName = displayed && !history?.names.includes(displayed)
+        ? displayed
+        : history?.current || offer.sourceName.trim() || offer.sourceId
+      const name = history?.names[0] || currentName
+      const previousNames = history?.names.filter(n => n !== name && n !== currentName) ?? []
+      merchant = { id, name, currentName, previousNames, url: sanitizeUrl(offer.shopUrl), offers: [] }
       groups.set(id, merchant)
     }
-    merchant.offers.push({ ...offer, url: sanitizeUrl(offer.url) })
+    merchant.offers.push({ ...offer, sourceStoreName: merchant.currentName, url: sanitizeUrl(offer.url) })
   }
-  for (const merchant of groups.values()) merchant.offers.sort(compareOffers)
-  return [...groups.values()].sort((a, b) => compareOffers(a.offers[0], b.offers[0]))
+  const visible = [...groups.values()].filter(shop => matches(shop.name, shop.currentName, ...shop.previousNames))
+  for (const merchant of visible) merchant.offers.sort(compareOffers)
+  return visible.sort((a, b) => compareOffers(a.offers[0], b.offers[0]))
 }
 
 const quoteFormat = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 3 })

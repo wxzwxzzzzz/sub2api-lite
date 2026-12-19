@@ -47,10 +47,17 @@ export interface PricePoint {
   available: boolean
 }
 
+export interface MerchantNameHistory {
+  names: string[]
+  current: string
+}
+
 interface ProcurementPage {
   intervalMinutes: number
   observedAt: string
   historyFailed?: boolean
+  merchantNames?: Record<string, MerchantNameHistory>
+  namesFailed?: boolean
   offers: ProcurementOffer[]
   total: number
   generatedAt: string

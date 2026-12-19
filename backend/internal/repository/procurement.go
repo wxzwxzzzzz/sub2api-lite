@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/lib/pq"
 )
 
 func (r *personalRepository) ProcurementInterval(ctx context.Context) (int, error) {
@@ -26,12 +27,46 @@ func (r *personalRepository) RecordQuotes(ctx context.Context, product string, o
 	if err != nil {
 		return err
 	}
-	_, err = r.db.ExecContext(ctx, `INSERT INTO procurement_prices
+	_, err = r.db.ExecContext(ctx, `WITH quotes AS (
+        SELECT * FROM jsonb_to_recordset($5::jsonb) AS q(url text, merchant text, store_name text,
+            price numeric, currency text, stock integer, available boolean)
+    ), names AS (
+        INSERT INTO procurement_merchant_names (source_id, name, first_seen_at, last_seen_at)
+        SELECT DISTINCT merchant, store_name, $3::timestamptz, $3 FROM quotes
+        WHERE store_name <> '' AND merchant <> '' AND merchant <> store_name
+            AND octet_length(merchant) + octet_length(store_name) <= 2048
+        ORDER BY merchant, store_name
+        ON CONFLICT (source_id, name) DO UPDATE SET
+            first_seen_at = least(procurement_merchant_names.first_seen_at, excluded.first_seen_at),
+            last_seen_at = greatest(procurement_merchant_names.last_seen_at, excluded.last_seen_at)
+    )
+    INSERT INTO procurement_prices
         (product, page_offset, recorded_at, interval_minutes, url, merchant, price, currency, stock, available)
         SELECT $1, $2, $3, $4, url, merchant, price, currency, stock, available
-        FROM jsonb_to_recordset($5::jsonb) AS q(url text, merchant text, price numeric, currency text, stock integer, available boolean)
+        FROM quotes WHERE url <> ''
         ON CONFLICT DO NOTHING`, product, offset, at, minutes, string(data))
 	return err
+}
+
+func (r *personalRepository) MerchantNames(ctx context.Context, sourceIDs []string) (map[string]service.MerchantNameHistory, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT source_id,
+        array_agg(name ORDER BY first_seen_at, name),
+        (array_agg(name ORDER BY last_seen_at DESC, name))[1]
+        FROM procurement_merchant_names WHERE source_id = ANY($1) GROUP BY source_id`, pq.Array(sourceIDs))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	names := make(map[string]service.MerchantNameHistory)
+	for rows.Next() {
+		var id string
+		var history service.MerchantNameHistory
+		if err := rows.Scan(&id, pq.Array(&history.Names), &history.Current); err != nil {
+			return nil, err
+		}
+		names[id] = history
+	}
+	return names, rows.Err()
 }
 
 func (r *personalRepository) PriceHistory(ctx context.Context, product, url string, since, until time.Time) ([]service.PricePoint, error) {

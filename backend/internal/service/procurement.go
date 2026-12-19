@@ -9,13 +9,22 @@ type ProcurementPrices interface {
 	ProcurementInterval(ctx context.Context) (int, error)
 	SetProcurementInterval(ctx context.Context, minutes int) error
 	RecordQuotes(ctx context.Context, product string, offset int, at time.Time, minutes int, quotes []PriceQuote) error
+	MerchantNames(ctx context.Context, sourceIDs []string) (map[string]MerchantNameHistory, error)
 	PriceHistory(ctx context.Context, product, url string, since, until time.Time) ([]PricePoint, error)
 	MarketHistory(ctx context.Context, product string, since, until time.Time) ([]MarketPoint, error)
+}
+
+// Names are distinct and ordered by first observation. A shop may reuse
+// an earlier name, so the last element need not be the current one.
+type MerchantNameHistory struct {
+	Names   []string `json:"names"`
+	Current string   `json:"current"`
 }
 
 type PriceQuote struct {
 	URL       string   `json:"url"`
 	Merchant  string   `json:"merchant"`
+	StoreName string   `json:"store_name,omitempty"`
 	Price     *float64 `json:"price"`
 	Currency  string   `json:"currency"`
 	Stock     *int     `json:"stock"`
