@@ -14,9 +14,9 @@ describe('自动登录选择与归类', () => {
     expect(inventoryStatus(stock, { ...job, status: 'paused' })).toBe('waiting')
     expect(inventoryStatus(stock, { ...job, status: 'waiting', unit_id: 0 })).toBe('waiting')
   })
-  it('跳过已登录、正在处理和明确封禁或二验的账号', () => {
+  it('跳过已登录、正在处理和明确封禁的账号', () => {
     expect(inventoryCanLogin(stock, { ...owner, status: 'active' }, job)).toBe(false)
-    for (const reason of ['account_deleted', 'account_deactivated', 'phone_verification_required', 'email_verification_required']) {
+    for (const reason of ['account_deleted', 'account_deactivated']) {
       expect(inventoryCanLogin(stock, owner, { ...job, reason })).toBe(false)
     }
     for (const status of ['login', 'checking', 'renew', 'verify']) {
@@ -34,5 +34,17 @@ describe('自动登录选择与归类', () => {
     expect(inventoryStatus(stock, { ...job, reason: 'account_deactivated' })).toBe('banned')
     expect(inventoryStatus(stock, { ...job, reason: 'email_verification_required' })).toBe('verification')
     expect(inventoryStatus(stock, { ...job, status: 'done', reason: 'account_deactivated' })).toBe('linked')
+  })
+  it('二验允许主动登录，失败后继续保留二验归类', () => {
+    for (const reason of ['phone_verification_required', 'email_verification_required']) {
+      const held = { ...job, reason: 'network', verification_reason: reason }
+      expect(inventoryCanLogin(stock, owner, held)).toBe(true)
+      expect(inventoryStatus(stock, held)).toBe('verification')
+      expect(inventoryStatus(stock, { ...held, status: 'checking', phase: 'login_manual' })).toBe('processing')
+      expect(inventoryCanLogin(stock, owner, { ...held, status: 'checking' })).toBe(false)
+      expect(inventoryCanLogin({ ...stock, account_id: null, state: 'reserved' }, undefined, held)).toBe(true)
+    }
+    expect(inventoryCanLogin(stock, owner, { ...job, reason: 'account_deactivated' })).toBe(false)
+    expect(inventoryCanLogin(stock, { ...owner, removed_at: '2026-12-19T00:00:00Z' }, job)).toBe(false)
   })
 })

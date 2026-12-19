@@ -66,6 +66,7 @@ export interface Cash {
   occurred_at: string
 }
 export interface Job {
+  verification_reason?: string
   phase?: string
   batch_id?: string | null
   retry_at?: string | null
@@ -115,6 +116,7 @@ export interface Owner {
   created_at: string
 }
 export interface Books {
+  account_login_material?: Record<number, boolean>
   delivery_units?: Record<number, boolean>
   source_history?: Record<number, { degraded_at?: string; removed_at?: string; upstream_at?: string }>
   phone_attribution?: Record<number, {

@@ -65,6 +65,8 @@ func (r *personalRepository) BookCommand(ctx context.Context, request, op string
 	switch op {
 	case "login":
 		err = r.db.QueryRowContext(ctx, "SELECT lite_queue_inventory_login($1,$2)", request, string(data)).Scan(&id)
+	case "relogin":
+		err = r.db.QueryRowContext(ctx, "SELECT lite_queue_account_login($1,$2)", request, string(data)).Scan(&id)
 	case "login_material":
 		err = r.db.QueryRowContext(ctx, "SELECT lite_inventory_login_material($1,$2)", request, string(data)).Scan(&id)
 	case "record_purchase":

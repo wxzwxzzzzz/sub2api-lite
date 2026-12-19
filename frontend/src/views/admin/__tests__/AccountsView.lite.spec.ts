@@ -7,6 +7,7 @@ import AccountCard from '@/components/account/AccountCard.vue'
 import AccountTableFilters from '@/components/admin/account/AccountTableFilters.vue'
 import AccountBulkActionsBar from '@/components/admin/account/AccountBulkActionsBar.vue'
 import BulkEditAccountModal from '@/components/account/BulkEditAccountModal.vue'
+import AccountLoginDialog from '@/components/account/AccountLoginDialog.vue'
 
 const audioApi = vi.hoisted(() => ({ liveConcurrency: vi.fn(), overview: vi.fn(), overviewWithAccessStock: vi.fn(), check: vi.fn(), refreshSettings: vi.fn(), saveRefreshSettings: vi.fn() }))
 vi.mock('@/api/admin/accountAudio', () => ({ accountAudio: audioApi }))
@@ -95,6 +96,7 @@ function mountView() {
         BaseDialog: { props: ['show'], template: '<section v-if="show" data-test="detail"><slot /></section>' },
         ImportDataModal: true,
         ReAuthAccountModal: true,
+        AccountLoginDialog: true,
         AccountTestModal: AccountTestModalStub,
         AccountStatsModal: AccountStatsModalStub,
         TempUnschedStatusModal: true,
@@ -280,7 +282,7 @@ describe('Lite account cards', () => {
       expect(stats.map(el => el.text())).toEqual(['今日 12 次', '1.3M Token', '$3.40'])
       expect(stats[1].attributes('title')).toBe('1,250,321 Token')
       const actions = view.get('[data-testid="card-actions"]')
-      expect(actions.findAll('button').slice(0, 5).map(b => b.text())).toEqual(['详情', '刷新', '测试', '重授权', '统计'])
+      expect(actions.findAll('button').slice(0, 5).map(b => b.text())).toEqual(['详情', '刷新', '测试', '重新登录', '统计'])
       expect(actions.find('[title="common.more"]').exists()).toBe(false)
       expect(view.getComponent(AccountCard).text()).not.toContain('admin.accounts.columns.priority')
     }
@@ -491,6 +493,29 @@ describe('Lite account cards', () => {
       expect(view.find('[data-testid="audio-batch"]').exists()).toBe(false)
       expect(view.find('[data-test="manual-refresh"]').exists()).toBe(false)
     }
+  })
+
+  it('lets first-login verification stock reopen automatic login while banned stock stays blocked', async () => {
+    listAccounts.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 0 })
+    const stock = {
+      id: 91, order_id: 8, job_id: 11, name: '首次登录二验', email: 'new@example.invalid',
+      category: 'verification', snapshot: { confirmed_at: '2026-12-19T00:00:00Z', source: 'login', reason: 'email_verification_required' },
+      shop: '测试', paid_at: null, cost: 100, phone_cost: 0, total_cost: 100, currency: 'CNY'
+    }
+    audioApi.overviewWithAccessStock.mockResolvedValue({ rows: {}, access_stock: [stock, { ...stock, id: 92, category: 'deleted' }] })
+    const view = mountView()
+    await flushPromises()
+    await view.get('[data-testid="category-verification"]').trigger('click')
+    await flushPromises()
+    await view.get('[data-testid="stock-login"]').trigger('click')
+    const dialog = view.getComponent(AccountLoginDialog)
+    expect(dialog.props()).toMatchObject({ account: { id: 0, name: stock.name }, unit: 91 })
+    dialog.vm.$emit('close')
+    await flushPromises()
+    await view.get('[data-testid="category-deleted"]').trigger('click')
+    await flushPromises()
+    expect(view.find('[data-testid="access-stock"]').exists()).toBe(true)
+    expect(view.find('[data-testid="stock-login"]').exists()).toBe(false)
   })
 
   it('offers quota and diagnostic sorts and keeps the selected order across tabs', async () => {

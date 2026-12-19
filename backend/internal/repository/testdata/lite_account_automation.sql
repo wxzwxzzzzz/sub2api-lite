@@ -2,7 +2,7 @@
 BEGIN;
 DO $$
 DECLARE
- oid bigint; uid bigint; fresh bigint; aid bigint; jid bigint; request uuid; k record;
+ oid bigint; uid bigint; fresh bigint; aid bigint; jid bigint; request uuid; k record; i integer;
 BEGIN
  ASSERT (SELECT pause_on_degraded AND auto_relogin_enabled FROM account_automation_config WHERE id=1);
  oid:=lite_record_purchase(gen_random_uuid(),jsonb_build_object(
@@ -35,10 +35,18 @@ BEGIN
  ASSERT k.job_id=jid AND k.account_id=aid;
  ASSERT lite_fail_login(jid,k.attempt,'email_verification_required',k.trace,k.version,0);
  ASSERT EXISTS(SELECT FROM lite_current_access WHERE account_id=aid AND category='verification');
- ASSERT lite_queue_inventory_login(gen_random_uuid(),jsonb_build_object('unit_ids',jsonb_build_array(uid,fresh)))=1;
- SELECT * INTO STRICT k FROM lite_claim_login();
- ASSERT k.source_id=fresh AND k.account_id=0;
- ASSERT (SELECT NOT automatic FROM lite_authorizations WHERE id=k.job_id);
+ ASSERT lite_queue_inventory_login(gen_random_uuid(),jsonb_build_object('unit_ids',jsonb_build_array(uid,fresh)))=2;
+ FOR i IN 1..2 LOOP
+   SELECT * INTO STRICT k FROM lite_claim_login();
+   ASSERT (SELECT NOT automatic FROM lite_authorizations WHERE id=k.job_id);
+   IF k.account_id=aid THEN
+     ASSERT k.source_id=uid;
+     ASSERT EXISTS(SELECT FROM lite_current_access WHERE account_id=aid AND category='verification');
+     ASSERT lite_fail_login(k.job_id,k.attempt,'email_verification_required',k.trace,k.version,0);
+   ELSE
+     ASSERT k.source_id=fresh AND k.account_id=0;
+   END IF;
+ END LOOP;
  RAISE NOTICE 'Automatic pause defaults, recovery toggle, queued retries, manual login and verification classification passed';
 END $$;
 ROLLBACK;

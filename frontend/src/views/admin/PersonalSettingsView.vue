@@ -8,7 +8,7 @@
             <input v-model="automation.auto_relogin_enabled" data-testid="auto-relogin-enabled" type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-primary-600" :disabled="savingAutomation" />
             <span>
               <span class="font-medium">{{ zh ? '开启异常自动补登' : 'Enable automatic sign-in recovery' }}</span>
-              <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">{{ zh ? '登录失效或 401 后，后台自动续期，必要时使用库存资料重新登录。已封禁、需二验的账号会自动归类。关闭后停止启动自动补登，已开始的任务会完成，手动批量登录仍可用。' : 'After an expired login or 401, renew credentials and sign in using inventory details when needed. Confirmed bans and verification requests are classified automatically. Disabling stops new automatic recovery tasks. Running tasks finish and manual batch login remains available.' }}</span>
+              <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">{{ zh ? '登录失效或 401 后，后台自动续期，必要时使用已保存资料重新登录。已封禁、需二验的账号会自动归类。关闭后停止启动自动补登，已开始的任务会完成，手动批量登录仍可用。' : 'After an expired login or 401, renew credentials and sign in using saved details when needed. Confirmed bans and verification requests are classified automatically. Disabling stops new automatic recovery tasks. Running tasks finish and manual batch login remains available.' }}</span>
             </span>
           </label>
           <div class="flex justify-end">
@@ -65,7 +65,7 @@
             <span>
               <span class="font-medium">{{ zh ? '开启训练数据共享' : 'Enable training data sharing' }}</span>
               <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">
-                {{ zh ? '开启后，允许上游将对话数据用于模型训练。也许能有效减少降智率，实际效果尚未验证。仅同步并统计已登录的 OpenAI OAuth 主账号。需二验的账号须手动重新登录成功后才会同步。' : 'Allows the provider to use conversation data for training. Any effect on degradation rates is unverified. Only signed-in primary OpenAI OAuth accounts are counted and synced. Accounts requiring verification must be signed in again manually first.' }}
+                {{ zh ? '开启后，允许上游将对话数据用于模型训练。也许能有效减少降智率，实际效果尚未验证。仅同步并统计已登录的 OpenAI OAuth 主账号。需二验的账号须重新登录成功后才会同步。' : 'Allows the provider to use conversation data for training. Any effect on degradation rates is unverified. Only signed-in primary OpenAI OAuth accounts are counted and synced. Accounts requiring verification sync after a successful sign-in.' }}
               </span>
             </span>
           </label>

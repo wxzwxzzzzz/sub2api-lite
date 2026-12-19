@@ -30,10 +30,10 @@ export function inventoryStatus(s: Stock, job?: Job, banned = false) {
   if (s.product === 'phone') return s.state
   if (banned) return 'banned'
   if (job) {
+    if (['checking', 'login', 'renew', 'verify'].includes(job.status)) return 'processing'
     const issue = jobIssue(job)
     if (issue) return issue
     if (job.status === 'failed') return 'failed'
-    if (['checking', 'login', 'renew', 'verify'].includes(job.status)) return 'processing'
     if (job.status === 'paused' || job.status === 'waiting') return 'waiting'
   }
   if (s.state === 'ready' || s.state === 'reserved') return 'waiting'
@@ -48,8 +48,10 @@ export const inventoryLabels: Record<string, string> = {
 }
 
 export function inventoryCanLogin(s: Stock, person?: Owner, job?: Job) {
-  if (s.product !== 'account' || s.void_at || person?.upstream_at || job && jobIssue(job)) return false
+  if (s.product !== 'account' || s.void_at || person?.removed_at || person?.upstream_at) return false
   if (job && ['checking', 'login', 'renew', 'verify'].includes(job.status)) return false
+  const issue = job ? jobIssue(job) : ''
+  if (issue === 'banned') return false
   if (s.account_id) return person?.status === 'error'
   return s.state === 'ready' || s.state === 'reserved'
 }

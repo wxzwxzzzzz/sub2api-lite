@@ -1,5 +1,9 @@
 <template>
+  <AccountLoginDialog v-if="show && account && isOpenAI && account.type === 'oauth' && !manualAuth && !preferManual"
+    :key="account.id" :account="account" @close="handleClose" @manual="manualAuth = true"
+    @complete="handleAutomaticLoginComplete" />
   <BaseDialog
+    v-else
     :show="show"
     :title="t('admin.accounts.reAuthorizeAccount')"
     width="normal"
@@ -207,6 +211,7 @@ import type { Account } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import OAuthAuthorizationFlow from '@/components/account/OAuthAuthorizationFlow.vue'
+import AccountLoginDialog from '@/components/account/AccountLoginDialog.vue'
 
 // Type for exposed OAuthAuthorizationFlow component
 // Note: defineExpose automatically unwraps refs, so we use the unwrapped types
@@ -220,6 +225,7 @@ interface OAuthFlowExposed {
 }
 
 interface Props {
+  preferManual?: boolean
   jobId?: number
   verificationRequired?: boolean
   show: boolean
@@ -227,6 +233,7 @@ interface Props {
 }
 
 const props = defineProps<Props>()
+const manualAuth = ref(false)
 const emit = defineEmits<{
   close: []
   reauthorized: [account: Account]
@@ -329,6 +336,7 @@ const canExchangeCode = computed(() => {
 watch(
   () => props.show,
   (newVal) => {
+    manualAuth.value = false
     if (newVal && props.account) {
       // Initialize addMethod based on current account type (Claude only)
       if (
@@ -366,6 +374,12 @@ const resetState = () => {
 
 const handleClose = () => {
   emit('close')
+}
+
+const handleAutomaticLoginComplete = (account: Account) => {
+  appStore.showSuccess(t('admin.accounts.reAuthorizedSuccess'))
+  emit('reauthorized', account)
+  handleClose()
 }
 
 const handleGenerateUrl = async () => {

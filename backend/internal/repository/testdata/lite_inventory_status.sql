@@ -35,6 +35,8 @@ BEGIN
  ASSERT EXISTS(SELECT FROM lite_current_access WHERE job_id=jid AND category='deleted' AND account_id IS NULL);
  UPDATE lite_authorizations SET reason='phone_verification_required' WHERE id=jid;
  ASSERT EXISTS(SELECT FROM lite_current_access WHERE job_id=jid AND category='verification');
+ -- Close the first synthetic challenge before assigning a different one.
+ UPDATE lite_authorizations SET status='done',reason='verified',phase='login_complete' WHERE id=jid;
  INSERT INTO accounts(name,platform,type,credentials,schedulable) VALUES('Demo','openai','oauth','{}',true) RETURNING id INTO aid;
  INSERT INTO lite_quota_samples(account_id,observed_at,source,five_used,seven_used) VALUES
    (aid,confirmed-interval '2 hours','quota',52,80),(aid,confirmed-interval '1 hour','quota',0,NULL),
@@ -42,7 +44,7 @@ BEGIN
  INSERT INTO lite_activity(occurred_at,scope,step,outcome,reason,job_id)
   VALUES(confirmed,'authorization','login_failed','failed','email_verification_required',jid);
  UPDATE lite_units SET account_id=aid,used_at=now(),reserved_at=NULL WHERE id=uid;
- UPDATE lite_authorizations SET account_id=aid,reason='email_verification_required' WHERE id=jid;
+ UPDATE lite_authorizations SET account_id=aid,status='failed',reason='email_verification_required' WHERE id=jid;
  SELECT snapshot INTO STRICT row_snapshot FROM lite_current_access WHERE account_id=aid AND category='verification';
  ASSERT (row_snapshot->>'confirmed_at')::timestamptz=confirmed;
  ASSERT row_snapshot->>'five_used'='0' AND row_snapshot->>'seven_used'='80';

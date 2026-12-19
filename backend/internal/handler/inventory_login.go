@@ -35,3 +35,22 @@ func (h *WorkspaceHandler) prepareLoginMaterial(data map[string]any) (map[string
 	}
 	return map[string]any{"items": items}, nil
 }
+
+func (h *WorkspaceHandler) prepareAccountLogin(data map[string]any) (map[string]any, error) {
+	// Discard client-supplied sealed data. Only this handler can encrypt material.
+	result := map[string]any{"account_id": data["account_id"]}
+	raw, _ := data["content"].(string)
+	if strings.TrimSpace(raw) == "" {
+		return result, nil
+	}
+	prepared, err := h.prepareLoginMaterial(data)
+	if err != nil {
+		return nil, err
+	}
+	items := prepared["items"].([]map[string]string)
+	if len(items) != 1 {
+		return nil, service.BookError("请只填写当前账号的登录资料")
+	}
+	result["items"] = items
+	return result, nil
+}

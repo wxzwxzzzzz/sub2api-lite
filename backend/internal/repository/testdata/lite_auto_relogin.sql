@@ -65,20 +65,29 @@ BEGIN
  ASSERT (SELECT credentials->>'access_token'='imported-newer' FROM accounts WHERE id=ids[1]);
  ASSERT NOT EXISTS(SELECT FROM lite_current_access WHERE account_id=ids[1]);
  UPDATE accounts SET status='active',error_message='' WHERE id=ids[1];
- -- Select everything directly. Logged-in, banned and verification rows are skipped.
+ -- Select everything directly. An explicit batch includes verification rows.
  PERFORM lite_save_deleted_account(ids[3],'login');
  INSERT INTO lite_authorizations(account_id,status,reason,phase)
    VALUES(ids[4],'failed','phone_verification_required','login_failed');
  DELETE FROM lite_delivery_items WHERE unit_id=u[6];
  UPDATE lite_units SET void_at=now() WHERE id=u[7];
  request:=gen_random_uuid();
- ASSERT lite_queue_inventory_login(request,jsonb_build_object('unit_ids',to_jsonb(u)))=1;
- ASSERT lite_queue_inventory_login(request,jsonb_build_object('unit_ids',to_jsonb(u)))=1;
+ ASSERT lite_queue_inventory_login(request,jsonb_build_object('unit_ids',to_jsonb(u)))=2;
+ ASSERT lite_queue_inventory_login(request,jsonb_build_object('unit_ids',to_jsonb(u)))=2;
  ASSERT (SELECT state='reserved' FROM lite_stock WHERE id=u[5]);
  ASSERT (SELECT status='failed' AND reason='login_credentials_missing' FROM lite_authorizations WHERE unit_id=u[6]);
- SELECT * INTO STRICT k FROM lite_claim_login();
- ASSERT k.source_id=u[5] AND k.account_id=0;
- ASSERT lite_fail_login(k.job_id,k.attempt,'account_deleted',k.trace,k.version,0);
+ FOR i IN 1..2 LOOP
+   SELECT * INTO STRICT k FROM lite_claim_login();
+   IF k.account_id=ids[4] THEN
+     ASSERT k.source_id=u[4];
+     ASSERT EXISTS(SELECT FROM lite_current_access WHERE account_id=ids[4] AND category='verification');
+     ASSERT lite_fail_login(k.job_id,k.attempt,'phone_verification_required',k.trace,k.version,0);
+   ELSE
+     ASSERT k.source_id=u[5] AND k.account_id=0;
+     ASSERT lite_fail_login(k.job_id,k.attempt,'account_deleted',k.trace,k.version,0);
+   END IF;
+ END LOOP;
+ ASSERT NOT EXISTS(SELECT FROM lite_claim_login());
  ASSERT (SELECT state='void' FROM lite_stock WHERE id=u[5]);
  ASSERT EXISTS(SELECT FROM lite_current_access WHERE unit_id=u[5] AND category='deleted');
  -- Email verification is distinct from TOTP and preserves the last quota snapshot.
@@ -91,7 +100,11 @@ BEGIN
  ASSERT lite_fail_login(jid,k.attempt,'email_verification_required',k.trace,k.version,0);
  SELECT snapshot INTO STRICT snap FROM lite_current_access WHERE account_id=ids[1] AND category='verification';
  ASSERT snap->>'reason'='email_verification_required' AND snap->>'five_used'='23' AND snap->>'seven_used'='81';
- ASSERT lite_queue_inventory_login(gen_random_uuid(),jsonb_build_object('unit_ids',jsonb_build_array(u[1])))=0;
+ ASSERT lite_queue_inventory_login(gen_random_uuid(),jsonb_build_object('unit_ids',jsonb_build_array(u[1])))=1;
+ SELECT * INTO STRICT k FROM lite_claim_login();
+ ASSERT k.account_id=ids[1];
+ ASSERT (SELECT snapshot=snap FROM lite_current_access WHERE account_id=ids[1]);
+ ASSERT lite_fail_login(k.job_id,k.attempt,'email_verification_required',k.trace,k.version,0);
  -- A plain 403 or rejected TOTP cannot classify an account as banned.
  UPDATE accounts SET status='error',error_message='HTTP 401 · 上游认证失败，请重新查询额度或重新授权' WHERE id=ids[2];
  SELECT id INTO STRICT jid FROM lite_authorizations WHERE account_id=ids[2] AND status='renew';
@@ -111,7 +124,14 @@ BEGIN
  SELECT snapshot INTO STRICT snap FROM lite_current_access WHERE account_id=ids[2] AND category='deleted';
  ASSERT snap->>'reason'='account_deactivated' AND snap->>'five_used'='53' AND snap->>'seven_used'='67';
  ASSERT (SELECT NOT schedulable AND status='error' FROM accounts WHERE id=ids[2]);
- ASSERT lite_queue_inventory_login(gen_random_uuid(),jsonb_build_object('unit_ids',to_jsonb(u)))=0;
+ ASSERT lite_queue_inventory_login(gen_random_uuid(),jsonb_build_object('unit_ids',to_jsonb(u)))=2;
+ FOR i IN 1..2 LOOP
+   SELECT * INTO STRICT k FROM lite_claim_login();
+   ASSERT k.account_id IN (ids[1],ids[4]);
+   ASSERT lite_fail_login(k.job_id,k.attempt,CASE WHEN k.account_id=ids[1] THEN 'email_verification_required'
+     ELSE 'phone_verification_required' END,k.trace,k.version,0);
+ END LOOP;
+ ASSERT NOT EXISTS(SELECT FROM lite_claim_login());
  -- This fixture was held for phone verification. A subsequent 401 may only
  -- create a new renewal after its successful manual sign-in.
  UPDATE lite_authorizations SET status='done',reason='verified',phase='login_complete'

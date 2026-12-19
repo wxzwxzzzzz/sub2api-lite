@@ -160,7 +160,7 @@
                   <td class="space-x-3 text-right">
                     <button v-if="job?.status === 'checking' && job.phase === 'login_manual'" class="font-semibold" @click="manualJob = job">打开浏览器</button>
                     <button v-if="canLogin(s)" :disabled="busy || startingLogin !== undefined" @click="loginFromStock(s)">
-                      {{ startingLogin === s.id ? '提交中…' : '登录' }}
+                      {{ startingLogin === s.id ? '提交中…' : state === 'verification' ? '重新登录' : '登录' }}
                     </button>
                     <button v-if="s.product === 'phone' && s.state === 'ready'" @click="edit = { action: 'consume', stock: s }">登记消耗</button>
                     <button v-if="books.delivery_units?.[s.id]" @click="viewItem(s.id)">查看卡密</button>
@@ -231,6 +231,9 @@
             <span>{{ names[jobIssue(j) || j.status] }}</span>
             <span v-if="j.reason">{{ names[j.reason] || j.reason }}</span>
             <span>{{ dateTime(j.updated_at) }}</span>
+            <button v-if="owner(j.account_id)?.status === 'error' && !owner(j.account_id)?.upstream_at && !owner(j.account_id)?.removed_at && jobIssue(j) !== 'banned' && !['login','checking','renew','verify'].includes(j.status)"
+              @click="loginUnit = undefined; loginOwner = owner(j.account_id)">重新登录</button>
+            <button v-if="j.status === 'checking' && j.phase === 'login_manual'" @click="manualJob = j">打开浏览器</button>
             <a class="ml-auto text-primary-600 hover:underline" :href="'/operations?job=' + j.id" target="_blank" rel="noopener">日志</a>
           </div>
         </details>
@@ -275,6 +278,10 @@
       </template>
     </BaseDialog>
     <BookAction v-if="edit" :edit="edit" :books="books" @close="edit = undefined" @saved="saved" />
+    <AccountLoginDialog v-if="loginOwner" :key="loginUnit || loginOwner.id" :account="loginOwner" :unit="loginUnit"
+      @close="closeAccountLogin" @complete="accountLoginComplete" @manual="manualAccountLogin" />
+    <ReAuthAccountModal v-if="manualOwner" show prefer-manual :account="manualOwner" :verification-required="manualVerification"
+      @close="manualOwner = undefined" @reauthorized="manualOwner = undefined; load()" />
     <AccountReview v-if="review" :account="review" @close="review = undefined" />
     <LoginHandoff v-if="manualJob" :key="manualJob.id" :job="manualJob.id"
       :name="manualJob.proposed_name || '账号 #' + (manualJob.account_id || manualJob.unit_id)"
@@ -315,6 +322,10 @@ import { purchaseMonth, purchaseSummary } from './checkout'
 import MerchantQuality from './MerchantQuality.vue'
 import AccountReview from '@/components/account/AccountReview.vue'
 import LoginHandoff from '@/components/account/LoginHandoff.vue'
+import AccountLoginDialog from '@/components/account/AccountLoginDialog.vue'
+import ReAuthAccountModal from '@/components/admin/account/ReAuthAccountModal.vue'
+import { adminAPI } from '@/api/admin'
+import type { Account } from '@/types'
 const props = defineProps<{ section: string }>()
 const route = useRoute(),
   router = useRouter(),
@@ -511,6 +522,10 @@ async function saveMaterials() {
   }
 }
 const selected = ref<number[]>([])
+const loginOwner = ref<{ id: number; name: string }>()
+const loginUnit = ref<number>()
+const manualOwner = ref<Account>()
+const manualVerification = ref(false)
 const startingLogin = ref<number>()
 const canLogin = (s: Stock) => inventoryCanLogin(s, owner(s.account_id), jobs.value.byUnit.get(s.id)?.[0])
 const eligible = computed(() => stock.value.map(row => row.item).filter(canLogin))
@@ -526,7 +541,36 @@ function selectVisible(on: boolean) {
   selected.value = on ? selectable.value.map(s => s.id) : []
 }
 function loginFromStock(item: Stock) {
-  return beginLogins([item])
+  const person = owner(item.account_id)
+  loginUnit.value = item.id
+  loginOwner.value = person ?? { id: 0, name: item.suggested_name || item.label || '账号 #' + item.id }
+}
+function closeAccountLogin() {
+  for (const job of manualJobs.value) {
+    if (job.account_id === loginOwner.value?.id || job.unit_id === loginUnit.value) seenManual.add(manualAttempt(job))
+  }
+  loginOwner.value = undefined
+  loginUnit.value = undefined
+  void load()
+}
+function accountLoginComplete() {
+  closeAccountLogin()
+  app.showSuccess('账号重新登录成功')
+}
+async function manualAccountLogin() {
+  if (!loginOwner.value) return
+  const person = loginOwner.value
+  try {
+    const account = await adminAPI.accounts.getById(person.id)
+    const latest = books.value?.jobs.filter(j => j.account_id === person.id)
+      .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id - a.id)[0]
+    manualVerification.value = !!latest && jobIssue(latest) === 'verification'
+    loginOwner.value = undefined
+    loginUnit.value = undefined
+    manualOwner.value = account
+  } catch (e) {
+    app.showError((e as Error).message || '无法读取账号')
+  }
 }
 function startSelected() {
   return beginLogins(selectable.value.filter(s => selected.value.includes(s.id)))
@@ -588,7 +632,7 @@ function handoffEnded() {
   void load()
 }
 watch(manualJobs, jobs => {
-  if (props.section !== 'stock' || document.hidden || manualJob.value || edit.value || materialsOpen.value || delivery.value) return
+  if (props.section !== 'stock' || document.hidden || manualJob.value || loginOwner.value || manualOwner.value || edit.value || materialsOpen.value || delivery.value) return
   const next = jobs.find(j => !seenManual.has(manualAttempt(j)))
   if (next) {
     seenManual.add(manualAttempt(next))

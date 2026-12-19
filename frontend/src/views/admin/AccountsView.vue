@@ -197,6 +197,8 @@
             </div>
             <p class="truncate text-xs text-gray-500">{{ row.email }}</p>
             <AccessSnapshot :snapshot="row.snapshot" />
+            <button v-if="row.category === 'verification'" class="btn btn-secondary text-xs" data-testid="stock-login"
+              @click="stockLogin = row">重新登录</button>
             <div class="flex items-center justify-between gap-2 border-t pt-2 text-xs dark:border-dark-700">
               <a class="truncate text-primary-600 hover:underline" :href="'/admin/auto-login?order=' + row.order_id">{{ row.shop }} · 采购 #{{ row.order_id }}</a>
               <strong class="shrink-0" :title="'购号 ' + money(row.cost, row.currency) + ' ＋ 接码 ' + money(row.phone_cost, row.currency)">合计 {{ money(row.total_cost, row.currency) }}</strong>
@@ -263,6 +265,8 @@
     <EditAccountModal :show="showEdit" :account="edAcc" @close="showEdit = false" @updated="handleAccountUpdated" />
     <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" :verification-required="!!reAuthAcc && overview[reAuthAcc.id]?.category === 'verification'"
       @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
+    <AccountLoginDialog v-if="stockLogin" :key="stockLogin.id" :account="{ id: 0, name: stockLogin.name }" :unit="stockLogin.id"
+      @close="closeStockLogin" @complete="stockLoginComplete" />
     <AccountTestModal :show="showTest" :account="testingAcc" @close="closeTestModal" />
     <AccountStatsModal :show="showStats" :account="statsAcc" @close="closeStatsModal" />
     <ImportDataModal :show="showImportData" @close="showImportData = false" @imported="handleDataImported" />
@@ -300,6 +304,7 @@ import AccessSnapshot from '@/components/account/AccessSnapshot.vue'
 import { money } from '@/api/purchaseBook'
 import RemovedAccounts from '@/components/account/RemovedAccounts.vue'
 import AccountReview from '@/components/account/AccountReview.vue'
+import AccountLoginDialog from '@/components/account/AccountLoginDialog.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
@@ -332,6 +337,7 @@ const appStore = useAppStore()
 
 const compactCards = useStorage('account-cards-compact', false)
 const review = ref<{ id: number; name: string } | null>(null)
+const stockLogin = ref<AccessInventory | null>(null)
 const detailId = ref<number | null>(null)
 const now = ref(Date.now())
 useIntervalFn(() => { now.value = Date.now() }, 15000)
@@ -1076,6 +1082,7 @@ const isAnyModalOpen = computed(() => {
     showTempUnsched.value ||
     showDeleteDialog.value ||
     showReAuth.value ||
+    !!stockLogin.value ||
     showTest.value ||
     showStats.value ||
     showErrorPassthrough.value ||
@@ -1644,6 +1651,12 @@ const handleExportData = async () => {
 const closeTestModal = () => { showTest.value = false; testingAcc.value = null }
 const closeStatsModal = () => { showStats.value = false; statsAcc.value = null }
 const closeReAuthModal = () => { showReAuth.value = false; reAuthAcc.value = null }
+const closeStockLogin = () => { stockLogin.value = null; void refreshOverview(true) }
+const stockLoginComplete = () => {
+  stockLogin.value = null
+  appStore.showSuccess(zh.value ? '账号登录成功' : 'Account signed in')
+  void reload()
+}
 const handleTest = async (a: AccountListItem) => {
   const account = await loadAccountDetails(a)
   if (!account) return

@@ -100,13 +100,13 @@
       <div class="-mx-1 flex flex-wrap items-center justify-between gap-x-0.5" data-testid="card-actions">
         <button class="card-action" :title="zh ? '详情' : 'Details'" @click="snapshot ? emit('review') : emit('details')">{{ zh ? '详情' : 'Details' }}</button>
         <button v-if="overview?.verification && canReauth" class="card-action" data-testid="manual-reauth"
-          :title="zh ? '手动完成验证后才能重新使用此账号' : 'Sign in manually to complete verification'" @click="emit('reauth')">{{ zh ? '重新登录' : 'Sign in again' }}</button>
+          :title="zh ? '自动登录，遇到验证时等待用户操作' : 'Sign in automatically and complete verification when prompted'" @click="emit('reauth')">{{ zh ? '重新登录' : 'Sign in again' }}</button>
         <template v-if="!snapshot && !accessPending">
           <button v-if="canRefresh" class="card-action" data-testid="query-usage"
             :title="zh ? '刷新此账号的额度和 401 状态' : 'Check quota and authorization'" :disabled="usageLoading || refreshing"
             @click="emit('query')">{{ usageLoading ? (zh ? '刷新中' : 'Checking') : (zh ? '刷新' : 'Refresh') }}</button>
           <button class="card-action" :title="t('admin.accounts.testConnection')" @click="emit('test')">{{ zh ? '测试' : 'Test' }}</button>
-          <button v-if="canReauth" class="card-action" :title="t('admin.accounts.reAuthorize')" @click="emit('reauth')">{{ zh ? '重授权' : 'Reauth' }}</button>
+          <button v-if="canReauth" class="card-action" :title="t('admin.accounts.reAuthorize')" @click="emit('reauth')">{{ account.platform === 'openai' && account.type === 'oauth' ? (zh ? '重新登录' : 'Sign in again') : (zh ? '重授权' : 'Reauth') }}</button>
           <button v-if="canDuplicate" class="card-action" :title="t('admin.accounts.duplicateAccount')" @click="emit('duplicate')">{{ zh ? '复制' : 'Copy' }}</button>
           <button v-if="canRecover" class="card-action" :title="t('admin.accounts.recoverState')" @click="emit('recover')">{{ zh ? '恢复' : 'Recover' }}</button>
           <button v-if="canResetQuota" class="card-action" @click="emit('reset-quota')">{{ t('admin.accounts.resetQuota') }}</button>
