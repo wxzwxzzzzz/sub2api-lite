@@ -4,10 +4,10 @@
       <UsageStatsCards v-if="usageStats" :stats="usageStats" :show-account-cost="false" :strike-standard-cost="true" />
 
       <p v-else class="card p-4 text-sm text-gray-500" role="status">
-        {{ statsLoading ? t('common.loading') : t('usage.statsUnavailable') }}
+        {{ chartsLoading ? t('common.loading') : t('usage.statsUnavailable') }}
       </p>
 
-      <TokenTrendCard v-model="range" :points="trendData" :generated-at="generatedAt"
+      <TokenTrendCard v-model="range" v-model:selected-model="selectedModel" :points="trendData" :generated-at="generatedAt"
         :loading="chartsLoading" :failed="chartFailed" :show-account-cost="false" error-key="usage.failedToLoad"
         @change="onTrendChange" @refresh="refreshData" />
 
@@ -38,7 +38,7 @@
           <div v-else class="flex flex-1 flex-wrap items-end gap-4">
             <div class="w-full sm:w-auto sm:min-w-[220px]">
               <label class="input-label">{{ t('usage.model') }}</label>
-              <Select v-model="filters.model" :options="modelOptions" searchable @change="applyFilters" />
+              <Select v-model="filters.model" :options="modelOptions" searchable @change="applyModelFilter" />
             </div>
             <div class="w-full sm:w-auto sm:min-w-[180px]">
               <label class="input-label">{{ t('usage.type') }}</label>
@@ -151,7 +151,7 @@ import Select, { type SelectOption } from '@/components/common/Select.vue'
 import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'
 import UsageTable from '@/components/admin/usage/UsageTable.vue'
 import TokenTrendCard from '@/components/charts/TokenTrendCard.vue'
-import { lastDayRange } from '@/components/charts/modelTokenTrend'
+import { lastDayRange, trendStats } from '@/components/charts/modelTokenTrend'
 import Icon from '@/components/icons/Icon.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
@@ -172,15 +172,20 @@ const { t } = useI18n()
 const appStore = useAppStore()
 
 
-const usageStats = ref<UsageStatsResponse | null>(null)
 const usageLogs = ref<UsageLog[]>([])
 const trendData = shallowRef<TrendDataPoint[]>([])
+const selectedModel = ref<string | null>(null)
+const fallbackStats = shallowRef<UsageStatsResponse | null>(null)
 const generatedAt = ref('')
 
 const loading = ref(false)
 const chartsLoading = ref(false)
 const chartFailed = ref(false)
-const statsLoading = ref(false)
+const usageStats = computed(() => {
+  if (chartsLoading.value) return null
+  if (chartFailed.value) return fallbackStats.value
+  return trendStats(trendData.value, selectedModel.value)
+})
 const exporting = ref(false)
 const errorRows = ref<UserErrorRequest[]>([])
 const errorLoading = ref(false)
@@ -230,7 +235,6 @@ const applyErrorFilters = () => {
 
 let abortController: AbortController | null = null
 let chartReqSeq = 0
-let statsReqSeq = 0
 let errorReqSeq = 0
 
 const range = ref(lastDayRange())
@@ -326,26 +330,11 @@ const loadLogs = async () => {
   }
 }
 
-const loadStats = async () => {
-  const seq = ++statsReqSeq
-  usageStats.value = null
-  statsLoading.value = true
-  try {
-    const stats = await usageAPI.getStats({ ...normalizedFilters.value, summary_only: true })
-    if (seq !== statsReqSeq) return
-    usageStats.value = stats
-  } catch (error) {
-    if (seq !== statsReqSeq) return
-    console.error('Failed to load usage stats:', error)
-  } finally {
-    if (seq === statsReqSeq) statsLoading.value = false
-  }
-}
-
 const loadChartData = async () => {
   const seq = ++chartReqSeq
   chartsLoading.value = true
   chartFailed.value = false
+  fallbackStats.value = null
   try {
     const snapshot = await usageAPI.getDashboardSnapshotV2({
       ...normalizedFilters.value,
@@ -357,6 +346,9 @@ const loadChartData = async () => {
     })
     if (seq !== chartReqSeq) return
     trendData.value = snapshot.trend || []
+    if (selectedModel.value !== null && !trendData.value.some(point => (point.model || '') === selectedModel.value)) {
+      selectedModel.value = null
+    }
     generatedAt.value = snapshot.generated_at
     refreshModelOptions(trendData.value)
   } catch (error) {
@@ -364,6 +356,14 @@ const loadChartData = async () => {
     chartFailed.value = true
     console.error('Failed to load chart data:', error)
     trendData.value = []
+    selectedModel.value = null
+    // A failed chart can still show the filtered totals from the summary endpoint.
+    try {
+      const stats = await usageAPI.getStats({ ...normalizedFilters.value, summary_only: true })
+      if (seq === chartReqSeq) fallbackStats.value = stats
+    } catch (statsError) {
+      if (seq === chartReqSeq) console.error('Failed to load usage stats:', statsError)
+    }
   } finally {
     if (seq === chartReqSeq) chartsLoading.value = false
   }
@@ -382,20 +382,24 @@ const refreshModelOptions = (models: TrendDataPoint[]) => {
 const applyFilters = () => {
   pagination.page = 1
   void loadLogs()
-  void loadStats()
   void loadChartData()
   resetErrorRows()
 }
 
+const applyModelFilter = () => {
+  selectedModel.value = null
+  applyFilters()
+}
+
 const refreshData = () => {
   void loadLogs()
-  void loadStats()
   void loadChartData()
   if (activeTab.value === 'errors') void loadErrors()
 }
 
 const resetFilters = () => {
   range.value = lastDayRange()
+  selectedModel.value = null
   filters.value = {
     request_type: undefined,
     native_compaction_v2: null,
@@ -719,6 +723,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  ++chartReqSeq
   ++errorReqSeq
   abortController?.abort()
   document.removeEventListener('click', handleColumnClickOutside)

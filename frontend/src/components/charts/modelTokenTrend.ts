@@ -1,4 +1,4 @@
-import type { TrendDataPoint } from '@/types'
+import type { TrendDataPoint, UsageStatsResponse } from '@/types'
 
 export interface TrendRange {
   preset?: string | null
@@ -49,9 +49,24 @@ export function trendLabels(props: ModelTrendProps): string[] {
   return [...labels].sort()
 }
 
+export function cacheHitRate(input = 0, read = 0, created = 0) {
+  const prompt = input + read + created
+  return prompt ? read / prompt : 0
+}
+
+export const percent = (value: number) => (value * 100).toFixed(1) + '%'
+
+export function formatTokens(value = 0) {
+  if (value >= 1e9) return (value / 1e9).toFixed(2) + 'B'
+  if (value >= 1e6) return (value / 1e6).toFixed(2) + 'M'
+  if (value >= 1e3) return (value / 1e3).toFixed(2) + 'K'
+  return value.toLocaleString()
+}
+
 export function sumUsage(points: TrendDataPoint[]) {
   let tokens = 0, requests = 0, input = 0, output = 0, read = 0, created = 0
   let cost = 0, actual = 0, account = 0
+  let durationMs = 0, durationCount = 0
   for (const p of points) {
     tokens += p.total_tokens
     requests += p.requests
@@ -62,9 +77,30 @@ export function sumUsage(points: TrendDataPoint[]) {
     cost += p.cost
     actual += p.actual_cost
     account += p.account_cost ?? 0
+    durationMs += p.total_duration_ms ?? 0
+    durationCount += p.duration_count ?? 0
   }
-  const prompt = input + read + created
-  return { tokens, requests, input, output, read, created, cost, actual, account, hitRate: prompt ? read / prompt : 0 }
+  return {
+    tokens, requests, input, output, read, created, cost, actual, account,
+    hitRate: cacheHitRate(input, read, created),
+    averageDurationMs: durationCount ? durationMs / durationCount : 0
+  }
+}
+
+export function trendStats(points: TrendDataPoint[], model: string | null): UsageStatsResponse {
+  const totals = sumUsage(model === null ? points : points.filter(p => (p.model || '') === model))
+  return {
+    total_requests: totals.requests,
+    total_tokens: totals.tokens,
+    total_input_tokens: totals.input,
+    total_output_tokens: totals.output,
+    total_cache_tokens: totals.read + totals.created,
+    total_cache_read_tokens: totals.read,
+    total_cache_creation_tokens: totals.created,
+    total_cost: totals.cost,
+    total_actual_cost: totals.actual,
+    average_duration_ms: totals.averageDurationMs
+  }
 }
 
 const palette = ['#0DAD9C', '#5484F3', '#9465DB', '#E9A33B', '#EB668B', '#37BADD', '#7FA848', '#E27649']

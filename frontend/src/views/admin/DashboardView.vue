@@ -8,14 +8,33 @@
         <button type="button" class="btn btn-secondary" @click="loadDashboardStats">{{ t('common.refresh') }}</button>
       </div>
       <template v-else-if="stats">
-        <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
-          <router-link v-for="item in metrics" :key="item.label" :to="item.to"
+        <div class="grid grid-cols-2 gap-3 xl:grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,1fr))]">
+          <router-link to="/admin/accounts" class="card col-span-2 min-w-0 p-4 transition-colors hover:border-primary-400 xl:col-span-1">
+            <div class="flex items-center justify-between gap-2 text-sm text-gray-500 dark:text-gray-400">
+              {{ zh ? '当前可用 / 全部账号' : 'Available / all accounts' }}
+              <Icon name="users" size="sm" class="text-primary-500" />
+            </div>
+            <div class="my-1 text-2xl font-semibold tabular-nums text-gray-900 dark:text-white">
+              {{ counts ? formatNumber(counts.available) : '—' }} / {{ formatNumber(counts?.[''] ?? stats.total_accounts) }}
+            </div>
+            <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
+              <template v-if="counts">
+                <span v-for="[key, cn, en] in otherCategories" :key="key" class="whitespace-nowrap">
+                  {{ zh ? cn : en }} <b class="tabular-nums">{{ formatNumber(counts[key]) }}</b>
+                </span>
+              </template>
+              <span v-else>{{ accountsLoading ? t('common.loading') : t('admin.dashboard.failedToLoad') }}</span>
+            </div>
+          </router-link>
+          <router-link v-for="item in metrics" :key="item.label" to="/usage"
             class="card min-w-0 p-4 transition-colors hover:border-primary-400">
             <div class="flex items-center justify-between gap-2 text-sm text-gray-500 dark:text-gray-400">
               {{ item.label }}<Icon :name="item.icon" size="sm" class="text-primary-500" />
             </div>
             <div class="my-1 text-2xl font-semibold tabular-nums text-gray-900 dark:text-white">{{ item.value }}</div>
-            <div class="text-xs text-gray-500 dark:text-gray-400">{{ item.hint }}</div>
+            <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
+              <span v-for="hint in item.hints" :key="hint">{{ hint }}</span>
+            </div>
           </router-link>
         </div>
 
@@ -31,17 +50,24 @@ import { ref, shallowRef, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
+import { accountAudio } from '@/api/admin/accountAudio'
+import { categoryCounts, overviewCategories } from '@/utils/accountOverview'
 import type { DashboardStats, TrendDataPoint } from '@/types'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import Icon from '@/components/icons/Icon.vue'
 import TokenTrendCard from '@/components/charts/TokenTrendCard.vue'
-import { lastDayRange } from '@/components/charts/modelTokenTrend'
+import { cacheHitRate, formatTokens, lastDayRange, percent } from '@/components/charts/modelTokenTrend'
 import ApiAccessCard from './ApiAccessCard.vue'
 
 const { t, locale } = useI18n()
+const zh = computed(() => locale.value.startsWith('zh'))
 const appStore = useAppStore()
 const stats = ref<DashboardStats | null>(null)
+const counts = shallowRef<ReturnType<typeof categoryCounts> | null>(null)
+const accountsLoading = ref(false)
+const otherCategories = computed(() => overviewCategories.filter(([key]) =>
+  key && key !== 'available' && counts.value?.[key]))
 const loading = ref(false)
 const chartsLoading = ref(false)
 const chartFailed = ref(false)
@@ -49,18 +75,7 @@ const trendData = shallowRef<TrendDataPoint[]>([])
 const generatedAt = ref('')
 const range = ref(lastDayRange())
 let chartLoadSeq = 0
-
-const formatTokens = (value: number | undefined): string => {
-  if (value === undefined || value === null) return '0'
-  if (value >= 1_000_000_000) {
-    return `${(value / 1_000_000_000).toFixed(2)}B`
-  } else if (value >= 1_000_000) {
-    return `${(value / 1_000_000).toFixed(2)}M`
-  } else if (value >= 1_000) {
-    return `${(value / 1_000).toFixed(2)}K`
-  }
-  return value.toLocaleString()
-}
+let accountLoadSeq = 0
 
 const toFiniteNumber = (value: unknown): number => {
   const numberValue = Number(value)
@@ -93,21 +108,34 @@ const formatDuration = (ms: number): string => {
 const metrics = computed(() => {
   const s = stats.value
   if (!s) return []
-  const zh = locale.value.startsWith('zh')
+  const today = zh.value ? '今日 ' : 'Today '
   return [
-    { label: zh ? '正常账号 / 全部' : 'Healthy / total', icon: 'users', to: '/admin/accounts',
-      value: formatNumber(s.normal_accounts) + ' / ' + formatNumber(s.total_accounts),
-      hint: zh ? '异常 ' + s.error_accounts + ' · 限流 ' + s.ratelimit_accounts : s.error_accounts + ' errors · ' + s.ratelimit_accounts + ' limited' },
-    { label: t('admin.dashboard.todayRequests'), icon: 'chart', to: '/usage', value: formatNumber(s.today_requests),
-      hint: (zh ? '累计 ' : 'Total ') + formatNumber(s.total_requests) },
-    { label: zh ? '今日 Token' : 'Tokens today', icon: 'bolt', to: '/usage', value: formatTokens(s.today_tokens),
-      hint: (zh ? '累计 ' : 'Total ') + formatTokens(s.total_tokens) },
-    { label: zh ? '今日账号成本' : 'Account cost today', icon: 'clock', to: '/usage', value: '$' + formatCost(s.today_account_cost),
-      hint: (zh ? '平均耗时 ' : 'Avg. duration ') + formatDuration(s.average_duration_ms) }
+    { label: zh.value ? '累计请求' : 'Total requests', icon: 'chart', value: formatNumber(s.total_requests),
+      hints: [today + formatNumber(s.today_requests), t('usage.avgDuration') + ' ' + formatDuration(s.average_duration_ms)] },
+    { label: t('dashboard.totalTokens'), icon: 'bolt', value: formatTokens(s.total_tokens),
+      hints: [today + formatTokens(s.today_tokens)] },
+    { label: zh.value ? '累计缓存命中率' : 'Overall cache hit rate', icon: 'database',
+      value: percent(cacheHitRate(s.total_input_tokens, s.total_cache_read_tokens, s.total_cache_creation_tokens)),
+      hints: [t('usage.cacheReadTokensLabel') + ' ' + formatTokens(s.total_cache_read_tokens),
+        t('usage.cacheCreationTokensLabel') + ' ' + formatTokens(s.total_cache_creation_tokens)] },
+    { label: zh.value ? '累计账号成本' : 'Total account cost', icon: 'dollar', value: '$' + formatCost(s.total_account_cost),
+      hints: [today + '$' + formatCost(s.today_account_cost)] }
   ] as const
 })
 
-// Load data
+async function loadAccountCounts() {
+  const seq = ++accountLoadSeq
+  accountsLoading.value = true
+  try {
+    const rows = await accountAudio.overview({})
+    if (seq === accountLoadSeq) counts.value = categoryCounts(rows)
+  } catch {
+    if (seq === accountLoadSeq) counts.value = null
+  } finally {
+    if (seq === accountLoadSeq) accountsLoading.value = false
+  }
+}
+
 const loadDashboardSnapshot = async (includeStats: boolean) => {
   const currentSeq = ++chartLoadSeq
   if (includeStats && !stats.value) {
@@ -146,7 +174,10 @@ const loadDashboardSnapshot = async (includeStats: boolean) => {
   }
 }
 
-const loadDashboardStats = () => loadDashboardSnapshot(true)
+const loadDashboardStats = () => {
+  void loadAccountCounts()
+  return loadDashboardSnapshot(true)
+}
 const loadChartData = () => loadDashboardSnapshot(false)
 
 onMounted(loadDashboardStats)

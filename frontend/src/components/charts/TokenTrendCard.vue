@@ -34,7 +34,7 @@
     <div v-else-if="failed" class="flex h-64 items-center justify-center text-sm text-gray-500" role="alert">
       {{ t(errorKey) }}
     </div>
-    <ModelTokenTrend v-else v-bind="range" :points="points" :generated-at="generatedAt"
+    <ModelTokenTrend v-else v-model:selected-model="selectedModel" v-bind="range" :points="points" :generated-at="generatedAt"
       :show-account-cost="showAccountCost" />
   </section>
 </template>
@@ -50,6 +50,7 @@ import type { TrendRange } from './modelTokenTrend'
 
 const { t } = useI18n()
 const range = defineModel<TrendRange>({ required: true })
+const selectedModel = defineModel<string | null>('selectedModel', { default: null })
 withDefaults(defineProps<{
   points: TrendDataPoint[]
   generatedAt: string

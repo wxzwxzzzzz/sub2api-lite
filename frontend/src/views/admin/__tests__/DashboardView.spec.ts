@@ -5,11 +5,14 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { DashboardStats } from '@/types'
 import DashboardView from '../DashboardView.vue'
 
-const { getSnapshotV2, getUserUsageTrend, getUserSpendingRanking } = vi.hoisted(() => ({
+const { overview, getSnapshotV2, getUserUsageTrend, getUserSpendingRanking } = vi.hoisted(() => ({
+  overview: vi.fn(),
   getSnapshotV2: vi.fn(),
   getUserUsageTrend: vi.fn(),
   getUserSpendingRanking: vi.fn()
 }))
+
+vi.mock('@/api/admin/accountAudio', () => ({ accountAudio: { overview } }))
 
 vi.mock('@/api/admin', () => ({
   adminAPI: {
@@ -59,21 +62,21 @@ const createDashboardStats = (): DashboardStats => ({
   stats_stale: false,
   total_api_keys: 0,
   active_api_keys: 0,
-  total_accounts: 0,
-  normal_accounts: 0,
+  total_accounts: 6,
+  normal_accounts: 3,
   error_accounts: 0,
   ratelimit_accounts: 0,
   overload_accounts: 0,
-  total_requests: 0,
-  total_input_tokens: 0,
-  total_output_tokens: 0,
-  total_cache_creation_tokens: 0,
-  total_cache_read_tokens: 0,
-  total_tokens: 0,
+  total_requests: 123,
+  total_input_tokens: 20,
+  total_output_tokens: 90,
+  total_cache_creation_tokens: 10,
+  total_cache_read_tokens: 70,
+  total_tokens: 190,
   total_cost: 0,
   total_actual_cost: 0,
-  total_account_cost: 0,
-  today_requests: 0,
+  total_account_cost: 9.45,
+  today_requests: 4,
   today_input_tokens: 0,
   today_output_tokens: 0,
   today_cache_creation_tokens: 0,
@@ -92,6 +95,14 @@ describe('admin DashboardView', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
 
+    overview.mockReset().mockResolvedValue({
+      1: { category: 'available' },
+      2: { category: 'exhausted_5h', five_full: true, seven_full: true },
+      3: { category: 'exhausted_7d', seven_full: true },
+      4: { category: 'degraded' },
+      5: { category: 'verification' },
+      6: { category: 'deleted' }
+    })
     getSnapshotV2.mockReset()
     getUserUsageTrend.mockReset()
     getUserSpendingRanking.mockReset()
@@ -115,9 +126,34 @@ describe('admin DashboardView', () => {
     await flushPromises()
     expect(getUserUsageTrend).not.toHaveBeenCalled()
     expect(getUserSpendingRanking).not.toHaveBeenCalled()
-    expect(wrapper.findAll('a').map(link => link.attributes('href'))).toEqual(['/admin/accounts', '/usage', '/usage', '/usage'])
+    const cards = wrapper.findAll('a')
+    expect(cards.map(link => link.attributes('href'))).toEqual(['/admin/accounts', '/usage', '/usage', '/usage', '/usage'])
     expect(wrapper.text()).not.toContain('admin.dashboard.totalUsers')
-    expect(wrapper.text()).toContain('正常账号 / 全部')
+    expect(cards[0].text()).toContain('当前可用 / 全部账号')
+    expect(cards[0].text()).toContain('1 / 6')
+    for (const status of ['5h 用尽 1', '7d 用尽 2', '降智 1', '需二验 1', '已封禁 1']) {
+      expect(cards[0].text()).toContain(status)
+    }
+    expect(cards[0].text()).not.toContain('暂停')
+    expect(cards[1].text()).toContain('123')
+    expect(cards[2].text()).toContain('190')
+    expect(cards[3].text()).toContain('70.0%')
+    expect(cards[4].text()).toContain('$9.45')
+
+    const totals = cards.map(card => card.text())
+    wrapper.getComponent({ name: 'ModelTokenTrend' }).vm.$emit('update:selectedModel', 'model-a')
+    await wrapper.findAll('button[aria-pressed]')[1].trigger('click')
+    await flushPromises()
+    expect(overview).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('a').map(card => card.text())).toEqual(totals)
+
+    overview.mockRejectedValueOnce(new Error('unavailable'))
+    await wrapper.get('button[aria-label="common.refresh"]').trigger('click')
+    await flushPromises()
+    expect(overview).toHaveBeenCalledTimes(2)
+    expect(cards[0].text()).toContain('— / 6')
+    expect(cards[3].text()).toContain('70.0%')
+    wrapper.unmount()
   })
 
   it('uses last 24 hours as default dashboard range', async () => {

@@ -5,6 +5,7 @@ import UsageView from '../UsageView.vue'
 import Select, { type SelectOption } from '@/components/common/Select.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import UsageTable from '@/components/admin/usage/UsageTable.vue'
+import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'
 
 const {
   query,
@@ -92,6 +93,10 @@ vi.mock('@/api', () => ({
   },
 }))
 
+vi.mock('vue-chartjs', () => ({
+  Bar: { name: 'Bar', props: ['data', 'options'], template: '<canvas />' },
+}))
+
 const appStoreState = vi.hoisted(() => ({
   cachedPublicSettings: { allow_user_view_error_requests: true } as Record<string, unknown>,
 }))
@@ -110,6 +115,7 @@ vi.mock('vue-i18n', async () => {
   return {
     ...actual,
     useI18n: () => ({
+      locale: { value: 'en' },
       t: (key: string) => messages[key] ?? key,
     }),
   }
@@ -159,11 +165,9 @@ function mountUsageView() {
         Select: true,
         DateRangePicker: true,
         Icon: true,
-        UsageStatsCards: { name: 'UsageStatsCards', props: ['stats'], template: '<div />' },
         UsageTable: { ...chartStub, props: ['columns'] },
         UserErrorRequestsTable: { name: 'UserErrorRequestsTable', props: ['rows', 'total', 'loading', 'visibleColumnKeys'], template: '<div />' },
         EndpointDistributionChart: chartStub,
-        ModelTokenTrend: true,
       },
     },
   })
@@ -203,8 +207,16 @@ describe('user UsageView', () => {
       end_date: '2026-03-08',
       granularity: 'hour',
       trend: [
-        { date: '2026-03-08 00:00', model: 'gpt-5.4', total_tokens: 10 },
-        { date: '2026-03-08 00:00', model: 'gpt-5.4-mini', total_tokens: 20 },
+        {
+          date: '2026-03-08 00:00', model: 'gpt-5.4', requests: 1, total_tokens: 10,
+          input_tokens: 3, output_tokens: 1, cache_read_tokens: 5, cache_creation_tokens: 1,
+          cost: 0.03, actual_cost: 0.02, total_duration_ms: 100, duration_count: 1,
+        },
+        {
+          date: '2026-03-08 00:00', model: 'gpt-5.4-mini', requests: 3, total_tokens: 20,
+          input_tokens: 6, output_tokens: 5, cache_read_tokens: 9, cache_creation_tokens: 0,
+          cost: 0.07, actual_cost: 0.06, total_duration_ms: 500, duration_count: 2,
+        },
       ],
       groups: [],
     })
@@ -213,13 +225,42 @@ describe('user UsageView', () => {
     getAvailable.mockResolvedValue([{ id: 1, name: 'default' }])
   })
 
+  it('shows the same totals, cache hit rate and weighted duration as the selected trend model', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+    const cards = () => wrapper.getComponent(UsageStatsCards)
+    expect(cards().findAll('.card')).toHaveLength(5)
+    expect(cards().props('stats')).toMatchObject({
+      total_requests: 4, total_tokens: 30, total_cache_tokens: 15, average_duration_ms: 200,
+    })
+    expect(cards().text()).toContain('58.3%')
+    expect(cards().text()).toContain('usage.cacheReadTokensLabel 14')
+    expect(cards().text()).toContain('usage.cacheCreationTokensLabel 1')
+
+    await wrapper.get('[aria-label="admin.dashboard.modelDistribution"] button').trigger('click')
+    expect(cards().props('stats')).toMatchObject({
+      total_requests: 3, total_tokens: 20, total_actual_cost: 0.06, average_duration_ms: 250,
+    })
+    expect(cards().text()).toContain('60.0%')
+    expect(wrapper.get('[aria-live="polite"]').text()).toContain('60.0%')
+    expect(getDashboardSnapshotV2).toHaveBeenCalledTimes(1)
+    expect(getStats).not.toHaveBeenCalled()
+
+    await wrapper.get('button[aria-label="admin.dashboard.showAllModels"]').trigger('click')
+    expect(cards().props('stats')?.total_tokens).toBe(30)
+    expect(cards().text()).toContain('58.3%')
+    wrapper.unmount()
+  })
+
   it('invalidates the summary when the model changes and recovers on refresh', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const wrapper = mountUsageView()
     await flushPromises()
     const cards = () => wrapper.findComponent({ name: 'UsageStatsCards' })
     expect(cards().props('stats').total_actual_cost).toBe(0.08)
 
     let rejectStats!: (error: Error) => void
+    getDashboardSnapshotV2.mockRejectedValueOnce(new Error('timeout'))
     getStats.mockReturnValueOnce(new Promise((_, reject) => { rejectStats = reject }))
     const select = wrapper.findAllComponents(Select).find((item) =>
       item.props('options').some((option: SelectOption) => option.label === 'All models')
@@ -228,15 +269,18 @@ describe('user UsageView', () => {
     select.vm.$emit('change', 'gpt-5.4')
     await flushPromises()
     expect(cards().exists()).toBe(false)
+    expect(getStats).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-5.4', summary_only: true }))
 
     rejectStats(new Error('timeout'))
     await flushPromises()
     expect(wrapper.text()).toContain('usage.statsUnavailable')
-    getStats.mockResolvedValueOnce({ total_actual_cost: 0 })
+    getDashboardSnapshotV2.mockResolvedValueOnce({ generated_at: '2026-03-08T00:00:00Z', trend: [] })
     await wrapper.findAll('button').find((button) => button.text() === 'Refresh')!.trigger('click')
     await flushPromises()
     expect(cards().props('stats').total_actual_cost).toBe(0)
+    expect(cards().text()).toContain('0.0%')
     wrapper.unmount()
+    log.mockRestore()
   })
 
   it('only accepts the current error page response and loading state', async () => {
@@ -271,7 +315,7 @@ describe('user UsageView', () => {
     await flushPromises()
     expect(wrapper.findComponent(UsageTable).props('columns').map((column: { key: string }) => column.key)).toContain('latency')
     expect(query).toHaveBeenCalledWith(expect.objectContaining({ period: 'last24h' }), expect.anything())
-    expect(getStats).toHaveBeenCalledWith(expect.objectContaining({ period: 'last24h', summary_only: true }))
+    expect(getStats).not.toHaveBeenCalled()
     expect(getDashboardModels).not.toHaveBeenCalled()
     expect(getDashboardSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({
       period: 'last24h', granularity: 'hour', trend_by_model: true,
@@ -291,20 +335,33 @@ describe('user UsageView', () => {
   it('refreshes only the chart on granularity changes, and all records on date changes', async () => {
     const wrapper = mountUsageView()
     await flushPromises()
+    const cards = () => wrapper.getComponent(UsageStatsCards)
+    await wrapper.get('[aria-label="admin.dashboard.modelDistribution"] button').trigger('click')
     await wrapper.get('button[aria-pressed="false"]').trigger('click')
     await flushPromises()
     expect(getDashboardSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({ granularity: 'day', period: 'last24h' }))
     expect(query).toHaveBeenCalledTimes(1)
-    expect(getStats).toHaveBeenCalledTimes(1)
+    expect(getStats).not.toHaveBeenCalled()
+    expect(cards().text()).toContain('60.0%')
+    getDashboardSnapshotV2.mockResolvedValueOnce({
+      generated_at: '2026-03-08T00:00:00Z',
+      trend: [{
+        date: '2026-03-07', model: 'gpt-5.4', requests: 2, total_tokens: 16, input_tokens: 3,
+        output_tokens: 4, cache_read_tokens: 9, cache_creation_tokens: 0, cost: 1, actual_cost: 0.8,
+      }],
+    })
     wrapper.getComponent(DateRangePicker).vm.$emit('change', { startDate: '2026-03-01', endDate: '2026-03-07', preset: '7days' })
     await flushPromises()
     const dates = { start_date: '2026-03-01', end_date: '2026-03-07', period: undefined }
     expect(query).toHaveBeenLastCalledWith(expect.objectContaining(dates), expect.anything())
-    expect(getStats).toHaveBeenLastCalledWith(expect.objectContaining(dates))
+    expect(getStats).not.toHaveBeenCalled()
     expect(getDashboardSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({ ...dates, granularity: 'day' }))
     expect(wrapper.getComponent({ name: 'ModelTokenTrend' }).props('rolling')).toBe(false)
+    expect(wrapper.find('button[aria-label="admin.dashboard.showAllModels"]').exists()).toBe(false)
+    expect(cards().text()).toContain('75.0%')
     await wrapper.findAll('button').find(button => button.text() === 'Reset')!.trigger('click')
     await flushPromises()
+    expect(cards().text()).toContain('58.3%')
     expect(getDashboardSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({ granularity: 'hour', period: 'last24h' }))
     wrapper.unmount()
   })
@@ -336,6 +393,8 @@ describe('user UsageView', () => {
     const wrapper = mountUsageView()
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toBe('Failed to load')
+    expect(getStats).toHaveBeenCalledWith(expect.objectContaining({ period: 'last24h', summary_only: true }))
+    expect(wrapper.getComponent(UsageStatsCards).props('stats')?.total_requests).toBe(1)
     getDashboardSnapshotV2.mockResolvedValueOnce({ generated_at: '2026-03-08T00:00:00Z' })
     await wrapper.get('button[aria-label="Refresh"]').trigger('click')
     await flushPromises()
@@ -367,7 +426,7 @@ describe('user UsageView', () => {
       expect.objectContaining({ native_compaction_v2: true }),
       expect.anything()
     )
-    expect(getStats).toHaveBeenCalledWith(expect.objectContaining({ native_compaction_v2: true }))
+    expect(getStats).not.toHaveBeenCalled()
     expect(getDashboardSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({ native_compaction_v2: true }))
 
     query.mockClear()
@@ -383,7 +442,7 @@ describe('user UsageView', () => {
       expect.objectContaining({ native_compaction_v2: null }),
       expect.anything()
     )
-    expect(getStats).toHaveBeenCalledWith(expect.objectContaining({ native_compaction_v2: null }))
+    expect(getStats).not.toHaveBeenCalled()
     expect(getDashboardSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({ native_compaction_v2: null }))
   })
 

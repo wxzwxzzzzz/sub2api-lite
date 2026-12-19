@@ -55,7 +55,7 @@ import { useMutationObserver } from '@vueuse/core'
 import { Bar } from 'vue-chartjs'
 import { BarElement, CategoryScale, Chart, LinearScale, Tooltip, type ChartOptions } from 'chart.js'
 import Icon from '@/components/icons/Icon.vue'
-import { groupByModel, sumUsage, trendLabels, type ModelTrendProps } from './modelTokenTrend'
+import { groupByModel, percent, sumUsage, trendLabels, type ModelTrendProps } from './modelTokenTrend'
 
 Chart.register(BarElement, CategoryScale, LinearScale, Tooltip)
 
@@ -63,7 +63,7 @@ const props = withDefaults(defineProps<ModelTrendProps>(), { showAccountCost: tr
 const { t, locale } = useI18n()
 const metrics = ['tokens', 'actual'] as const
 const distribution = ref<typeof metrics[number]>('tokens')
-const selected = ref<string | null>(null)
+const selected = defineModel<string | null>('selectedModel', { default: null })
 const labels = computed(() => trendLabels(props))
 const models = computed(() => groupByModel(props.points))
 const focused = computed(() => models.value.find(model => model.name === selected.value))
@@ -80,7 +80,6 @@ const notation = new Intl.NumberFormat('en', { notation: 'compact', maximumFract
 const compact = (value: number) => notation.format(value)
 const tokenAmount = (value: number) => compact(value) + ' Token'
 const number = (value: number) => value.toLocaleString(locale.value)
-const percent = (value: number) => (value * 100).toFixed(1) + '%'
 const money = (value: number) => '$' + value.toFixed(value > 0 && value < 0.01 ? 4 : 2)
 const modelName = (name: string) => name || t('usage.unknown')
 const costLabel = computed(() => t(props.showAccountCost ? 'admin.dashboard.accountCost' : 'usage.totalCost'))

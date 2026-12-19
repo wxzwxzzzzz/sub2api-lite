@@ -84,6 +84,8 @@ type TrendDataPoint struct {
 	Date                string  `json:"date"`
 	Model               string  `json:"model,omitempty"`
 	AccountCost         float64 `json:"account_cost,omitempty"`
+	TotalDurationMs     int64   `json:"total_duration_ms,omitempty"`
+	DurationCount       int64   `json:"duration_count,omitempty"`
 	Requests            int64   `json:"requests"`
 	InputTokens         int64   `json:"input_tokens"`
 	OutputTokens        int64   `json:"output_tokens"`
