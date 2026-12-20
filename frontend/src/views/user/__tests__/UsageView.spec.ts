@@ -157,7 +157,7 @@ const usageLog = {
   native_compaction_v2: false,
 }
 
-function mountUsageView(today = false) {
+function mountUsageView(today = false, renderTable = false) {
   return mount(UsageView, {
     props: { today },
     global: {
@@ -167,7 +167,7 @@ function mountUsageView(today = false) {
         Select: true,
         DateRangePicker: true,
         Icon: true,
-        UsageTable: { ...chartStub, props: ['columns'] },
+        UsageTable: renderTable ? false : { ...chartStub, props: ['columns'] },
         UserErrorRequestsTable: { name: 'UserErrorRequestsTable', props: ['rows', 'total', 'loading', 'visibleColumnKeys'], template: '<div />' },
         EndpointDistributionChart: chartStub,
       },
@@ -464,6 +464,37 @@ describe('user UsageView', () => {
     )
     expect(getStats).not.toHaveBeenCalled()
     expect(getDashboardSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({ native_compaction_v2: null }))
+  })
+
+  it('excludes first-token wait by default and remembers the display choice without refetching', async () => {
+    const key = 'lite.usage.tpsExcludeFirstToken'
+    const checkbox = '[data-testid="tps-exclude-first-token"]'
+    const output = '[data-testid="output-tps"]'
+    localStorage.removeItem(key)
+    let wrapper = mountUsageView(false, true)
+    try {
+      await flushPromises()
+      expect(wrapper.get<HTMLInputElement>(checkbox).element.checked).toBe(true)
+      expect(wrapper.get(output).text()).toBe('303.3 tok/s')
+      expect(wrapper.get(output).element.previousElementSibling?.getAttribute('title')).toBe('usage.outputTpsExcludingFirstTokenHint')
+      await wrapper.get(checkbox).setValue(false)
+      expect(wrapper.get(output).text()).toBe('292.8 tok/s')
+      expect(wrapper.get(output).element.previousElementSibling?.getAttribute('title')).toBe('usage.outputTpsHint')
+      expect(query).toHaveBeenCalledTimes(1)
+      expect(getDashboardSnapshotV2).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+      wrapper = mountUsageView(false, true)
+      await flushPromises()
+      expect(wrapper.get<HTMLInputElement>(checkbox).element.checked).toBe(false)
+      expect(wrapper.get(output).text()).toBe('292.8 tok/s')
+      await wrapper.get(checkbox).setValue(true)
+      expect(wrapper.get(output).text()).toBe('303.3 tok/s')
+      await wrapper.get('[data-testid="toggle-error-requests"]').trigger('click')
+      expect(wrapper.find(checkbox).exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      localStorage.removeItem(key)
+    }
   })
 
   it('keeps the two request lists without the extra tab, endpoint chart, IP or endpoint columns', async () => {

@@ -404,6 +404,8 @@ export default {
     latencyFirstToken: 'First',
     latencyDuration: 'Total',
     outputTps: 'Output TPS',
+    tpsExcludeFirstToken: 'Exclude TTFT from TPS',
+    outputTpsExcludingFirstTokenHint: 'Output tokens divided by total duration minus time to first token, in tok/s. Uses total duration when first-token timing is unavailable. Output tokens may include reasoning tokens.',
     outputTpsHint: 'Output tokens divided by total duration, including first-token wait, in tok/s. Output tokens may include reasoning tokens.',
     time: 'Time',
     ws: 'WS',

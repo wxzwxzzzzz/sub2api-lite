@@ -28,16 +28,30 @@ describe('formatUsageOutputRate', () => {
   const row = {
     output_tokens: 1000,
     duration_ms: 20_000,
+    first_token_ms: null,
     image_count: 0,
     image_output_tokens: 0,
     billing_mode: 'token',
   }
 
   it.each(['sync', 'stream', 'ws_v2', 'cyber', undefined] as const)(
-    'uses total duration for %s requests', (request_type) => {
+    'uses total duration for %s requests without first-token timing', (request_type) => {
       expect(formatUsageOutputRate({ ...row, request_type })).toBe('50.0 tok/s')
     }
   )
+
+  it('excludes only the first-token wait by default and can include it again', () => {
+    const timed = { ...row, first_token_ms: 7500 }
+    expect(formatUsageOutputRate(timed)).toBe('80.0 tok/s')
+    expect(formatUsageOutputRate(timed, false)).toBe('50.0 tok/s')
+    expect(formatUsageOutputRate({ ...row, first_token_ms: 0 })).toBe('50.0 tok/s')
+  })
+
+  it.each([-1, 20_000, 21_000, NaN, Infinity])('handles invalid first-token timing %s', (first_token_ms) => {
+    const timed = { ...row, first_token_ms }
+    expect(formatUsageOutputRate(timed, true)).toBe('—')
+    expect(formatUsageOutputRate(timed, false)).toBe('50.0 tok/s')
+  })
 
   it('rounds to one decimal place', () => {
     expect(formatUsageOutputRate({ ...row, output_tokens: 101, duration_ms: 3000 })).toBe('33.7 tok/s')
