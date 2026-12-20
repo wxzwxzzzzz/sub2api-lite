@@ -14,7 +14,7 @@ func (r *accountRepository) RefreshSettings(ctx context.Context) (s service.Acco
 	if err != nil {
 		return s, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	if rows.Next() {
 		err = rows.Scan(&s.Enabled, &s.IntervalMinutes)
 	}
@@ -63,7 +63,7 @@ SELECT coalesce((SELECT id FROM claimed),0),
 	if err != nil {
 		return 0, 0, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var id int64
 	var wait float64
 	if rows.Next() {

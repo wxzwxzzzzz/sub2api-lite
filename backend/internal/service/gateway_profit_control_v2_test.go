@@ -160,6 +160,7 @@ func (profitControlFailingGroupRepo) GetByID(context.Context, int64) (*Group, er
 func TestGatewayProfitControlLegacyMixedAndRoutedSelection(t *testing.T) {
 	t.Run("legacy single-platform selection", func(t *testing.T) {
 		group := gatewayProfitTestGroup(111, PlatformGrok)
+		group.RateMultiplier = 1
 		cheap := gatewayProfitTestAccount(1, PlatformGrok, 0.2, group.ID)
 		expensive := gatewayProfitTestAccount(2, PlatformGrok, 0.8, group.ID)
 		repo := &mockAccountRepoForPlatform{
@@ -173,11 +174,12 @@ func TestGatewayProfitControlLegacyMixedAndRoutedSelection(t *testing.T) {
 		}
 
 		selected, err := svc.SelectAccountForModelWithExclusions(
-			gatewayProfitTestContext(group), &group.ID, "", "", nil,
+			gatewayProfitTestContext(group), &group.ID, "", "", map[int64]struct{}{expensive.ID: {}},
 		)
 		require.NoError(t, err)
 		require.Equal(t, cheap.ID, selected.ID)
 
+		group.RateMultiplier = 0.5
 		_, err = svc.SelectAccountForModelWithExclusions(
 			gatewayProfitTestContext(group), &group.ID, "", "", map[int64]struct{}{cheap.ID: {}},
 		)
@@ -185,8 +187,9 @@ func TestGatewayProfitControlLegacyMixedAndRoutedSelection(t *testing.T) {
 		require.ErrorIs(t, err, ErrNoAvailableAccounts)
 	})
 
-	t.Run("mixed routing filters the routed account", func(t *testing.T) {
+	t.Run("mixed routing honors the exclusion list", func(t *testing.T) {
 		group := gatewayProfitTestGroup(112, PlatformAnthropic)
+		group.RateMultiplier = 1
 		group.ModelRoutingEnabled = true
 		group.ModelRouting = map[string][]int64{"claude-test": {2, 1}}
 		cheap := gatewayProfitTestAccount(1, PlatformAntigravity, 0.2, group.ID)
@@ -204,7 +207,7 @@ func TestGatewayProfitControlLegacyMixedAndRoutedSelection(t *testing.T) {
 		}
 
 		selected, err := svc.SelectAccountForModelWithExclusions(
-			gatewayProfitTestContext(group), &group.ID, "", "claude-test", nil,
+			gatewayProfitTestContext(group), &group.ID, "", "claude-test", map[int64]struct{}{expensive.ID: {}},
 		)
 		require.NoError(t, err)
 		require.Equal(t, cheap.ID, selected.ID)
@@ -213,6 +216,7 @@ func TestGatewayProfitControlLegacyMixedAndRoutedSelection(t *testing.T) {
 
 func TestGatewayProfitControlLoadAwareSelectionAndFailover(t *testing.T) {
 	group := gatewayProfitTestGroup(121, PlatformGrok)
+	group.RateMultiplier = 1
 	cheap := gatewayProfitTestAccount(1, PlatformGrok, 0.2, group.ID)
 	expensive := gatewayProfitTestAccount(2, PlatformGrok, 0.8, group.ID)
 	repo := &mockAccountRepoForPlatform{
@@ -229,7 +233,7 @@ func TestGatewayProfitControlLoadAwareSelectionAndFailover(t *testing.T) {
 	}
 
 	result, err := svc.SelectAccountWithLoadAwareness(
-		gatewayProfitTestContext(group), &group.ID, "", "", nil, "", 0,
+		gatewayProfitTestContext(group), &group.ID, "", "", map[int64]struct{}{expensive.ID: {}}, "", 0,
 	)
 	require.NoError(t, err)
 	require.NotNil(t, result)
@@ -238,6 +242,14 @@ func TestGatewayProfitControlLoadAwareSelectionAndFailover(t *testing.T) {
 		result.ReleaseFunc()
 	}
 
+	result, err = svc.SelectAccountWithLoadAwareness(gatewayProfitTestContext(group), &group.ID, "", "", map[int64]struct{}{cheap.ID: {}}, "", 0)
+	require.NoError(t, err)
+	require.Equal(t, expensive.ID, result.Account.ID)
+	if result.ReleaseFunc != nil {
+		result.ReleaseFunc()
+	}
+
+	group.RateMultiplier = 0.5
 	result, err = svc.SelectAccountWithLoadAwareness(
 		gatewayProfitTestContext(group),
 		&group.ID,
@@ -271,6 +283,12 @@ func TestGatewayProfitControlStickyVetoKeepsBindingUntilRateRecovers(t *testing.
 	ctx := gatewayProfitTestContext(group)
 
 	selected, err := svc.SelectAccountForModelWithExclusions(ctx, &group.ID, "sticky-profit", "", nil)
+	require.ErrorIs(t, err, ErrNoAvailableAccounts)
+	require.Nil(t, selected)
+	require.Equal(t, expensive.ID, cache.sessionBindings["sticky-profit"])
+	group.RateMultiplier = 1
+	ctx = gatewayProfitTestContext(group)
+	selected, err = svc.SelectAccountForModelWithExclusions(ctx, &group.ID, "sticky-profit", "", map[int64]struct{}{expensive.ID: {}})
 	require.NoError(t, err)
 	require.Equal(t, cheap.ID, selected.ID)
 	require.Equal(t, expensive.ID, cache.sessionBindings["sticky-profit"], "候选过滤不得覆盖旧粘性绑定")
@@ -284,15 +302,9 @@ func TestGatewayProfitControlStickyVetoKeepsBindingUntilRateRecovers(t *testing.
 	require.Equal(t, expensive.ID, cache.sessionBindings["sticky-profit"], "终检通过的 fallback 账号也不得覆盖旧绑定")
 	require.Zero(t, cache.deletedSessions["sticky-profit"])
 
-	recovered := expensive
-	recoveredRate := 0.2
-	recovered.RateMultiplier = &recoveredRate
-	repo.accounts[0] = recovered
-	repo.accountsByID[recovered.ID] = &repo.accounts[0]
-
 	selected, err = svc.SelectAccountForModelWithExclusions(ctx, &group.ID, "sticky-profit", "", nil)
 	require.NoError(t, err)
-	require.Equal(t, recovered.ID, selected.ID, "倍率恢复后应重新命中原粘性账号")
+	require.Equal(t, expensive.ID, selected.ID, "阈值恢复且解除排除后应重新命中原粘性账号")
 	require.Zero(t, cache.deletedSessions["sticky-profit"])
 }
 
@@ -379,7 +391,7 @@ func TestGatewayProfitControlTerminalRefreshFailureFallsBackToSelectedObject(t *
 	ctx := context.WithValue(context.Background(), openAIProfitControlGateCtxKey{}, &openAIProfitControlGate{
 		groupID:   1,
 		platform:  PlatformAntigravity,
-		threshold: 0.5,
+		threshold: 1,
 	})
 
 	latest, vetoed, reason := profitControlVetoLatest(ctx, &selected, snapshot)

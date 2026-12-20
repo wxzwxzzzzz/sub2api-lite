@@ -1439,6 +1439,9 @@ func TestOpenAIWSConnPool_AcquireRejectsWhenEffectiveMaxConnsIsZero(t *testing.T
 	pool := newOpenAIWSConnPool(cfg)
 
 	account := &Account{ID: 901, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Concurrency: 0}
+	require.Equal(t, 8, pool.effectiveMaxConnsByAccount(account), "automatic mode uses the pool limit")
+	account.Extra = map[string]any{ConcurrencyModeKey: "fixed"}
+	require.Zero(t, pool.effectiveMaxConnsByAccount(account))
 	_, err := pool.Acquire(context.Background(), openAIWSAcquireRequest{
 		Account: account,
 		WSURL:   "wss://example.com/v1/responses",

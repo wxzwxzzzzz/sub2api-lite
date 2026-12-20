@@ -3,7 +3,6 @@ package routes
 import (
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/handler"
@@ -13,9 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The Claude redeem route consumes an irreversible credit just like the Codex
-// reset-quota route, so it must sit behind exactly the same middleware chain.
-func TestClaudeResetRedeemRouteMatchesCodexResetProtection(t *testing.T) {
+func TestLiteCodexResetRequiresAdminAndClaudeRedeemIsAbsent(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	handlers := &handler.Handlers{Admin: &handler.AdminHandlers{Account: &adminhandler.AccountHandler{}, OpenAIOAuth: &adminhandler.OpenAIOAuthHandler{}}}
@@ -42,7 +39,9 @@ func TestClaudeResetRedeemRouteMatchesCodexResetProtection(t *testing.T) {
 				request.Header.Set("Authorization", auth)
 			}
 			router.ServeHTTP(recorder, request)
-			if auth == "" {
+			if path == claude {
+				require.Equal(t, http.StatusNotFound, recorder.Code, path)
+			} else if auth == "" {
 				require.Equal(t, http.StatusUnauthorized, recorder.Code, path)
 			} else {
 				require.Equal(t, http.StatusForbidden, recorder.Code, path)
@@ -52,5 +51,5 @@ func TestClaudeResetRedeemRouteMatchesCodexResetProtection(t *testing.T) {
 	codexChain := chains["/api/v1/admin/openai/accounts/:id/reset-quota"]
 	claudeChain := chains["/api/v1/admin/accounts/:id/claude/reset-credits/redeem"]
 	require.NotEmpty(t, codexChain)
-	require.Equal(t, strings.Join(codexChain, "\n"), strings.Join(claudeChain, "\n"))
+	require.Empty(t, claudeChain)
 }

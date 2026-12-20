@@ -18,7 +18,7 @@ func TestLiteLoginHandoff(t *testing.T) {
 	dir := t.TempDir()
 	listener, err := net.Listen("unix", filepath.Join(dir, "desktop.sock"))
 	require.NoError(t, err)
-	defer listener.Close()
+	defer func() { _ = listener.Close() }()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	valid := true
@@ -57,7 +57,7 @@ func TestLiteLoginHandoff(t *testing.T) {
 	require.NoError(t, err)
 	peer, err := listener.Accept()
 	require.NoError(t, err)
-	defer peer.Close()
+	defer func() { _ = peer.Close() }()
 	other := ref
 	other.Viewer = uuid.NewString()
 	_, err = sessions.Desktop(ctx, job.ID, other)
@@ -96,7 +96,7 @@ func TestLiteLoginHandoff(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})}
 	go func() { _ = server.Serve(control) }()
-	defer server.Close()
+	defer func() { _ = server.Close() }()
 	require.ErrorIs(t, sessions.Control(ctx, job.ID, LiteLoginCommand{LiteLoginRef: other, Type: "continue"}), ErrLiteLoginEmailCode)
 	require.NoError(t, v2.Context.Err())
 	require.Empty(t, permit.slots)

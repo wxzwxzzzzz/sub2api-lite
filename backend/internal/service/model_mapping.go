@@ -252,13 +252,6 @@ func conflictsBetween(a, b modelEntry) bool {
 	}
 }
 
-// toModelEntry 将模型名转换为 modelEntry（用于模型映射的冲突检测）。
-// 归一化必须与 expandMappingToCache 写缓存键的方式一致：映射缓存只做 strings.ToLower。
-func toModelEntry(pattern string) modelEntry {
-	prefix, isWild := splitWildcardSuffix(strings.ToLower(pattern))
-	return modelEntry{pattern: pattern, prefix: prefix, wildcard: isWild}
-}
-
 // toPricingModelEntry 将模型名转换为 modelEntry（用于模型定价的冲突检测）。
 //
 // 与 toModelEntry 的区别：定价缓存的键走 normalizePricingModelName

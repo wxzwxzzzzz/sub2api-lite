@@ -91,13 +91,14 @@ func TestProfitControl_LegacyEngineFiltersCandidates(t *testing.T) {
 	}
 	groupID := int64(7)
 
-	t.Run("legacy path only admits profitable accounts", func(t *testing.T) {
-		ctx := profitControlTestCtx(profitControlTestGroup(groupID, 0.5, 0))
-		for i := 0; i < 5; i++ {
-			selection, _, err := svc.SelectAccountWithScheduler(ctx, &groupID, "", "", "gpt-test", nil, OpenAIUpstreamTransportAny, false)
+	t.Run("legacy path honors exclusions at the Lite threshold", func(t *testing.T) {
+		ctx := profitControlTestCtx(profitControlTestGroup(groupID, 0, 0))
+		for _, excluded := range []*Account{expensive, cheap} {
+			selection, _, err := svc.SelectAccountWithScheduler(ctx, &groupID, "", "", "gpt-test", map[int64]struct{}{excluded.ID: {}}, OpenAIUpstreamTransportAny, false)
 			require.NoError(t, err)
 			require.NotNil(t, selection)
-			require.Equal(t, cheap.ID, selection.Account.ID)
+			require.NotEqual(t, excluded.ID, selection.Account.ID)
+			require.Contains(t, []int64{cheap.ID, expensive.ID}, selection.Account.ID)
 			if selection.ReleaseFunc != nil {
 				selection.ReleaseFunc()
 			}
@@ -189,7 +190,7 @@ func TestProfitControl_PostSlotRecheckVetoes(t *testing.T) {
 	require.Equal(t, cache.totalAcquires(), cache.releaseCount(expensive.ID), "被拦截账号不得泄漏并发槽位")
 }
 
-// 倍率恢复：探测刷新回落到阈值内后，此前被排除的账号重新参与调度。
+// Lite 忽略探测倍率，只有分组阈值恢复才能重新参与调度。
 func TestProfitControl_RateRecoveryReadmitsAccount(t *testing.T) {
 	resetOpenAIAdvancedSchedulerSettingCacheForTest()
 	defer resetOpenAIAdvancedSchedulerSettingCacheForTest()
@@ -216,13 +217,17 @@ func TestProfitControl_RateRecoveryReadmitsAccount(t *testing.T) {
 	require.Nil(t, selection)
 	require.Error(t, err)
 
-	// 同步/手工写回：账号倍率回落到 0.3（阈值 0.5 内）后自动恢复参与。
+	// 旧倍率回落到 0.3 不应改变结果。
 	recovered := upstreamCostTestAccount(71, "ok", 0.3, time.Now().Add(-time.Minute), 30*time.Minute)
 	profitControlTestAccountWithRate(recovered, 0.3)
 	recovered.Status = StatusActive
 	recovered.Schedulable = true
 	recovered.Concurrency = 2
 	svc.accountRepo = schedulerTestOpenAIAccountRepo{accounts: []Account{*recovered}}
+	selection, _, err = svc.SelectAccountWithScheduler(ctx, &groupID, "", "", "gpt-test", nil, OpenAIUpstreamTransportAny, false)
+	require.Nil(t, selection)
+	require.ErrorIs(t, err, ErrNoAvailableAccounts)
+	ctx = profitControlTestCtx(profitControlTestGroup(groupID, 0, 0))
 
 	selection, _, err = svc.SelectAccountWithScheduler(ctx, &groupID, "", "", "gpt-test", nil, OpenAIUpstreamTransportAny, false)
 	require.NoError(t, err)
@@ -320,7 +325,10 @@ func TestProfitControl_EligibilityFunctionVetoes(t *testing.T) {
 		account.Schedulable = true
 	}
 
-	require.True(t, isOpenAICompatibleAccountEligibleForRequest(gateCtx, cheap, PlatformOpenAI, "", false, ""))
+	require.False(t, isOpenAICompatibleAccountEligibleForRequest(gateCtx, cheap, PlatformOpenAI, "", false, ""))
+	admitted := context.WithValue(gateCtx, openAIProfitControlGateCtxKey{}, &openAIProfitControlGate{threshold: 1, pricingAt: now})
+	require.True(t, isOpenAICompatibleAccountEligibleForRequest(admitted, cheap, PlatformOpenAI, "", false, ""))
+	require.True(t, isOpenAICompatibleAccountEligibleForRequest(admitted, expensive, PlatformOpenAI, "", false, ""))
 	require.False(t, isOpenAICompatibleAccountEligibleForRequest(gateCtx, expensive, PlatformOpenAI, "", false, ""))
 	// 无门时保持既有行为。
 	require.True(t, isOpenAICompatibleAccountEligibleForRequest(context.Background(), expensive, PlatformOpenAI, "", false, ""))

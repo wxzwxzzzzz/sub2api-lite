@@ -248,9 +248,6 @@ func evaluateCompositePoolAttemptPolicyForBillingGroup(
 	requestedModel string,
 	requireCompact bool,
 ) compositePoolAttemptPolicy {
-	if schedAPIKey == nil {
-		schedAPIKey = billingAPIKey
-	}
 	result := compositePoolAttemptPolicy{AttemptCtx: baseCtx}
 	if baseCtx == nil || account == nil || account.Platform == "" {
 		return result

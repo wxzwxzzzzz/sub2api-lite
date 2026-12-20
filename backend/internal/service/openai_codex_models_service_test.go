@@ -2297,7 +2297,7 @@ func TestFetchCodexModelsManifestAPIKeyCustomUpstream(t *testing.T) {
 	if gotRequest.Header.Get("chatgpt-account-id") != "" {
 		t.Errorf("chatgpt-account-id must not be sent to API key upstream: got %q", gotRequest.Header.Get("chatgpt-account-id"))
 	}
-	if gotProxyURL != "" || gotAccountID != 2 || gotConcurrency != 3 {
+	if gotProxyURL != "" || gotAccountID != 2 || gotConcurrency != 0 {
 		t.Errorf("upstream routing metadata: proxy=%q account_id=%d concurrency=%d", gotProxyURL, gotAccountID, gotConcurrency)
 	}
 	models := decodeCodexManifestModels(t, manifest.Body)

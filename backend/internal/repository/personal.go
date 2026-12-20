@@ -51,7 +51,7 @@ func (r *personalRepository) SaveProxy(ctx context.Context, host string, port in
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	// Serialize against account imports so every account uses the same endpoint.
 	if _, err = tx.ExecContext(ctx, "LOCK TABLE accounts IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 		return err
@@ -74,7 +74,7 @@ func (r *personalRepository) SaveProxy(ctx context.Context, host string, port in
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var ids []int64
 	for rows.Next() {
 		var id int64

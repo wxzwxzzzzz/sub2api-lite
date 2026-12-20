@@ -5,10 +5,7 @@ import (
 	"fmt"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
-	"sync"
 	"time"
-
-	"golang.org/x/sync/singleflight"
 )
 
 var (
@@ -30,25 +27,6 @@ var (
 		"IDENTITY_UNBIND_LAST_METHOD",
 		"bind another sign-in method before unbinding this provider",
 	)
-)
-
-const (
-	maxNotifyEmails      = 3 // Maximum number of notification emails per user
-	maxInlineAvatarBytes = 100 * 1024
-	targetAvatarBytes    = 20 * 1024
-
-	// User-level rate limiting for notify email verification codes
-	notifyCodeUserRateLimit  = 5
-	notifyCodeUserRateWindow = 10 * time.Minute
-
-	defaultUserIdentityRedirect = "/settings/profile"
-	userLastActiveMinTouch      = 10 * time.Minute
-	userLastActiveFailBackoff   = 30 * time.Second
-)
-
-var (
-	avatarScaleSteps   = []float64{1, 0.92, 0.84, 0.76, 0.68, 0.6, 0.52, 0.44, 0.36}
-	avatarQualitySteps = []int{88, 80, 72, 64, 56, 48, 40, 32}
 )
 
 // UserListFilters contains all filter options for listing users
@@ -244,8 +222,6 @@ type UserService struct {
 	settingRepo          SettingRepository
 	authCacheInvalidator APIKeyAuthCacheInvalidator
 	billingCache         BillingCache
-	lastActiveTouchL1    sync.Map
-	lastActiveTouchSF    singleflight.Group
 }
 
 // NewUserService 创建用户服务实例

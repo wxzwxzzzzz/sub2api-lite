@@ -17,10 +17,12 @@ import (
 
 type simpleModeAccountService struct {
 	*stubAdminService
-	account     service.Account
-	createCalls int
-	updateCalls int
-	bulkCalls   int
+	account        service.Account
+	createCalls    int
+	updateCalls    int
+	bulkCalls      int
+	createGroupIDs [][]int64
+	updateGroupIDs *[]int64
 }
 
 func (s *simpleModeAccountService) GetAccount(context.Context, int64) (*service.Account, error) {
@@ -31,6 +33,7 @@ func (s *simpleModeAccountService) CreateAccount(ctx context.Context, input *ser
 	if err := s.ValidateAccountGroupBindings(ctx, input.GroupIDs); err != nil {
 		return nil, err
 	}
+	s.createGroupIDs = append(s.createGroupIDs, input.GroupIDs)
 	s.createCalls++
 	return &s.account, nil
 }
@@ -41,6 +44,7 @@ func (s *simpleModeAccountService) UpdateAccount(ctx context.Context, _ int64, i
 			return nil, err
 		}
 	}
+	s.updateGroupIDs = input.GroupIDs
 	s.updateCalls++
 	return &s.account, nil
 }
@@ -96,7 +100,7 @@ func TestAccountHandlerSimpleModeUsesMinimalGroupReferences(t *testing.T) {
 	}{
 		{http.MethodGet, "/accounts", ""},
 		{http.MethodGet, "/accounts/3", ""},
-		{http.MethodPost, "/accounts", `{"name":"account","platform":"anthropic","type":"apikey","credentials":{"key":"x"}}`},
+		{http.MethodPost, "/accounts", `{"name":"account","platform":"openai","type":"apikey","credentials":{"key":"x"}}`},
 		{http.MethodPut, "/accounts/3", `{"name":"account"}`},
 	}
 	for _, tt := range tests {
@@ -172,10 +176,10 @@ func TestAccountHandlerSimpleModeLitePreservesCompactShapeAndETag(t *testing.T) 
 	require.Equal(t, http.StatusNotModified, notModified.Code)
 }
 
-func TestAccountHandlerSimpleModeRejectsCompositeGroupBindingsBeforeWrites(t *testing.T) {
+func TestAccountHandlerSimpleModeIgnoresExternalGroupBindings(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, tt := range []struct{ name, method, path, body string }{
-		{"create", http.MethodPost, "/accounts", `{"name":"account","platform":"anthropic","type":"apikey","credentials":{"key":"x"},"group_ids":[9]}`},
+		{"create", http.MethodPost, "/accounts", `{"name":"account","platform":"openai","type":"apikey","credentials":{"key":"x"},"group_ids":[9]}`},
 		{"update", http.MethodPut, "/accounts/3", `{"group_ids":[9]}`},
 		{"bulk", http.MethodPost, "/accounts/bulk-update", `{"account_ids":[3],"group_ids":[9]}`},
 	} {
@@ -192,15 +196,23 @@ func TestAccountHandlerSimpleModeRejectsCompositeGroupBindingsBeforeWrites(t *te
 			req := httptest.NewRequest(tt.method, tt.path, bytes.NewBufferString(tt.body))
 			req.Header.Set("Content-Type", "application/json")
 			r.ServeHTTP(res, req)
-			require.Equal(t, http.StatusBadRequest, res.Code, res.Body.String())
-			require.Zero(t, svc.createCalls)
-			require.Zero(t, svc.updateCalls)
+			if tt.name == "bulk" {
+				require.Equal(t, http.StatusBadRequest, res.Code, res.Body.String())
+				require.Contains(t, res.Body.String(), "No updates provided")
+			} else {
+				require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+				require.Equal(t, 1, svc.createCalls+svc.updateCalls)
+				require.Nil(t, svc.updateGroupIDs)
+				for _, ids := range svc.createGroupIDs {
+					require.Empty(t, ids)
+				}
+			}
 			require.Zero(t, svc.bulkCalls)
 		})
 	}
 }
 
-func TestAccountHandlerSimpleModePreservesBasicGroupBinding(t *testing.T) {
+func TestAccountHandlerSimpleModeIgnoresBasicGroupBinding(t *testing.T) {
 	svc := &simpleModeAccountService{stubAdminService: newStubAdminService(), account: service.Account{ID: 3}}
 	svc.groups = []service.Group{{ID: 7, Platform: service.PlatformAnthropic}}
 	h := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
@@ -208,14 +220,15 @@ func TestAccountHandlerSimpleModePreservesBasicGroupBinding(t *testing.T) {
 	r := gin.New()
 	r.POST("/accounts", h.Create)
 	res := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/accounts", bytes.NewBufferString(`{"name":"account","platform":"anthropic","type":"apikey","credentials":{"key":"x"},"group_ids":[7]}`))
+	req := httptest.NewRequest(http.MethodPost, "/accounts", bytes.NewBufferString(`{"name":"account","platform":"openai","type":"apikey","credentials":{"key":"x"},"group_ids":[7]}`))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(res, req)
 	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
 	require.Equal(t, 1, svc.createCalls)
+	require.Empty(t, svc.createGroupIDs[0])
 }
 
-func TestAccountHandlerSimpleModeBatchPrevalidatesAllGroupsAtomically(t *testing.T) {
+func TestAccountHandlerSimpleModeBatchIgnoresGroupIDs(t *testing.T) {
 	svc := &simpleModeAccountService{stubAdminService: newStubAdminService()}
 	svc.groups = []service.Group{{ID: 7, Platform: service.PlatformAnthropic}, {ID: 9, Platform: service.PlatformComposite}}
 	h := NewAccountHandler(svc, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
@@ -223,11 +236,14 @@ func TestAccountHandlerSimpleModeBatchPrevalidatesAllGroupsAtomically(t *testing
 	r := gin.New()
 	r.POST("/accounts/batch", h.BatchCreate)
 	res := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/accounts/batch", bytes.NewBufferString(`{"accounts":[{"name":"first","platform":"anthropic","type":"apikey","credentials":{"key":"x"},"group_ids":[7]},{"name":"second","platform":"anthropic","type":"apikey","credentials":{"key":"y"},"group_ids":[9]}]}`))
+	req := httptest.NewRequest(http.MethodPost, "/accounts/batch", bytes.NewBufferString(`{"accounts":[{"name":"first","platform":"openai","type":"apikey","credentials":{"key":"x"},"group_ids":[7]},{"name":"second","platform":"openai","type":"apikey","credentials":{"key":"y"},"group_ids":[9]}]}`))
 	req.Header.Set("Content-Type", "application/json")
 	r.ServeHTTP(res, req)
-	require.Equal(t, http.StatusBadRequest, res.Code, res.Body.String())
-	require.Zero(t, svc.createCalls)
+	require.Equal(t, http.StatusOK, res.Code, res.Body.String())
+	require.Equal(t, 2, svc.createCalls)
+	for _, ids := range svc.createGroupIDs {
+		require.Empty(t, ids)
+	}
 }
 
 func TestAccountHandlerAdvancedModeKeepsFullGroupReferences(t *testing.T) {

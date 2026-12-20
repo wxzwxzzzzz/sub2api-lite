@@ -87,7 +87,9 @@ func executeLiteLogin(ctx context.Context, input liteLoginInput, report func(lit
 	if script == "" {
 		script = "tools/login/login.mjs"
 	}
-	cmd := exec.CommandContext(ctx, "node", script)
+	// The operator-configured worker is a single path, never a Node option.
+	cmd := exec.CommandContext(ctx, "node", "--")
+	cmd.Args = append(cmd.Args, script)
 	// Keep application and database secrets out of the desktop process tree.
 	cmd.Env = []string{
 		"PATH=" + os.Getenv("PATH"),
@@ -203,13 +205,14 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context, permit *
 	manualReason := ""
 	started := time.Now()
 	record := func(e liteLoginEvent) {
-		if e.Step == "login_manual" {
+		switch e.Step {
+		case "login_manual":
 			if uuid.Validate(e.HandoffID) != nil || e.ExpiresAt <= time.Now().UnixMilli() {
 				cancel()
 				return
 			}
 			manualReason = e.Reason
-		} else if e.Step == "login_manual_resume" || e.Step == "login_manual_end" {
+		case "login_manual_resume", "login_manual_end":
 			s.loginSessions.remove(j)
 			if e.Step == "login_manual_resume" {
 				manualReason = ""
@@ -282,7 +285,7 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context, permit *
 			fail("login_runtime")
 			return true
 		}
-		defer os.RemoveAll(dir)
+		defer func() { _ = os.RemoveAll(dir) }()
 		deadline, _ := ctx.Deadline()
 		input.DesktopDir, input.Deadline = dir, deadline.UnixMilli()
 	}

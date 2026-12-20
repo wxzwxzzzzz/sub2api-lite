@@ -18,7 +18,7 @@ import (
 
 // TestGatewayRoutesRejectConflictingFieldsMountedOnEveryGatewayRoute 沿用
 // gateway_model_allowlist_test.go 的源码级断言：每条网关链都必须紧跟在白名单
-// 准入之后挂载 rejectConflictingFields，这样它也在合成路由改写之前。
+// 准入之后挂载 rejectConflictingFields，在处理请求之前拒绝重复声明的字段。
 func TestGatewayRoutesRejectConflictingFieldsMountedOnEveryGatewayRoute(t *testing.T) {
 	routeSource, err := os.ReadFile("gateway.go")
 	require.NoError(t, err)
@@ -30,17 +30,8 @@ func TestGatewayRoutesRejectConflictingFieldsMountedOnEveryGatewayRoute(t *testi
 	// allowlistUses 里有一处是变量定义本身。
 	require.Len(t, followedByConflict, len(allowlistUses)-1,
 		"every chain that mounts groupModelAllowlist must mount rejectConflictingFields right after it")
-	require.GreaterOrEqual(t, len(followedByConflict), 6, "gateway, gemini, root aliases, codexDirect and both antigravity chains")
-
-	// 带合成路由改写的链：歧义拒绝必须在改写之前。
-	for _, chain := range []string{
-		`gateway.Use(rejectConflictingFields)` + "\n\t" + `gateway.Use(compositeTarget)`,
-		`gemini.Use(rejectConflictingFields)` + "\n\t" + `gemini.Use(compositeGeminiTarget)`,
-		`groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic, handler)`,
-		`groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic)`,
-	} {
-		require.Contains(t, source, chain)
-	}
+	require.Equal(t, 3, len(followedByConflict), "v1, root aliases and direct Codex requests")
+	require.Equal(t, 3, strings.Count(source, "groupModelAllowlist, rejectConflictingFields, requireGroup"))
 }
 
 // TestGatewayRoutesRejectConflictingFieldsCoversGatewayRoutes 用没有开启白名单
@@ -85,6 +76,11 @@ func TestGatewayRoutesRejectConflictingFieldsCoversGatewayRoutes(t *testing.T) {
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 
+		if liteUnsupportedRoute(tc.path) {
+			require.Equal(t, http.StatusNotFound, w.Code, tc.path)
+			require.Equal(t, "404 page not found", w.Body.String(), tc.path)
+			continue
+		}
 		require.Equal(t, http.StatusBadRequest, w.Code, "POST %s should be rejected, got body: %s", tc.path, w.Body.String())
 		require.Contains(t, w.Body.String(), "more than once", "POST %s", tc.path)
 	}
@@ -130,18 +126,18 @@ func TestGatewayRoutesRejectConflictingFieldsRejectsIdenticalDuplicates(t *testi
 func TestGatewayRoutesMultipartLabelDoesNotBypassChecks(t *testing.T) {
 	send := func(group *service.Group, contentType, body string) *httptest.ResponseRecorder {
 		router := newGatewayRoutesTestRouterWithGroup(group)
-		req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(body))
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
 		req.Header.Set("Content-Type", contentType)
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		return w
 	}
 	for _, contentType := range []string{"multipart/form-data", "multipart/form-data; boundary=zzz"} {
-		w := send(allowlistGroup(service.PlatformAnthropic, false), contentType, `{"model":"claude-3-5-haiku-20241022","messages":[],"model":"claude-opus-4-8"}`)
+		w := send(allowlistGroup(service.PlatformOpenAI, false), contentType, `{"model":"gpt-4.1","messages":[],"model":"gpt-5.4"}`)
 		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 		require.Contains(t, w.Body.String(), "more than once")
 
-		w = send(allowlistGroup(service.PlatformAnthropic, true, "claude-3-5-haiku-20241022"), contentType, `{"model":"claude-opus-4-8","messages":[]}`)
+		w = send(allowlistGroup(service.PlatformOpenAI, true, "gpt-4.1"), contentType, `{"model":"gpt-5.4","messages":[]}`)
 		require.Equal(t, http.StatusNotFound, w.Code, w.Body.String())
 		require.Contains(t, w.Body.String(), "not available for this group")
 	}
@@ -149,8 +145,8 @@ func TestGatewayRoutesMultipartLabelDoesNotBypassChecks(t *testing.T) {
 
 // 回归：带 UTF-8 BOM 的请求体（handler 宽容读取会剥掉 BOM）不能绕过分组白名单。
 func TestGatewayRoutesBOMDoesNotBypassAllowlist(t *testing.T) {
-	router := newGatewayRoutesTestRouterWithGroup(allowlistGroup(service.PlatformAnthropic, true, "claude-3-5-haiku-20241022"))
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader("\xef\xbb\xbf"+`{"model":"claude-opus-4-8","messages":[]}`))
+	router := newGatewayRoutesTestRouterWithGroup(allowlistGroup(service.PlatformOpenAI, true, "gpt-4.1"))
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("\xef\xbb\xbf"+`{"model":"gpt-5.4","messages":[]}`))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -175,7 +171,7 @@ func TestGatewayRoutesTextBodyLimitAppliesBeforeGroupMiddleware(t *testing.T) {
 		&config.Config{Gateway: config.GatewayConfig{MaxBodySize: 1 << 20, TextMaxBodySize: 256}},
 	)
 	body := `{"model":"a","input":"` + strings.Repeat("x", 1024) + `","model":"b"}`
-	for _, path := range []string{"/v1/embeddings", "/v1/alpha/search", "/v1/systemone", "/backend-api/codex/alpha/search", "/embeddings", "/alpha/search"} {
+	for _, path := range []string{"/v1/embeddings", "/v1/alpha/search", "/backend-api/codex/alpha/search", "/embeddings", "/alpha/search"} {
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
@@ -186,7 +182,7 @@ func TestGatewayRoutesTextBodyLimitAppliesBeforeGroupMiddleware(t *testing.T) {
 }
 
 // 嵌套字段取值不一致（reasoning.effort 参与计费倍率与分组推理强度上限、
-// thinking.type 决定是否清洗 thinking 块）同样在进入 handler 之前拒绝。
+// reasoning_effort 决定是否清洗 thinking 块）同样在进入 handler 之前拒绝。
 func TestGatewayRoutesRejectConflictingNestedFields(t *testing.T) {
 	cases := []struct {
 		platform string
@@ -196,7 +192,7 @@ func TestGatewayRoutesRejectConflictingNestedFields(t *testing.T) {
 	}{
 		{service.PlatformOpenAI, "/v1/responses", `{"model":"gpt-5.4","reasoning":{"effort":"low","effort":"xhigh"},"input":"hi"}`, `reasoning.effort`},
 		{service.PlatformOpenAI, "/backend-api/codex/responses", `{"model":"gpt-5.4","input":[{"role":"user","content":"a","role":"system"}]}`, `input[0].role`},
-		{service.PlatformAnthropic, "/v1/messages", `{"model":"claude-sonnet-4-5","thinking":{"type":"disabled","type":"enabled","budget_tokens":1024},"messages":[]}`, `thinking.type`},
+		{service.PlatformOpenAI, "/v1/chat/completions", `{"model":"claude-sonnet-4-5","reasoning_effort":"low","reasoning_effort":"high","messages":[]}`, `reasoning_effort`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.path, func(t *testing.T) {

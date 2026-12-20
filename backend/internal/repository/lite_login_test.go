@@ -13,7 +13,7 @@ import (
 func TestLiteLoginLease(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	repo := &accountRepository{sql: db}
 	job := service.LiteLogin{ID: 17, Attempt: 3}
 	mock.ExpectQuery("SELECT EXISTS").WithArgs(job.ID, job.Attempt).WillReturnRows(sqlmock.NewRows([]string{"active"}).AddRow(true))

@@ -74,8 +74,13 @@ func (h *WorkspaceHandler) LoginHandoff(c *gin.Context) {
 	}
 	var cmd service.LiteLoginCommand
 	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
-	if err != nil || json.Unmarshal(body, &cmd) != nil || cmd.Attempt < 1 || uuid.Validate(cmd.HandoffID) != nil || uuid.Validate(cmd.Viewer) != nil ||
-		!((cmd.Type == "text" && cmd.Text != "" && len(cmd.Text) <= 8192) || (cmd.Type == "continue" && cmd.Text == "")) {
+	if err != nil || json.Unmarshal(body, &cmd) != nil || cmd.Attempt < 1 || uuid.Validate(cmd.HandoffID) != nil || uuid.Validate(cmd.Viewer) != nil {
+		response.BadRequest(c, "登录操作有误")
+		return
+	}
+	validText := cmd.Type == "text" && cmd.Text != "" && len(cmd.Text) <= 8192
+	validContinue := cmd.Type == "continue" && cmd.Text == ""
+	if !validText && !validContinue {
 		response.BadRequest(c, "登录操作有误")
 		return
 	}

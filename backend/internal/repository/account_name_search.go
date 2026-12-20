@@ -23,11 +23,11 @@ func matchesAccountName(words []string, name, email string) bool {
 				continue
 			}
 			if syllables := pinyin.SinglePinyin(r, args); len(syllables) > 0 && syllables[0] != "" {
-				full.WriteString(syllables[0])
-				initials.WriteByte(syllables[0][0])
+				_, _ = full.WriteString(syllables[0])
+				_ = initials.WriteByte(syllables[0][0])
 			} else {
-				full.WriteRune(r)
-				initials.WriteRune(r)
+				_, _ = full.WriteRune(r)
+				_, _ = initials.WriteRune(r)
 			}
 		}
 	}

@@ -768,16 +768,12 @@ func newVideoRouteHarness(t *testing.T, bridgeEnabled bool, groupPlatform string
 
 	router := gin.New()
 	router.Use(handler.OpsErrorLoggerMiddleware(nil))
-	RegisterGatewayRoutes(
-		router,
-		handlers,
-		servermiddleware.NewAPIKeyAuthMiddleware(apiKeyService, cfg),
-		apiKeyService,
-		nil,
-		nil,
-		compositeResolver,
-		cfg,
-	)
+	auth := servermiddleware.NewAPIKeyAuthMiddleware(apiKeyService, cfg)
+	if groupPlatform == service.PlatformComposite {
+		registerCompositeFixture(router, handlers, auth, compositeResolver, openAIGateway)
+	} else {
+		RegisterGatewayRoutes(router, handlers, auth, apiKeyService, nil, nil, compositeResolver, cfg)
+	}
 
 	return &videoRouteHarness{
 		router:         router,

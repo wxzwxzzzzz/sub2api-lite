@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAccountHandler_Create_AnthropicAPIKeyPassthroughExtraForwarded(t *testing.T) {
+func TestAccountHandler_Create_OnlyOpenAIAPIKeyPassthroughExtraForwarded(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	adminSvc := newStubAdminService()
@@ -57,12 +57,27 @@ func TestAccountHandler_Create_AnthropicAPIKeyPassthroughExtraForwarded(t *testi
 	req.Header.Set("Content-Type", "application/json")
 	router.ServeHTTP(rec, req)
 
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	require.Contains(t, rec.Body.String(), "Platform")
+	require.Empty(t, adminSvc.createdAccounts)
+	require.NotContains(t, rec.Body.String(), "sk-ant-xxx")
+
+	body["platform"] = "openai"
+	body["name"] = "openai-key-1"
+	body["credentials"] = map[string]any{"api_key": "test"}
+	body["extra"] = map[string]any{"openai_passthrough": true}
+	raw, err = json.Marshal(body)
+	require.NoError(t, err)
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/admin/accounts", bytes.NewReader(raw))
+	req.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(rec, req)
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Len(t, adminSvc.createdAccounts, 1)
 
 	created := adminSvc.createdAccounts[0]
-	require.Equal(t, "anthropic", created.Platform)
+	require.Equal(t, "openai", created.Platform)
 	require.Equal(t, "apikey", created.Type)
 	require.NotNil(t, created.Extra)
-	require.Equal(t, true, created.Extra["anthropic_passthrough"])
+	require.Equal(t, true, created.Extra["openai_passthrough"])
 }

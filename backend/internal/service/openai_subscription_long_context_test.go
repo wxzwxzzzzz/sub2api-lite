@@ -106,9 +106,7 @@ func TestOpenAIGatewayServiceRecordUsage_GPT61SolSubscriptionLongContext(t *test
 							require.InDelta(t, wantTotal*1.1, userRepo.lastAmount, 1e-12)
 							if groupMode != "无分组" {
 								wantStats := 0.478 * tierFactor
-								if accountType == AccountTypeAPIKey && accountEnabled {
-									wantStats = (0.458*2 + 0.02*1.5) * tierFactor
-								}
+								// Legacy account options do not change the Lite base cost.
 								require.NotNil(t, log.AccountStatsCost)
 								require.InDelta(t, wantStats, *log.AccountStatsCost, 1e-12)
 							}

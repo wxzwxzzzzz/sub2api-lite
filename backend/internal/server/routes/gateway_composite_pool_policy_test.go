@@ -2,7 +2,7 @@
 
 package routes
 
-// composite 账号池 handler 级守卫测试：经真实 RegisterGatewayRoutes 链路验证
+// composite 账号池 handler 级守卫测试：经真实 registerCompositeFixture 链路验证
 // 1) previous_response_id 状态归属守卫（owner 合法但调度未命中 pin 时明确拒绝、
 //    不外呼、selector 预占槽位恰一次释放）；2) reasoning-effort deny 早退同样
 //    恰一次释放；3) 非 pool 请求携带已归属 prevID 保持既有转发行为；4) 池策略
@@ -304,7 +304,7 @@ func newCompositePoolPolicyTestRouter(t *testing.T, in poolPolicyRouterInput) (*
 	}
 
 	router := gin.New()
-	RegisterGatewayRoutes(
+	registerCompositeFixture(
 		router,
 		handlers,
 		servermiddleware.APIKeyAuthMiddleware(func(c *gin.Context) {
@@ -318,11 +318,8 @@ func newCompositePoolPolicyTestRouter(t *testing.T, in poolPolicyRouterInput) (*
 			c.Set(string(servermiddleware.ContextKeyUser), servermiddleware.AuthSubject{UserID: poolPolicyUserID, Concurrency: 1})
 			c.Next()
 		}),
-		nil,
-		nil,
-		nil,
 		compositeResolver,
-		cfg,
+		openAIGateway,
 	)
 	return router, openAIGateway
 }

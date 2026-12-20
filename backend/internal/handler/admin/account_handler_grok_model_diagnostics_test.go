@@ -139,7 +139,7 @@ func TestAccountHandlerGrokModelDiagnosticsSyncRereadsLatestAccount(t *testing.T
 	require.NotContains(t, body, `"mappings":null`)
 }
 
-func TestAccountHandlerGrokModelDiagnosticsSyncErrorAndPreviewStayUnchanged(t *testing.T) {
+func TestAccountHandlerGrokModelDiagnosticsSyncErrorAndUnsupportedPreview(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	adminSvc := &simpleModeAccountService{stubAdminService: newStubAdminService(), account: service.Account{
 		ID: 44, Platform: service.PlatformGrok, Type: service.AccountTypeAPIKey, Status: service.StatusActive,
@@ -163,8 +163,8 @@ func TestAccountHandlerGrokModelDiagnosticsSyncErrorAndPreviewStayUnchanged(t *t
 	}`))
 	previewReq.Header.Set("Content-Type", "application/json")
 	previewRouter.ServeHTTP(previewRec, previewReq)
-	require.Equal(t, http.StatusOK, previewRec.Code, previewRec.Body.String())
-	require.Contains(t, previewRec.Body.String(), `"models":["grok-4.7"]`)
+	require.Equal(t, http.StatusBadRequest, previewRec.Code, previewRec.Body.String())
+	require.Contains(t, previewRec.Body.String(), "Platform")
 	require.NotContains(t, previewRec.Body.String(), "grok_model_diagnostics")
 	require.NotContains(t, previewRec.Body.String(), "preview-secret")
 	require.NotContains(t, previewRec.Body.String(), "registry-secret")

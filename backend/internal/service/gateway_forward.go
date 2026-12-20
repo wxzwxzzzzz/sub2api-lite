@@ -967,14 +967,6 @@ func (s *GatewayService) ReplaceModelInBody(body []byte, newModel string) []byte
 	return ReplaceModelInBody(body, newModel)
 }
 
-// resolveAccountUpstreamModel 确定账号将请求模型映射为什么上游模型。
-func resolveAccountUpstreamModel(account *Account, requestedModel string) string {
-	if account.Platform == PlatformAntigravity {
-		return mapAntigravityModel(account, requestedModel)
-	}
-	return account.GetMappedModel(requestedModel)
-}
-
 // sseStreamErrorEventFailover 把上游 HTTP 200 + SSE 流体内的 event:error 帧转为
 // UpstreamFailoverError：尚未向客户端写出内容且错误类型为 overloaded_error 时按 529
 // 处理并触发账号侧副作用，其余按 403；同时登记 stream_error 运维记录。

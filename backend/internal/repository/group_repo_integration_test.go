@@ -931,17 +931,9 @@ func (s *GroupRepoSuite) TestListActiveByPlatform() {
 
 	groups, err := s.repo.ListActiveByPlatform(s.ctx, service.PlatformAnthropic)
 	s.Require().NoError(err, "ListActiveByPlatform")
-	// 1 default anthropic group + 1 test active anthropic group = 2 total
-	s.Require().Len(groups, 2)
-	// Verify our test group is in the results
-	var found bool
-	for _, g := range groups {
-		if g.Name == "g1" {
-			found = true
-			break
-		}
-	}
-	s.Require().True(found, "g1 group should be in results")
+	// Lite seeds an OpenAI group, which must not appear in this list.
+	s.Require().Len(groups, 1)
+	s.Require().Equal("g1", groups[0].Name)
 }
 
 // --- ExistsByName ---

@@ -24,7 +24,11 @@ func TestLiteAuthorizationTrace(t *testing.T) {
 	h := &WorkspaceHandler{repo: stub}
 	r := gin.New()
 	r.POST("/auth/:id", h.TrackAuthorization("apply_identity"), func(c *gin.Context) {
-		c.MustGet("lite.authorization").(*service.LiteActivity).Failure(nil, "identity")
+		activity, ok := c.MustGet("lite.authorization").(*service.LiteActivity)
+		if !ok {
+			t.Fatal("missing authorization trace")
+		}
+		activity.Failure(nil, "identity")
 		c.String(http.StatusBadRequest, "secret error body")
 	})
 	for _, trace := range []string{uuid.NewString(), "private-access-token"} {

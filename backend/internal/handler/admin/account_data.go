@@ -363,7 +363,7 @@ func validateDataAccount(item DataAccount) error {
 		return errors.New("account name is required")
 	}
 	if item.Platform != service.PlatformOpenAI {
-		return errors.New("Lite only supports OpenAI accounts")
+		return errors.New("only OpenAI accounts are supported in Lite")
 	}
 	if strings.TrimSpace(item.Type) == "" {
 		return errors.New("account type is required")

@@ -58,75 +58,49 @@ func allowlistGroup(platform string, enabled bool, models ...string) *service.Gr
 	}
 }
 
-// TestGatewayRoutesGroupModelAllowlistMountedOnEveryGatewayRoute follows the
-// source-level route assertion convention of prompt_audit_route_coverage_test.go:
-// every gateway chain must mount groupModelAllowlist after api key auth and
-// before the composite rewrite (gateway.go + rootRoute helper).
+// Check all Lite chains, including both sets of aliases.
 func TestGatewayRoutesGroupModelAllowlistMountedOnEveryGatewayRoute(t *testing.T) {
-	routeSource, err := os.ReadFile("gateway.go")
+	src, err := os.ReadFile("gateway.go")
 	require.NoError(t, err)
-	source := string(routeSource)
-
-	// rootRoute helper：apiKeyAuth 之后、compositeTarget 之前。
-	rootHelper := regexp.MustCompile(regexp.QuoteMeta(`r.Handle(method, path, limit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic, handler)`))
-	require.Regexp(t, rootHelper, source,
-		"root alias helper must place the allowlist between apiKeyAuth and compositeTarget")
-
-	chains := []struct {
-		group     string
-		auth      string
-		marker    string
-		composite string
-	}{
-		{group: "gateway", auth: "gin.HandlerFunc(apiKeyAuth)", marker: "gateway.Use(groupModelAllowlist)", composite: "gateway.Use(compositeTarget)"},
-		{group: "gemini", auth: "middleware.APIKeyAuthGoogle(apiKeyService, cfg)", marker: "gemini.Use(groupModelAllowlist)", composite: "gemini.Use(compositeGeminiTarget)"},
-		{group: "antigravityV1", auth: "gin.HandlerFunc(apiKeyAuth)", marker: "antigravityV1.Use(groupModelAllowlist)", composite: "antigravityV1.Use(requireGroupAnthropic)"},
-		{group: "antigravityV1Beta", auth: "middleware.APIKeyAuthGoogle(apiKeyService, cfg)", marker: "antigravityV1Beta.Use(groupModelAllowlist)", composite: "antigravityV1Beta.Use(requireGroupGoogle)"},
-	}
-	for _, chain := range chains {
-		re := regexp.MustCompile(
-			regexp.QuoteMeta(chain.group+".Use("+chain.auth) +
-				`[\s\S]{0,400}?` + regexp.QuoteMeta(chain.marker) +
-				`[\s\S]{0,400}?` + regexp.QuoteMeta(chain.composite))
-		require.Regexp(t, re, source,
-			"%s chain must mount groupModelAllowlist after auth and before %s", chain.group, chain.composite)
-	}
-
-	// codexDirect 链是一条 Use 调用，直接断言顺序。
-	codexDirect := regexp.MustCompile(regexp.QuoteMeta(`codexDirect.Use(groupBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), groupModelAllowlist, rejectConflictingFields, compositeTarget, requireGroupAnthropic)`))
-	require.Regexp(t, codexDirect, source, "codexDirect chain must mount the allowlist after auth and before compositeTarget")
-
-	// 所有带 apiKeyAuth 的根路径路由必须收敛到 rootRoute，避免漏挂。
-	stray := regexp.MustCompile(`\br\.(GET|POST|PUT|PATCH|DELETE)\("[^"]+",[^(]*apiKeyAuth`)
-	require.NotRegexp(t, stray, source,
-		"root alias routes must use rootRoute so the allowlist cannot be forgotten")
+	source := string(src)
+	const tail = "groupModelAllowlist, rejectConflictingFields, requireGroup"
+	require.Contains(t, source, "gin.HandlerFunc(apiKeyAuth), "+tail+", handler)")
+	require.Contains(t, source, "gateway.Use(groupBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth))")
+	require.Contains(t, source, "gateway.Use("+tail+")")
+	require.Contains(t, source, "codexDirect.Use(groupBodyLimit, clientRequestID, opsErrorLogger, endpointNorm, gin.HandlerFunc(apiKeyAuth), "+tail+")")
+	require.NotRegexp(t, regexp.MustCompile(`\br\.(GET|POST|PUT|PATCH|DELETE)\("[^"]+",[^(]*apiKeyAuth`), source)
 }
 
-// TestGatewayRoutesGroupModelAllowlistBlocksCompositeModelBeforeRewrite asserts
-// admission is decided on the client-written public model before the composite
-// route middleware can rewrite it to an upstream model.
-func TestGatewayRoutesGroupModelAllowlistBlocksCompositeModelBeforeRewrite(t *testing.T) {
-	router := newGatewayRoutesTestRouterWithGroup(allowlistGroup(service.PlatformComposite, true, "claude-*"))
-
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"grok-4.3","messages":[{"role":"user","content":"hi"}]}`))
+func TestGatewayRoutesGroupModelAllowlistBlocksUnlistedModel(t *testing.T) {
+	router := newGatewayRoutesTestRouterWithGroup(allowlistGroup(service.PlatformOpenAI, true, "gpt-5*"))
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-4.1","input":"hi"}`))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
-
 	require.Equal(t, http.StatusNotFound, w.Code)
-	require.Contains(t, w.Body.String(), "not_found_error")
-	require.Contains(t, w.Body.String(), "grok-4.3")
+	require.Contains(t, w.Body.String(), "not available for this group")
+	require.Contains(t, w.Body.String(), "gpt-4.1")
 }
 
-func TestGatewayRoutesGroupModelAllowlistAllowsListedCompositeModel(t *testing.T) {
-	router := newGatewayRoutesTestRouterWithGroup(allowlistGroup(service.PlatformComposite, true, "claude-*"))
-
-	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4.5","messages":[{"role":"user","content":"hi"}]}`))
+func TestGatewayRoutesGroupModelAllowlistAllowsListedModel(t *testing.T) {
+	router := newGatewayRoutesTestRouterWithGroup(allowlistGroup(service.PlatformOpenAI, true, "gpt-5*"))
+	// An allowed model reaches the next middleware, which detects conflicting fields.
+	req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-5.4","input":"a","input":"b","reasoning":{"effort":"low","effort":"high"}}`))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), "more than once")
+}
 
-	require.NotEqual(t, http.StatusNotFound, w.Code, "allowlisted model must pass admission: %s", w.Body.String())
+// These upstream routes must stay absent even when a request contains a model.
+func liteUnsupportedRoute(path string) bool {
+	for _, part := range []string{"/videos/", "/messages", "/systemone", "/tts", "/stt", "/realtime?", "/contents/generations/", "/antigravity/"} {
+		if strings.Contains(path, part) {
+			return true
+		}
+	}
+	return false
 }
 
 func TestGatewayRoutesGroupModelAllowlistCoversRootAliasRoutes(t *testing.T) {
@@ -176,7 +150,11 @@ func TestGatewayRoutesGroupModelAllowlistCoversRootAliasRoutes(t *testing.T) {
 		router.ServeHTTP(w, req)
 
 		require.Equal(t, http.StatusNotFound, w.Code, "%s %s should be denied by the allowlist, got body: %s", tc.method, tc.path, w.Body.String())
-		require.Contains(t, w.Body.String(), "not available for this group", "%s %s", tc.method, tc.path)
+		if liteUnsupportedRoute(tc.path) {
+			require.Equal(t, "404 page not found", w.Body.String(), tc.path)
+		} else {
+			require.Contains(t, w.Body.String(), "not available for this group", "%s %s", tc.method, tc.path)
+		}
 	}
 }
 

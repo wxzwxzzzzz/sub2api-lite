@@ -410,8 +410,8 @@ func TestApplyAccountStatsCost_LongContextFollowsAccountGate(t *testing.T) {
 	}
 }
 
-// 分组开关只决定客户售价；账号统计成本按账号开关判断上游是否收取长上下文费率。
-func TestOpenAIGatewayServiceRecordUsage_AccountStatsLongContextFollowsAccountGate(t *testing.T) {
+// Lite 只使用分组的长上下文开关，忽略账号的遗留计费字段。
+func TestOpenAIGatewayServiceRecordUsage_AccountStatsLongContextIgnoresLegacyAccountGate(t *testing.T) {
 	baseCost := 300000*2.5e-6 + 2000*15e-6
 	longContextCost := 300000*2.5e-6*2 + 2000*15e-6*1.5
 	for _, tt := range []struct {
@@ -426,8 +426,8 @@ func TestOpenAIGatewayServiceRecordUsage_AccountStatsLongContextFollowsAccountGa
 		{
 			name:            "group_off_account_on",
 			accountExtra:    map[string]any{"openai_long_context_billing_enabled": true},
-			wantTotalCost:   longContextCost,
-			wantAccountCost: longContextCost,
+			wantTotalCost:   baseCost,
+			wantAccountCost: baseCost,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

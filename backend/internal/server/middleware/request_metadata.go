@@ -25,6 +25,6 @@ func normalizePersistentText(value string, maxBytes int) string {
 }
 
 func normalizeCorrelationID(value string) (string, bool) {
-	value = strings.TrimSpace(strings.ToValidUTF8(value, ""))
+	value = normalizePersistentText(value, 0)
 	return value, value != "" && len(value) <= maxPersistentRequestIDBytes
 }

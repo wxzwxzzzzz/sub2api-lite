@@ -134,8 +134,7 @@ func TestProfitControl_ResponsesCapabilityUsesTextGateAtScheduler(t *testing.T) 
 	require.Nil(t, selection)
 }
 
-// 账号倍率缺失一律视为非法保守拒绝；手工或同步维护了倍率的任意账号类型都按
-// 同一阈值判断（OAuth 与 API Key 无差别）。
+// Lite 的 OAuth 和 API Key 账号均按倍率 1 判断，忽略历史账号倍率。
 func TestProfitControl_AccountRateSemantics(t *testing.T) {
 	now := time.Now()
 	missing := upstreamCostTestOAuthAccount(2)
@@ -149,16 +148,16 @@ func TestProfitControl_AccountRateSemantics(t *testing.T) {
 	require.NotNil(t, gate)
 	gateCtx := context.WithValue(base, openAIProfitControlGateCtxKey{}, gate)
 
-	vetoed, reason := openAIProfitControlVetoReason(gateCtx, missing)
-	require.True(t, vetoed, "缺失账号倍率必须保守拒绝")
-	require.Equal(t, openAIProfitFilterReasonInvalidAccountRate, reason)
-
-	vetoed, _ = openAIProfitControlVetoReason(gateCtx, manualOAuth)
-	require.False(t, vetoed, "手工维护的 OAuth 倍率应正常准入")
-
-	vetoed, reason = openAIProfitControlVetoReason(gateCtx, expensive)
-	require.True(t, vetoed)
-	require.Equal(t, openAIProfitFilterReasonThreshold, reason)
+	admitted := context.WithValue(base, openAIProfitControlGateCtxKey{}, &openAIProfitControlGate{threshold: 1, pricingAt: now})
+	for _, account := range []*Account{missing, manualOAuth, expensive} {
+		require.Equal(t, 1.0, account.BillingRateMultiplier())
+		vetoed, reason := openAIProfitControlVetoReason(gateCtx, account)
+		require.True(t, vetoed)
+		require.Equal(t, openAIProfitFilterReasonThreshold, reason)
+		vetoed, reason = openAIProfitControlVetoReason(admitted, account)
+		require.False(t, vetoed)
+		require.Empty(t, reason)
+	}
 }
 
 // 用量记录定价时刻：优先请求级 PricingAt，未装配回退记录时刻。
@@ -213,7 +212,7 @@ func TestProfitControl_TurnPricingContext(t *testing.T) {
 		require.True(t, vetoed)
 
 		// 连接中途运营者放宽 margin：turn 级重装必须生效（请求级复用不生效）。
-		group.ProfitMinMargin = 0.1
+		group.ProfitMinMargin = 0
 		turnCtx, turnAt := svc.WithOpenAITurnPricingContext(connCtx, &groupID)
 		require.False(t, turnAt.Before(connAt))
 		require.Equal(t, turnAt, OpenAIPricingAtFromContext(turnCtx))

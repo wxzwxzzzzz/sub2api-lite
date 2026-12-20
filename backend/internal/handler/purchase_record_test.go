@@ -6,15 +6,31 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"strconv"
 	"testing"
 
-	"github.com/Wei-Shaw/sub2api/internal/config"
-	"github.com/Wei-Shaw/sub2api/internal/repository"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+// Opaque references let the handler tests check what was sealed without
+// importing the database implementation of the encryption service.
+type purchaseTestCipher map[string]string
+
+func (c purchaseTestCipher) Encrypt(value string) (string, error) {
+	key := "sealed-" + strconv.Itoa(len(c))
+	c[key] = value
+	return key, nil
+}
+
+func (c purchaseTestCipher) Decrypt(key string) (string, error) {
+	value, ok := c[key]
+	if !ok {
+		return "", errors.New("unknown reference")
+	}
+	return value, nil
+}
 
 type purchaseMerchantStub struct {
 	service.PersonalRepository
@@ -31,10 +47,7 @@ func (s *purchaseMerchantStub) ProcurementMerchants(_ context.Context, id string
 }
 
 func TestPurchaseManualMerchant(t *testing.T) {
-	cfg := &config.Config{}
-	cfg.Totp.EncryptionKey = strings.Repeat("73", 32)
-	cipher, err := repository.NewAESEncryptor(cfg)
-	require.NoError(t, err)
+	cipher := purchaseTestCipher{}
 	store := &purchaseMerchantStub{}
 	h := &WorkspaceHandler{cipher: cipher, repo: store}
 	w := httptest.NewRecorder()
@@ -75,10 +88,7 @@ func TestPurchaseManualMerchant(t *testing.T) {
 }
 
 func TestPurchaseManual(t *testing.T) {
-	cfg := &config.Config{}
-	cfg.Totp.EncryptionKey = strings.Repeat("73", 32)
-	cipher, err := repository.NewAESEncryptor(cfg)
-	require.NoError(t, err)
+	cipher := purchaseTestCipher{}
 	h := &WorkspaceHandler{cipher: cipher}
 	data := map[string]any{"shop": " 示例 ", "product": "phone", "source_id": "ldxp-demo", "url": "https://wzyp.cn/item/test",
 		"quantity": 2, "amount": 93, "payment_fee": "0.03", "at": "2005-01-01", "items": []string{
@@ -92,7 +102,10 @@ func TestPurchaseManual(t *testing.T) {
 	require.NotContains(t, p, "at")
 	raw, _ := json.Marshal(p)
 	require.NotContains(t, string(raw), "sample-private-line")
-	line, err := cipher.Decrypt(p["sealed"].([]string)[0])
+	sealed, ok := p["sealed"].([]string)
+	require.True(t, ok)
+	require.Len(t, sealed, 2)
+	line, err := cipher.Decrypt(sealed[0])
 	require.NoError(t, err)
 	require.Equal(t, "sample-private-line", line)
 	retry, err := h.preparePurchase(t.Context(), data)

@@ -124,22 +124,6 @@ func marshalLoginAgreementDocuments(docs []LoginAgreementDocument) (string, erro
 	return string(b), nil
 }
 
-func buildLoginAgreementRevision(updatedAt string, docs []LoginAgreementDocument) string {
-	normalized := normalizeLoginAgreementDocuments(docs)
-	payload, err := json.Marshal(struct {
-		UpdatedAt string                   `json:"updated_at"`
-		Documents []LoginAgreementDocument `json:"documents"`
-	}{
-		UpdatedAt: strings.TrimSpace(updatedAt),
-		Documents: normalized,
-	})
-	if err != nil {
-		payload = []byte(strings.TrimSpace(updatedAt))
-	}
-	sum := sha256.Sum256(payload)
-	return hex.EncodeToString(sum[:])[:16]
-}
-
 // GetFrontendURL 获取前端基础URL（数据库优先，fallback 到配置文件）
 func (s *SettingService) GetFrontendURL(ctx context.Context) string {
 	val, err := s.settingRepo.GetValue(ctx, SettingKeyFrontendURL)

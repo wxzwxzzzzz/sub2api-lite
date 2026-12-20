@@ -94,19 +94,13 @@ func TestRunProxyQualityTarget_AllowedStatusPassForUnauthorized(t *testing.T) {
 	require.Contains(t, item.Message, "目标可达")
 }
 
-func TestProxyQualityTargets_IncludesGrok(t *testing.T) {
-	var grokTarget *proxyQualityTarget
-	for i := range proxyQualityTargets {
-		if proxyQualityTargets[i].Target == "grok" {
-			grokTarget = &proxyQualityTargets[i]
-			break
-		}
-	}
-
-	require.NotNil(t, grokTarget)
-	require.Equal(t, "https://api.x.ai/v1/models", grokTarget.URL)
-	require.Equal(t, http.MethodGet, grokTarget.Method)
-	require.Contains(t, grokTarget.AllowedStatuses, http.StatusUnauthorized)
+func TestProxyQualityTargets_OnlyOpenAI(t *testing.T) {
+	require.Len(t, proxyQualityTargets, 1)
+	target := proxyQualityTargets[0]
+	require.Equal(t, "openai", target.Target)
+	require.Equal(t, "https://api.openai.com/v1/models", target.URL)
+	require.Equal(t, http.MethodGet, target.Method)
+	require.Contains(t, target.AllowedStatuses, http.StatusUnauthorized)
 }
 
 func TestRunProxyQualityTarget_GrokUnauthorizedPasses(t *testing.T) {

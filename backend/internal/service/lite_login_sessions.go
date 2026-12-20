@@ -346,7 +346,7 @@ func (p *liteLoginSession) command(cmd LiteLoginCommand) error {
 		}
 		return ErrLiteLoginUnavailable
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusGone {
 		return ErrLiteLoginGone
 	}

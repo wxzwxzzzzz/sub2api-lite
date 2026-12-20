@@ -10,14 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type managedAdminRepoStub struct {
-	*managedAccountRepoStub
-}
-
-func (r *managedAdminRepoStub) ListShadowsByParent(context.Context, int64) ([]*Account, error) {
-	return nil, nil
-}
-
 func TestUpdateAccountPreservesGrokBillingSnapshotForUnrelatedEdit(t *testing.T) {
 	accountID := int64(112)
 	billing := &xai.BillingSummary{

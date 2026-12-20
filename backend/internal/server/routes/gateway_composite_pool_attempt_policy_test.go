@@ -3,7 +3,7 @@
 package routes
 
 // composite 账号池 per-attempt 平台策略（审查修复增量4）的 handler 级回归：
-// 经真实 RegisterGatewayRoutes + fake upstream 验证
+// 经真实 registerCompositeFixture + fake upstream 验证
 //  1. 渠道限制拒绝选中平台时不发付费外呼，普通请求 mask 后换其他平台；
 //  2. 平台配额耗尽时不发往该平台，成功请求只向实际选中平台计量配额；
 //  3. RPM 每请求只按准入计一次（policy deny 重选不重复计数）；
@@ -418,7 +418,7 @@ func newCompositePoolAttemptPolicyRouter(t *testing.T, in attemptPolicyRouterInp
 	}
 
 	router := gin.New()
-	RegisterGatewayRoutes(
+	registerCompositeFixture(
 		router,
 		handlers,
 		servermiddleware.APIKeyAuthMiddleware(func(c *gin.Context) {
@@ -432,11 +432,8 @@ func newCompositePoolAttemptPolicyRouter(t *testing.T, in attemptPolicyRouterInp
 			c.Set(string(servermiddleware.ContextKeyUser), servermiddleware.AuthSubject{UserID: attemptPolicyUserID, Concurrency: 1})
 			c.Next()
 		}),
-		nil,
-		nil,
-		nil,
 		compositeResolver,
-		cfg,
+		openAIGateway,
 	)
 	return router
 }

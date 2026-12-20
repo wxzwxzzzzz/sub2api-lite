@@ -193,7 +193,7 @@ func TestOpenAIOAuthCodexPATBoundaryRejectsMalformedOpenAIIgnoreDefaultServiceTi
 	require.Equal(t, "OPENAI_IGNORE_DEFAULT_SERVICE_TIER_DOWNGRADE_INVALID", responseBody.Reason)
 }
 
-func TestAccountCreateBoundaryAcceptsValidOpenAIIgnoreDefaultServiceTierDowngradeAndIgnoresOtherPlatforms(t *testing.T) {
+func TestAccountCreateBoundaryAcceptsValidOpenAIIgnoreDefaultServiceTierDowngradeAndRejectsOtherPlatforms(t *testing.T) {
 	t.Run("openai apikey valid boolean succeeds", func(t *testing.T) {
 		gin.SetMode(gin.TestMode)
 		stub := newStubAdminService()
@@ -213,7 +213,7 @@ func TestAccountCreateBoundaryAcceptsValidOpenAIIgnoreDefaultServiceTierDowngrad
 		require.Equal(t, true, stub.createdAccounts[0].Extra[service.OpenAIIgnoreDefaultServiceTierDowngradeExtraKey])
 	})
 
-	t.Run("non-openai platform is unaffected", func(t *testing.T) {
+	t.Run("non-openai platform is rejected", func(t *testing.T) {
 		gin.SetMode(gin.TestMode)
 		handler := NewAccountHandler(newStubAdminService(), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 		router := gin.New()
@@ -226,6 +226,8 @@ func TestAccountCreateBoundaryAcceptsValidOpenAIIgnoreDefaultServiceTierDowngrad
 
 		router.ServeHTTP(recorder, request)
 
-		require.Equal(t, http.StatusOK, recorder.Code)
+		require.Equal(t, http.StatusBadRequest, recorder.Code)
+		require.Contains(t, recorder.Body.String(), "Platform")
+		require.NotContains(t, recorder.Body.String(), "secret")
 	})
 }

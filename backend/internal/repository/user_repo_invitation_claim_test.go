@@ -25,7 +25,13 @@ import (
 func TestCreateWithEmailAliasGuardJoinsOuterTransaction(t *testing.T) {
 	client := testEntClient(t)
 	userRepo := NewUserRepository(client, integrationDB)
-	redeemRepo := NewRedeemCodeRepository(client)
+	// Exercise the ent transaction directly. Lite has no redemption service.
+	claim := func(tx *dbent.Tx, id, userID int64) {
+		n, err := tx.RedeemCode.Update().Where(redeemcode.IDEQ(id), redeemcode.StatusEQ(service.StatusUnused)).
+			SetUsedBy(userID).SetStatus(service.StatusUsed).Save(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, 1, n)
+	}
 
 	ctx := context.Background()
 
@@ -71,7 +77,7 @@ func TestCreateWithEmailAliasGuardJoinsOuterTransaction(t *testing.T) {
 		}
 		require.NoError(t, userRepo.CreateWithEmailAliasGuard(txCtx, u))
 		require.Greater(t, u.ID, int64(0), "create 应回填用户 ID")
-		require.NoError(t, redeemRepo.Use(txCtx, codeID, u.ID))
+		claim(tx, codeID, u.ID)
 		require.NoError(t, tx.Rollback())
 
 		exists, err := userRepo.ExistsByEmail(ctx, "itx-rollback@example.com")
@@ -98,7 +104,7 @@ func TestCreateWithEmailAliasGuardJoinsOuterTransaction(t *testing.T) {
 			Concurrency:  1,
 		}
 		require.NoError(t, userRepo.CreateWithEmailAliasGuard(txCtx, u))
-		require.NoError(t, redeemRepo.Use(txCtx, codeID, u.ID))
+		claim(tx, codeID, u.ID)
 		require.NoError(t, tx.Commit())
 		committedUserEmails = append(committedUserEmails, u.Email)
 

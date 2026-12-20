@@ -44,11 +44,10 @@ func TestAccountHandlerCheckMixedChannelNoRisk(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, false, data["has_risk"])
 	require.Equal(t, int64(0), adminSvc.lastMixedCheck.accountID)
-	require.Equal(t, "antigravity", adminSvc.lastMixedCheck.platform)
-	require.Equal(t, []int64{27}, adminSvc.lastMixedCheck.groupIDs)
+	require.Zero(t, adminSvc.lastMixedCheck)
 }
 
-func TestAccountHandlerCheckMixedChannelWithRisk(t *testing.T) {
+func TestAccountHandlerCheckMixedChannelIgnoresExternalGroupIDs(t *testing.T) {
 	adminSvc := newStubAdminService()
 	adminSvc.checkMixedErr = &service.MixedChannelError{
 		GroupID:         27,
@@ -74,15 +73,9 @@ func TestAccountHandlerCheckMixedChannelWithRisk(t *testing.T) {
 	require.Equal(t, float64(0), resp["code"])
 	data, ok := resp["data"].(map[string]any)
 	require.True(t, ok)
-	require.Equal(t, true, data["has_risk"])
-	require.Equal(t, "mixed_channel_warning", data["error"])
-	details, ok := data["details"].(map[string]any)
-	require.True(t, ok)
-	require.Equal(t, float64(27), details["group_id"])
-	require.Equal(t, "claude-max", details["group_name"])
-	require.Equal(t, "Antigravity", details["current_platform"])
-	require.Equal(t, "Anthropic", details["other_platform"])
-	require.Equal(t, int64(99), adminSvc.lastMixedCheck.accountID)
+	require.Equal(t, map[string]any{"has_risk": false}, data)
+	require.Zero(t, adminSvc.lastMixedCheck)
+	require.NotContains(t, rec.Body.String(), "claude-max")
 }
 
 func TestAccountHandlerCreateMixedChannelConflictSimplifiedResponse(t *testing.T) {
@@ -97,7 +90,7 @@ func TestAccountHandlerCreateMixedChannelConflictSimplifiedResponse(t *testing.T
 
 	body, _ := json.Marshal(map[string]any{
 		"name":        "ag-oauth-1",
-		"platform":    "antigravity",
+		"platform":    "openai",
 		"type":        "oauth",
 		"credentials": map[string]any{"refresh_token": "rt"},
 		"group_ids":   []int64{27},
@@ -158,6 +151,7 @@ func TestAccountHandlerBulkUpdateMixedChannelConflict(t *testing.T) {
 	router := setupAccountMixedChannelRouter(adminSvc)
 
 	body, _ := json.Marshal(map[string]any{
+		"schedulable": true,
 		"account_ids": []int64{1, 2, 3},
 		"group_ids":   []int64{27},
 	})
@@ -178,6 +172,7 @@ func TestAccountHandlerBulkUpdateMixedChannelConfirmSkips(t *testing.T) {
 	router := setupAccountMixedChannelRouter(adminSvc)
 
 	body, _ := json.Marshal(map[string]any{
+		"schedulable":                true,
 		"account_ids":                []int64{1, 2},
 		"group_ids":                  []int64{27},
 		"confirm_mixed_channel_risk": true,

@@ -63,7 +63,7 @@ func (r *personalRepository) MerchantNames(ctx context.Context, sourceIDs []stri
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	names := make(map[string]service.MerchantNameHistory)
 	for rows.Next() {
 		var id string
@@ -90,7 +90,7 @@ func procurementMerchants(ctx context.Context, db sqlExecutor, sourceID string) 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	merchants := []service.ProcurementMerchant{}
 	for rows.Next() {
 		var m service.ProcurementMerchant
@@ -118,7 +118,7 @@ func (r *personalRepository) PriceHistory(ctx context.Context, product, url stri
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := []service.PricePoint{}
 	for rows.Next() {
 		var p service.PricePoint
@@ -155,7 +155,7 @@ func (r *personalRepository) MarketHistory(ctx context.Context, product string, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	result := []service.MarketPoint{}
 	for rows.Next() {
 		var p service.MarketPoint

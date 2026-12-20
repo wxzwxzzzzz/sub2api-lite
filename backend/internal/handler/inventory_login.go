@@ -47,8 +47,8 @@ func (h *WorkspaceHandler) prepareAccountLogin(data map[string]any) (map[string]
 	if err != nil {
 		return nil, err
 	}
-	items := prepared["items"].([]map[string]string)
-	if len(items) != 1 {
+	items, ok := prepared["items"].([]map[string]string)
+	if !ok || len(items) != 1 {
 		return nil, service.BookError("请只填写当前账号的登录资料")
 	}
 	result["items"] = items
@@ -61,7 +61,7 @@ func (h *WorkspaceHandler) prepareNewAccountLogin(data map[string]any) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	if len(prepared["items"].([]map[string]string)) != 1 {
+	if items, ok := prepared["items"].([]map[string]string); !ok || len(items) != 1 {
 		return nil, service.BookError("请只填写当前账号的登录资料")
 	}
 	name, _ := data["name"].(string)

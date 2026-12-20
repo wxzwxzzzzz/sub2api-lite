@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"os/exec"
 	"strconv"
@@ -35,6 +36,8 @@ const (
 )
 
 var (
+	liteDB               *sql.DB
+	liteEntClient        *dbent.Client
 	integrationDB        *sql.DB
 	integrationDSN       string
 	integrationEntClient *dbent.Client
@@ -103,6 +106,29 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
+	// The inherited repository tests create multiple groups, keys and proxies.
+	// Keep a separate, fully migrated Lite database for single-workspace tests.
+	databaseURL, err := url.Parse(dsn)
+	if err != nil {
+		log.Fatalf("parse test database URL: %v", err)
+	}
+	if _, err = integrationDB.ExecContext(ctx, "CREATE DATABASE sub2api_lite_test"); err != nil {
+		log.Fatalf("create Lite test database: %v", err)
+	}
+	databaseURL.Path = "/sub2api_lite_test"
+	liteDB, err = openSQLWithRetry(ctx, databaseURL.String(), 30*time.Second)
+	if err != nil {
+		log.Fatalf("open Lite test database: %v", err)
+	}
+	if err = ApplyMigrations(ctx, liteDB); err != nil {
+		log.Fatalf("apply Lite migrations: %v", err)
+	}
+	liteEntClient = dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, liteDB)))
+	// Only the multi-tenant fixture uses caller-supplied account proxies.
+	if _, err = integrationDB.ExecContext(ctx, "DROP INDEX lite_one_group, lite_one_key, lite_one_proxy; DROP TRIGGER lite_account_proxy ON accounts"); err != nil {
+		log.Fatalf("prepare multi-tenant repository fixture: %v", err)
+	}
+
 	// 创建 ent client 用于集成测试
 	drv := entsql.OpenDB(dialect.Postgres, integrationDB)
 	integrationEntClient = dbent.NewClient(dbent.Driver(drv))
@@ -129,6 +155,7 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 
+	_ = liteEntClient.Close()
 	_ = integrationEntClient.Close()
 	_ = integrationRedis.Close()
 	_ = integrationDB.Close()

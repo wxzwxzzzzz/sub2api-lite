@@ -36,7 +36,7 @@ func localConsoleRequest(r *http.Request, bridge netip.Addr) bool {
 	}
 	src, err := netip.ParseAddrPort(r.RemoteAddr)
 	if err != nil || (!src.Addr().Unmap().IsLoopback() &&
-		!(bridge.IsPrivate() && bridge == src.Addr().Unmap())) {
+		(!bridge.IsPrivate() || bridge != src.Addr().Unmap())) {
 		return false
 	}
 	for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP"} {

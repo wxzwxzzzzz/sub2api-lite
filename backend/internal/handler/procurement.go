@@ -206,16 +206,22 @@ func procurementKey(product string, offset int) string {
 	return product + ":" + strconv.Itoa(offset)
 }
 
+func (f *procurementFeed) cachedPage(key string) (*procurementPage, bool) {
+	value, _ := f.pages.Get(key)
+	page, ok := value.(*procurementPage)
+	return page, ok && page != nil
+}
+
 func (f *procurementFeed) load(ctx context.Context, product string, offset int, force bool) (*procurementPage, error) {
 	key := procurementKey(product, offset)
 	if !force {
-		if cached, ok := f.pages.Get(key); ok {
-			return cached.(*procurementPage), nil
+		if cached, ok := f.cachedPage(key); ok {
+			return cached, nil
 		}
 	}
 	page, err, _ := f.requests.Do(key, func() (any, error) {
 		if !force {
-			if cached, ok := f.pages.Get(key); ok {
+			if cached, ok := f.cachedPage(key); ok {
 				return cached, nil
 			}
 		}
@@ -236,8 +242,8 @@ func (f *procurementFeed) load(ctx context.Context, product string, offset int, 
 			}
 			return fresh, nil
 		}
-		if last, ok := f.pages.Get("last:" + key); ok {
-			fallback := *last.(*procurementPage)
+		if last, ok := f.cachedPage("last:" + key); ok {
+			fallback := *last
 			fallback.Degraded = true
 			f.pages.Set(key, &fallback, time.Minute)
 			return &fallback, nil
@@ -247,7 +253,11 @@ func (f *procurementFeed) load(ctx context.Context, product string, offset int, 
 	if err != nil {
 		return nil, err
 	}
-	return page.(*procurementPage), nil
+	result, ok := page.(*procurementPage)
+	if !ok || result == nil {
+		return nil, fmt.Errorf("missing procurement page")
+	}
+	return result, nil
 }
 
 // Only the catalog's public shop link belongs to the merchant. A product URL
@@ -456,7 +466,7 @@ func (f *procurementFeed) fetch(ctx context.Context, endpoint string) (*procurem
 	if err != nil {
 		return nil, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusTooManyRequests {
 		wait := time.Minute
 		retry := res.Header.Get("Retry-After")

@@ -37,6 +37,7 @@ func TestFetchOpenAIModelsListUsesStandardRequestAndIsolatesCodexCache(t *testin
 		return ordinaryModelsUpstreamResponse(`{"object":"list","data":[{"id":"special-upstream-model","owned_by":"provider","created":1234,"custom":true},{"id":"gpt-image-1"},{"id":"text-embedding-3-large"}]}`), nil
 	}})
 	account := newCodexModelsAPIKeyTestAccount("https://models.example/v1")
+	account.Extra = map[string]any{ConcurrencyModeKey: "fixed"}
 	account.Credentials["header_overrides"] = map[string]any{"X-Account-Header": "value"}
 	account.Credentials["header_override_enabled"] = true
 	response, err := s.FetchOpenAIModelsList(context.Background(), account)

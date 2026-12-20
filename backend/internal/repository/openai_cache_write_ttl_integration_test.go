@@ -65,53 +65,43 @@ func TestUsageLogRepositoryCacheWriteTTLRoundTrip(t *testing.T) {
 	}
 }
 
+// Lite still migrates legacy channel pricing but has no commercial channel API.
 func TestChannelCacheWriteTTLPricesRoundTrip(t *testing.T) {
-	ctx := context.Background()
-	short, long, statsLong, intervalLong := 0.8125e-6, 1.625e-6, 0.75e-6, 3.25e-6
-	channel := &service.Channel{
-		Name: t.Name(), Status: service.StatusActive, BillingModelSource: service.BillingModelSourceRequested,
-		ModelPricing: []service.GroupModelPricing{{
-			Platform: service.PlatformOpenAI, Models: []string{"gpt-6-luna"}, BillingMode: service.BillingModeToken,
-			CacheWritePrice: &short, CacheWrite12hPrice: &long,
-			Intervals: []service.PricingInterval{{MinTokens: 100, CacheWrite12hPrice: &intervalLong}},
-		}},
-		AccountStatsPricingRules: []service.AccountStatsPricingRule{{
-			Name: "TTL accounting", GroupIDs: []int64{}, AccountIDs: []int64{}, Pricing: []service.GroupModelPricing{{
-				Platform: service.PlatformOpenAI, Models: []string{"gpt-6-luna"}, BillingMode: service.BillingModeToken,
-				CacheWritePrice: &short, CacheWrite12hPrice: &statsLong,
-				Intervals: []service.PricingInterval{{MinTokens: 100, CacheWrite12hPrice: &intervalLong}},
-			}},
-		}},
+	tx := testTx(t)
+	insert := func(query string, args ...any) int64 {
+		t.Helper()
+		var id int64
+		require.NoError(t, tx.QueryRowContext(t.Context(), query+" RETURNING id", args...).Scan(&id))
+		return id
 	}
-	repo := &channelRepository{db: integrationDB}
-	require.NoError(t, repo.Create(ctx, channel))
-	t.Cleanup(func() { require.NoError(t, repo.Delete(ctx, channel.ID)) })
-	loaded, err := repo.GetByID(ctx, channel.ID)
-	require.NoError(t, err)
-	require.InDelta(t, long, *loaded.ModelPricing[0].CacheWrite12hPrice, 1e-15)
-	require.InDelta(t, intervalLong, *loaded.ModelPricing[0].Intervals[0].CacheWrite12hPrice, 1e-15)
-	require.InDelta(t, statsLong, *loaded.AccountStatsPricingRules[0].Pricing[0].CacheWrite12hPrice, 1e-15)
-	require.InDelta(t, intervalLong, *loaded.AccountStatsPricingRules[0].Pricing[0].Intervals[0].CacheWrite12hPrice, 1e-15)
-	batch, err := repo.batchLoadModelPricing(ctx, []int64{channel.ID})
-	require.NoError(t, err)
-	require.InDelta(t, long, *batch[channel.ID][0].CacheWrite12hPrice, 1e-15)
-	stats, err := repo.batchLoadAccountStatsPricingRules(ctx, []int64{channel.ID})
-	require.NoError(t, err)
-	require.InDelta(t, statsLong, *stats[channel.ID][0].Pricing[0].CacheWrite12hPrice, 1e-15)
-
-	zero := 0.0
-	pricing := &loaded.ModelPricing[0]
-	pricing.CacheWrite12hPrice = &zero
-	require.NoError(t, repo.UpdateModelPricing(ctx, pricing))
-	listed, err := repo.ListModelPricing(ctx, channel.ID)
-	require.NoError(t, err)
-	require.NotNil(t, listed[0].CacheWrite12hPrice)
-	require.Zero(t, *listed[0].CacheWrite12hPrice)
-
-	pricing.CacheWrite12hPrice = nil
-	require.NoError(t, repo.ReplaceModelPricing(ctx, channel.ID, []service.GroupModelPricing{*pricing}))
-	listed, err = repo.ListModelPricing(ctx, channel.ID)
-	require.NoError(t, err)
-	require.Nil(t, listed[0].CacheWrite12hPrice)
-	require.InDelta(t, intervalLong, *listed[0].Intervals[0].CacheWrite12hPrice, 1e-15)
+	channel := insert("INSERT INTO channels(name) VALUES ($1)", t.Name())
+	rule := insert("INSERT INTO channel_account_stats_pricing_rules(channel_id) VALUES ($1)", channel)
+	for _, tc := range []struct {
+		table, parent string
+		id            int64
+		long          float64
+	}{
+		{"channel_", "channel_id", channel, 1.625e-6},
+		{"channel_account_stats_", "rule_id", rule, 0.75e-6},
+	} {
+		model := tc.table + "model_pricing"
+		interval := tc.table + "pricing_intervals"
+		pricing := insert("INSERT INTO "+model+"("+tc.parent+",cache_write_12h_price) VALUES ($1,$2)", tc.id, tc.long)
+		insert("INSERT INTO "+interval+"(pricing_id,min_tokens,cache_write_12h_price) VALUES ($1,100,$2)", pricing, 3.25e-6)
+		check := func(want *float64) {
+			t.Helper()
+			var actual *float64
+			var tier float64
+			err := tx.QueryRowContext(t.Context(), "SELECT m.cache_write_12h_price,i.cache_write_12h_price FROM "+model+" m JOIN "+interval+" i ON i.pricing_id=m.id WHERE m.id=$1", pricing).Scan(&actual, &tier)
+			require.NoError(t, err)
+			require.Equal(t, want, actual)
+			require.InDelta(t, 3.25e-6, tier, 1e-15)
+		}
+		check(&tc.long)
+		for _, value := range []*float64{new(float64), nil} {
+			_, err := tx.ExecContext(t.Context(), "UPDATE "+model+" SET cache_write_12h_price=$1 WHERE id=$2", value, pricing)
+			require.NoError(t, err)
+			check(value)
+		}
+	}
 }

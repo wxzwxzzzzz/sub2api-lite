@@ -226,7 +226,7 @@ func TestGatewayMessagesStickyWritebackAfterForward(t *testing.T) {
 				group := &service.Group{
 					ID: groupID, Hydrated: true, Platform: service.PlatformAnthropic, Status: service.StatusActive,
 					RateMultiplier: 1, SubscriptionType: service.SubscriptionTypeStandard,
-					ProfitControlEnabled: tt.profitGate, ProfitMinMargin: 0.5,
+					ProfitControlEnabled: tt.profitGate, ProfitMinMargin: 0, // Lite 的账号倍率固定为 1。
 				}
 				newAccount := func(id int64, priority int, schedulable bool) *service.Account {
 					rate := 0.1

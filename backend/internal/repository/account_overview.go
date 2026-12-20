@@ -123,7 +123,7 @@ func (r *accountRepository) overviewRows(ctx context.Context, q *dbent.AccountQu
 	if err != nil {
 		return nil, err
 	}
-	defer issues.Close()
+	defer func() { _ = issues.Close() }()
 	for issues.Next() {
 		var id int64
 		var category string
@@ -166,7 +166,7 @@ func (r *accountRepository) addAudioInfo(ctx context.Context, data map[int64]ser
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id int64
 		var raw []byte

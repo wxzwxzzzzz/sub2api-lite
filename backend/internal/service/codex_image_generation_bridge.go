@@ -48,27 +48,6 @@ func normalizeCodexImageGenerationExplicitToolPolicy(value string) string {
 	}
 }
 
-func platformBoolOverride(values map[string]any, key string, platform string) *bool {
-	if values == nil {
-		return nil
-	}
-	if v, ok := values[key].(bool); ok {
-		return boolOverridePtr(v)
-	}
-	raw, ok := values[key].(map[string]any)
-	if !ok {
-		return nil
-	}
-	platform = strings.TrimSpace(platform)
-	if platform == "" {
-		return nil
-	}
-	if v, ok := raw[platform].(bool); ok {
-		return boolOverridePtr(v)
-	}
-	return nil
-}
-
 // CodexImageGenerationBridgeOverride returns the account-level override for Codex
 // image_generation bridge injection. Nil means follow the channel/global policy.
 func (a *Account) CodexImageGenerationBridgeOverride() *bool {

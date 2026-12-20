@@ -537,7 +537,7 @@ func TestGeminiCachedContentStorageCostInAccountStats(t *testing.T) {
 			}
 			require.InDelta(t, tc.wantStats, statsCost, 1e-12, "账号统计成本须含存储费且只计一次")
 			require.NotNil(t, log.AccountRateMultiplier)
-			require.InDelta(t, tc.wantStats*accountRate, statsCost**log.AccountRateMultiplier, 1e-12, "成本 = 统计成本 × 账号倍率")
+			require.InDelta(t, 1.0, *log.AccountRateMultiplier, 1e-12, "Lite 忽略历史账号倍率")
 		})
 	}
 }

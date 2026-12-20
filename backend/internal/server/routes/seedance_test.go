@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestSeedanceNativeRoutes(t *testing.T) {
+func TestLiteOmitsSeedanceNativeRoutes(t *testing.T) {
 	router := newGatewayRoutesTestRouter()
 	for _, prefix := range []string{"/api/v3", "/v3", "/v1", ""} {
 		for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
@@ -20,15 +20,15 @@ func TestSeedanceNativeRoutes(t *testing.T) {
 			}
 			w := httptest.NewRecorder()
 			router.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(`{"model":"seedance","content":[{"type":"text","text":"waves"}]}`)))
-			require.NotEqual(t, http.StatusNotFound, w.Code, method+" "+path)
+			require.Equal(t, http.StatusNotFound, w.Code, method+" "+path)
 		}
 	}
 }
 
-func TestSeedanceRejectsOtherPlatforms(t *testing.T) {
+func TestLiteOmitsSeedanceForOtherPlatforms(t *testing.T) {
 	for _, platform := range []string{service.PlatformGrok, service.PlatformAnthropic, service.PlatformGemini} {
 		w := httptest.NewRecorder()
 		newGatewayRoutesTestRouter(platform).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(`{"model":"seedance","content":[{}]}`)))
-		require.Equal(t, http.StatusForbidden, w.Code)
+		require.Equal(t, http.StatusNotFound, w.Code)
 	}
 }

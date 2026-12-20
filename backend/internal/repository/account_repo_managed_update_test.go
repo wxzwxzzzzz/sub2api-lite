@@ -194,9 +194,9 @@ func updatedAccountRows(id int64, extra string) *sqlmock.Rows {
 func TestLockAndMergeAccountExtraPreservesTrainingChoice(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	client := dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, db)))
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	mock.ExpectQuery(`(?s)SELECT.*FOR NO KEY UPDATE`).
 		WillReturnRows(sqlmock.NewRows(openCodeGoMergeMockColumns()).
 			AddRow(false, true, nil, nil, nil, false, nil, nil, nil, nil, `"training_on"`, `true`))

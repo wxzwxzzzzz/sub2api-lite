@@ -680,10 +680,6 @@ func (s *adminServiceImpl) invalidateOpenAIVideoOptInCache() {
 	}
 }
 
-type userGroupRateBatchReader interface {
-	GetByUserIDs(ctx context.Context, userIDs []int64) (map[int64]map[int64]float64, error)
-}
-
 // NewAdminService creates a new AdminService
 func NewAdminService(
 	cfg *config.Config,

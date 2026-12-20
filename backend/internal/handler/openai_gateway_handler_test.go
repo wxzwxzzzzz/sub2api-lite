@@ -2041,7 +2041,6 @@ type openAIResponsesWSUsageLogCase struct {
 	secondPayload             string
 	userAgent                 *string
 	ingressMode               string
-	billingModelSource        string
 	accountModelMapping       map[string]any
 	afterFirstUpstreamRequest func() error
 	// group 覆盖 apiKey.Group（分组级模型白名单测试用）；nil 保持原有无分组行为。
