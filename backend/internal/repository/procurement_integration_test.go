@@ -15,6 +15,8 @@ import (
 func TestProcurementMerchantNameBackfill(t *testing.T) {
 	tx := testTx(t)
 	ctx := context.Background()
+	// PostgreSQL 18.1 rejects a data-modifying CTE targeting the lite_orders
+	// view. Seed the stored records and exercise the view through the queries.
 	_, err := tx.ExecContext(ctx, `
 		WITH shops AS (
 			INSERT INTO lite_merchants (platform, external_id, name) VALUES
@@ -24,7 +26,7 @@ func TestProcurementMerchantNameBackfill(t *testing.T) {
 				('manual', '16688-s70001', '手工名称')
 			RETURNING id, name
 		)
-		INSERT INTO lite_orders (merchant_id, shop, product, title, url, currency, quantity, method)
+		INSERT INTO lite_order_records (merchant_id, shop, product, title, url, currency, quantity, method)
 		SELECT id, name, 'account', 'test', 'https://www.16688.com.cn/goods/' ||
 			CASE WHEN name = '归属不明' THEN 'G70002' ELSE 'G70001' END, 'CNY', 1, 'other' FROM shops;
 
@@ -82,7 +84,7 @@ func TestProcurementMerchantDirectory(t *testing.T) {
 				('16688', 'unconfirmed-79999', '店铺待核对')
 			RETURNING id, name, platform
 		)
-		INSERT INTO lite_orders (merchant_id, shop, product, title, currency, quantity, method, created_at)
+		INSERT INTO lite_order_records (merchant_id, shop, product, title, currency, quantity, method, created_at)
 		SELECT id, name, 'account', 'test', 'CNY', 1, 'other',
 			CASE WHEN platform = 'manual' THEN '2025-05-01' ELSE '2025-04-01' END::timestamptz FROM shops;
 		INSERT INTO lite_orders (merchant_id, shop, product, title, currency, quantity, method, created_at)
