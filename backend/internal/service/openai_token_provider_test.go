@@ -86,11 +86,105 @@ func (s *openAITokenCacheStub) ReleaseRefreshLock(ctx context.Context, cacheKey 
 
 // openAIAccountRepoStub is a minimal stub implementing only the methods used by OpenAITokenProvider
 type openAIAccountRepoStub struct {
+	AccountRepository
 	account      *Account
 	getErr       error
 	updateErr    error
 	getCalled    int32
 	updateCalled int32
+}
+
+func TestOpenAITokenProvider_LoginCacheConsistency(t *testing.T) {
+	account := func(token string) *Account {
+		return &Account{ID: 17, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{
+			"access_token": token, "expires_at": time.Now().Add(time.Hour).Format(time.RFC3339),
+		}}
+	}
+	for _, tc := range []struct {
+		name, snapshot, cached string
+		writes                 int32
+	}{
+		{"matching hit", "current", "current", 0},
+		{"login left old cache", "current", "previous", 1},
+		{"scheduler behind cache", "previous", "current", 0},
+		{"both older than login", "previous", "older", 1},
+		{"cache removed during old request", "previous", "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &openAIAccountRepoStub{account: account("current")}
+			cache := newOpenAITokenCacheStub()
+			key := OpenAITokenCacheKey(repo.account)
+			cache.tokens[key] = tc.cached
+			provider := NewOpenAITokenProvider(repo, cache, nil)
+			got, err := provider.GetAccessToken(t.Context(), account(tc.snapshot))
+			require.NoError(t, err)
+			require.Equal(t, "current", got)
+			require.Equal(t, tc.writes, cache.setCalled)
+			require.NotEqual(t, "previous", cache.tokens[key])
+			if tc.cached != "" {
+				require.Equal(t, "current", cache.tokens[key])
+			}
+			if tc.cached == tc.snapshot {
+				require.Zero(t, repo.getCalled)
+			}
+		})
+	}
+	repo := &openAIAccountRepoStub{getErr: errors.New("storage unavailable")}
+	cache := newOpenAITokenCacheStub()
+	a := account("current")
+	cache.tokens[OpenAITokenCacheKey(a)] = "previous"
+	provider := NewOpenAITokenProvider(repo, cache, nil)
+	got, err := provider.GetAccessToken(t.Context(), a)
+	require.ErrorIs(t, err, repo.getErr)
+	require.Empty(t, got)
+	require.Zero(t, cache.setCalled)
+}
+
+func TestOpenAITokenProvider_LoginWhileWaitingForRefresh(t *testing.T) {
+	old := &Account{ID: 17, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"access_token": "before"}}
+	current := &Account{ID: 17, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Credentials: map[string]any{"access_token": "current"}}
+	cache := newOpenAITokenCacheStub()
+	provider := NewOpenAITokenProvider(&openAIAccountRepoStub{account: current}, cache, nil)
+	cache.tokens[OpenAITokenCacheKey(old)] = "superseded"
+	token, err := provider.waitForTokenAfterLockRace(t.Context(), old)
+	require.NoError(t, err)
+	require.Empty(t, token)
+	cache.tokens[OpenAITokenCacheKey(old)] = "current"
+	token, err = provider.waitForTokenAfterLockRace(t.Context(), old)
+	require.NoError(t, err)
+	require.Equal(t, "current", token)
+}
+
+type loginCommitStub struct {
+	liteLoginStore
+	err     error
+	version any
+}
+
+func (s *loginCommitStub) CompleteLogin(_ context.Context, _ LiteLogin, credentials map[string]any) (int64, error) {
+	s.version = credentials["_token_version"]
+	return 17, s.err
+}
+
+func TestOpenAITokenProvider_InvalidateAfterLoginCommit(t *testing.T) {
+	cache := newOpenAITokenCacheStub()
+	key := OpenAITokenCacheKey(&Account{ID: 17})
+	other := OpenAITokenCacheKey(&Account{ID: 18})
+	cache.tokens[key], cache.tokens[other] = "old", "unrelated"
+	provider := NewOpenAITokenProvider(nil, cache, nil)
+	store := &loginCommitStub{err: ErrLiteLoginChanged}
+	_, err := provider.completeLiteLogin(t.Context(), store, LiteLogin{AccountID: 17}, map[string]any{"access_token": "discarded"})
+	require.ErrorIs(t, err, ErrLiteLoginChanged)
+	require.Equal(t, "old", cache.tokens[key])
+
+	store.err = nil
+	id, err := provider.completeLiteLogin(t.Context(), store, LiteLogin{UnitID: 3}, map[string]any{"access_token": "current"})
+	require.NoError(t, err)
+	require.Equal(t, int64(17), id)
+	require.IsType(t, int64(0), store.version)
+	require.NotZero(t, store.version)
+	require.NotContains(t, cache.tokens, key)
+	require.Equal(t, "unrelated", cache.tokens[other])
 }
 
 func (r *openAIAccountRepoStub) GetByID(ctx context.Context, id int64) (*Account, error) {

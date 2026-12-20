@@ -16,9 +16,15 @@ import (
 type quotaAuthRepo struct {
 	*stubQuotaAccountRepo
 	auth     []bool
+	history  []string
 	revoked  int64
 	stale    bool
 	writeErr error
+}
+
+func (r *quotaAuthRepo) RecordQuotaResult(_ context.Context, _ int64, _, reason string, _ int64) error {
+	r.history = append(r.history, reason)
+	return nil
 }
 
 func (r *quotaAuthRepo) RecordOpenAIRevocation(_ context.Context, owner *Account) (bool, error) {
@@ -71,8 +77,9 @@ func TestLiteOpenAIRevocation(t *testing.T) {
 	quota := NewOpenAIQuotaService(repo, nil, NewOpenAITokenProvider(repo, cache, nil), newQuotaRedirectingFactory(srv), nil)
 	svc := &AccountUsageService{accountRepo: repo, openAIQuotaService: quota, cache: &UsageCache{}}
 	repo.stale = true
-	_, err := quota.QueryUsage(ctx, 100)
+	_, err := svc.refreshOpenAIWindows(ctx, a)
 	require.Equal(t, "OPENAI_QUOTA_AUTH_CHANGED", infraerrors.Reason(err))
+	require.Empty(t, repo.history)
 	require.Empty(t, cache.evicted)
 	repo.stale = false
 	repo.writeErr = errors.New("write failed")
@@ -121,10 +128,13 @@ func TestLiteQuotaAuth(t *testing.T) {
 		Credentials: map[string]any{"chatgpt_account_id": "example", "access_token": "fake-token"},
 		Extra:       map[string]any{"codex_usage_updated_at": stamp.Format(time.RFC3339), "codex_5h_used_percent": 17.0, "codex_7d_used_percent": 38.0}}
 	repo := &quotaAuthRepo{stubQuotaAccountRepo: &stubQuotaAccountRepo{accounts: map[int64]*Account{100: account}}}
-	cache := &stubQuotaTokenCache{tokens: map[string]string{OpenAITokenCacheKey(account): "fake-token"}}
+	cache := &stubQuotaTokenCache{tokens: map[string]string{OpenAITokenCacheKey(account): "previous-login"}}
 	var response, reads, details atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("Authorization") != "Bearer fake-token" {
+			t.Error("quota request used the previous login")
+		}
 		if r.URL.Path != "/backend-api/wham/usage" {
 			details.Add(1)
 			w.WriteHeader(http.StatusUnauthorized)
@@ -147,6 +157,7 @@ func TestLiteQuotaAuth(t *testing.T) {
 	require.Equal(t, 17.0, u.FiveHour.Utilization)
 	require.True(t, u.UpdatedAt.Equal(stamp))
 	require.Equal(t, []bool{true}, repo.auth)
+	require.Equal(t, []string{"401"}, repo.history)
 	_, err = quota.QueryUsage(ctx, 100)
 	require.Error(t, err)
 	require.Equal(t, []bool{true, true}, repo.auth)
