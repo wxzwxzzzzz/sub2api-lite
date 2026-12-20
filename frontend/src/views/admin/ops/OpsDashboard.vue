@@ -131,7 +131,7 @@
           :platform="platform"
           :group-id="groupId"
           :error-type="errorDetailsType"
-          :initial-view="!detailed && errorDetailsType === 'request' ? 'all' : 'errors'"
+          :initial-view="errorDetailsType === 'request' && (!detailed || route.query.open_error_details === '1') ? 'all' : 'errors'"
           :resume-state="resumeListState"
           @update:show="showErrorDetails = $event"
           @openErrorDetail="openError"
@@ -158,7 +158,7 @@
 <script setup lang="ts">
 import { calendarPresets, dateRange, rangeBounds } from '@/utils/dateRange'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useDebounceFn, useIntervalFn, useStorage } from '@vueuse/core'
+import { useDebounceFn, useIntervalFn } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -244,7 +244,7 @@ const isFullscreen = computed(() => {
   return val === '1' || val === 'true'
 })
 
-const preferDetail = useStorage('lite.ops.detailed', false)
+const preferDetail = ref(true)
 const detailed = computed(() => isFullscreen.value || preferDetail.value)
 const showDiagnostics = computed(() => opsEnabled.value && detailed.value && hasLoadedOnce.value)
 

@@ -4,14 +4,16 @@
     {{ t('admin.dashboard.noUsageRecords') }}
   </div>
   <div v-else class="mt-4">
-    <div class="flex flex-wrap items-baseline gap-x-5 gap-y-1 text-xs text-gray-500 tabular-nums dark:text-dark-400" aria-live="polite">
-      <span :title="number(summary.tokens) + ' Token'" class="text-sm">
-        <strong class="mr-1 text-2xl font-semibold tracking-tight text-gray-900 dark:text-white">{{ compact(summary.tokens) }}</strong>
-        {{ t('admin.dashboard.tokens') }}
-      </span>
-      <span>{{ t('admin.dashboard.requests') }} <b>{{ number(summary.requests) }}</b></span>
-      <span>{{ t('usage.cacheHitRate') }} <b>{{ percent(summary.hitRate) }}</b></span>
-      <span :title="costDetails(summary)">{{ costLabel }} <b>{{ displayedCost(summary) }}</b></span>
+    <div v-if="showSummary || focused" class="flex flex-wrap items-baseline gap-x-5 gap-y-1 text-xs text-gray-500 tabular-nums dark:text-dark-400" aria-live="polite">
+      <template v-if="showSummary">
+        <span :title="number(summary.tokens) + ' Token'" class="text-sm">
+          <strong class="mr-1 text-2xl font-semibold tracking-tight text-gray-900 dark:text-white">{{ compact(summary.tokens) }}</strong>
+          {{ t('admin.dashboard.tokens') }}
+        </span>
+        <span>{{ t('admin.dashboard.requests') }} <b>{{ number(summary.requests) }}</b></span>
+        <span>{{ t('usage.cacheHitRate') }} <b>{{ percent(summary.hitRate) }}</b></span>
+        <span :title="costDetails(summary)">{{ costLabel }} <b>{{ displayedCost(summary) }}</b></span>
+      </template>
       <button v-if="focused" type="button" class="inline-flex max-w-full items-center gap-1 rounded-md bg-primary-50 px-2 py-1 font-medium text-primary-700 dark:bg-primary-950 dark:text-primary-300"
         :aria-label="t('admin.dashboard.showAllModels')" @click="selected = null">
         <span class="truncate">{{ modelName(focused.name) }}</span><Icon name="x" size="xs" />
@@ -55,11 +57,11 @@ import { useMutationObserver } from '@vueuse/core'
 import { Bar } from 'vue-chartjs'
 import { BarElement, CategoryScale, Chart, LinearScale, Tooltip, type ChartOptions } from 'chart.js'
 import Icon from '@/components/icons/Icon.vue'
-import { groupByModel, percent, sumUsage, trendLabels, type ModelTrendProps } from './modelTokenTrend'
+import { formatUsageCost as money, groupByModel, percent, sumUsage, trendLabels, type ModelTrendProps } from './modelTokenTrend'
 
 Chart.register(BarElement, CategoryScale, LinearScale, Tooltip)
 
-const props = withDefaults(defineProps<ModelTrendProps>(), { showAccountCost: true })
+const props = withDefaults(defineProps<ModelTrendProps>(), { showAccountCost: true, showSummary: true })
 const { t, locale } = useI18n()
 const metrics = ['tokens', 'actual'] as const
 const distribution = ref<typeof metrics[number]>('tokens')
@@ -80,7 +82,6 @@ const notation = new Intl.NumberFormat('en', { notation: 'compact', maximumFract
 const compact = (value: number) => notation.format(value)
 const tokenAmount = (value: number) => compact(value) + ' Token'
 const number = (value: number) => value.toLocaleString(locale.value)
-const money = (value: number) => '$' + value.toFixed(value > 0 && value < 0.01 ? 4 : 2)
 const modelName = (name: string) => name || t('usage.unknown')
 const costLabel = computed(() => t(props.showAccountCost ? 'admin.dashboard.accountCost' : 'usage.totalCost'))
 const displayedCost = (s: ReturnType<typeof sumUsage>) => money(props.showAccountCost ? s.account : s.actual)

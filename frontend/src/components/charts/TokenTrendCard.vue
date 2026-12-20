@@ -30,12 +30,13 @@
       </button>
     </div>
 
+    <slot />
     <div v-if="loading" class="flex h-80 items-center justify-center"><LoadingSpinner /></div>
     <div v-else-if="failed" class="flex h-64 items-center justify-center text-sm text-gray-500" role="alert">
       {{ t(errorKey) }}
     </div>
     <ModelTokenTrend v-else v-model:selected-model="selectedModel" v-bind="range" :points="points" :generated-at="generatedAt"
-      :show-account-cost="showAccountCost" />
+      :show-summary="!$slots.default" :show-account-cost="showAccountCost" />
   </section>
 </template>
 

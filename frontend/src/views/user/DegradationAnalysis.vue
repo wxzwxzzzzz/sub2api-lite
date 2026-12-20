@@ -1,41 +1,43 @@
 <template>
   <AppLayout>
     <section class="space-y-4 text-sm tabular-nums text-gray-700 dark:text-gray-200">
-      <div class="flex flex-wrap items-end gap-3">
-        <DateRangePicker v-bind="period" :max-days="93" @change="period = $event; load()" />
-        <label
-          >来源<select v-model.number="merchant" class="input">
-            <option :value="0">全部商家</option>
-            <option :value="-1">未关联</option>
-            <option v-for="[id, name] in shops" :key="id" :value="id">{{ name }} #{{ id }}</option>
-          </select></label
-        >
-        <label
-          >批次<select v-model.number="batch" class="input">
-            <option :value="0">全部批次</option>
-            <option v-for="o in books?.orders.filter((o) => o.product === 'account')" :key="o.id" :value="o.id">
-              {{ merchantLabel(o.shop, books?.merchants?.[o.merchant_id]) }} #{{ o.id }}
-            </option>
-          </select></label
-        >
-        <label
-          >账号<select v-model.number="account" class="input max-w-60">
-            <option :value="0">全部账号</option>
-            <option v-for="a in books?.accounts" :key="a.id" :value="a.id">{{ a.name }} #{{ a.id }}</option>
-          </select></label
-        >
-        <button class="btn btn-primary" :disabled="busy" @click="load">查询</button>
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="mr-auto inline-flex gap-1 rounded-xl bg-gray-100 p-1 dark:bg-dark-900">
+          <button v-for="tab in views" :key="tab.key" type="button" class="rounded-lg px-3 py-1.5 font-medium"
+            :aria-pressed="view === tab.key"
+            :class="view === tab.key ? 'bg-white text-primary-700 shadow-sm dark:bg-dark-700 dark:text-primary-300' : 'text-gray-500'"
+            @click="view = tab.key">{{ tab.label }}</button>
+        </div>
+        <DateRangePicker v-bind="period" :max-days="93" @change="period = $event" />
+        <select v-model.number="merchant" aria-label="来源" class="input !w-40" @change="batch = 0; account = 0">
+          <option :value="0">全部商家</option>
+          <option :value="-1">未关联</option>
+          <option v-for="[id, name] in shops" :key="id" :value="id">{{ name }} #{{ id }}</option>
+        </select>
+        <select v-model.number="batch" aria-label="批次" class="input !w-36" :disabled="merchant === -1" @change="account = 0">
+          <option :value="0">全部批次</option>
+          <option v-for="o in orders" :key="o.id" :value="o.id">
+            #{{ o.id }} · {{ merchantLabel(o.shop, books?.merchants?.[o.merchant_id]) }}
+          </option>
+        </select>
+        <select v-model.number="account" aria-label="账号" class="input !w-48">
+          <option :value="0">全部账号</option>
+          <option v-for="a in books?.accounts" :key="a.id" :value="a.id">{{ a.name }} #{{ a.id }}</option>
+        </select>
+        <button type="button" class="btn btn-secondary !p-2.5" :disabled="busy" aria-label="刷新" title="刷新" @click="load">
+          <Icon name="refresh" :class="{ 'animate-spin': busy }" size="sm" />
+        </button>
       </div>
+      <p v-if="bookError" role="alert" class="text-amber-600">筛选项读取失败，仍可查看检测结果。<button class="underline" @click="loadBooks">重试</button></p>
       <p v-if="error" class="text-rose-600" role="alert">{{ error }}</p>
       <p v-else-if="busy">正在汇总检测记录…</p>
-      <template v-else-if="data">
-        <div class="grid grid-cols-5 gap-3">
-          <div v-for="m in metrics" :key="m[0]" class="card px-4 py-3">
-            <span class="text-xs text-gray-500">{{ m[0] }}</span
-            ><strong class="mt-1 block text-xl">{{ m[1] }}</strong>
-          </div>
-        </div>
-        <div class="card space-y-4 p-4">
+      <DegradationAccounts v-else-if="view === 'accounts' && history" :data="history" :books="books" />
+      <template v-else-if="view === 'details' && data">
+        <details class="card space-y-4 p-4">
+          <summary class="cursor-pointer font-medium">
+            负载与分组对比
+            <span class="ml-2 text-xs font-normal text-gray-500">可比 {{ paired.length }} 段 · 有并发和额度数据 {{ usable }} 段 · 无法确认 {{ data.uncertain }} 次</span>
+          </summary>
           <div class="flex flex-wrap items-center gap-4">
             <label
               >按<select v-model="dimension" class="input !inline-block !w-auto">
@@ -54,6 +56,9 @@
             </template>
             <button v-if="focus" class="text-primary-600" @click="focus = ''">清除分组 ×</button>
           </div>
+          <p v-if="transitions" class="text-xs" :class="includedTransitions ? 'text-gray-500' : 'text-amber-600 dark:text-amber-400'">
+            已加载记录中有 {{ transitions }} 次从正常转为降智，其中 {{ includedTransitions }} 次符合当前对比条件。
+          </p>
           <div v-if="groups.length" class="max-h-64 space-y-2 overflow-auto">
             <div v-for="g in groups" :key="g.key" class="flex items-center gap-4 rounded p-1 hover:bg-gray-50 dark:hover:bg-dark-800">
               <div v-if="g.source" class="w-56 shrink-0">
@@ -76,13 +81,13 @@
             分子是正常转为降智的次数，分母含保持正常的时段。仅对比相同版本、模型和间隔的相邻自动检测。负载取前次正常之前
             10 分钟，缺失或跨重置的样本不参与负载分组。音频检测只反映输入支持情况，关联不代表原因。
           </p>
-          <div v-if="data.truncated" class="flex flex-wrap items-center gap-3 text-xs text-amber-600">
+        </details>
+        <div v-if="data.truncated" class="flex flex-wrap items-center gap-3 text-xs text-amber-600">
             <span>当前汇总已加载的 {{ rows.length.toLocaleString() }} 条明确检测。无法确认次数按查询全时段统计。</span>
             <button class="btn btn-secondary btn-sm" :disabled="loadingMore || dirty" @click="more">
               {{ loadingMore ? '读取中…' : dirty ? '条件已变，请重新查询' : '加载更早的检测并合并统计' }}
             </button>
             <span v-if="moreError" role="alert">{{ moreError }}</span>
-          </div>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button
@@ -101,7 +106,7 @@
               <tr>
                 <th>检测时间</th>
                 <th>账号 / 来源</th>
-                <th>判定</th>
+                <th>结果 / 方式</th>
                 <th>模型 / 间隔</th>
                 <th>峰值 / 发起</th>
                 <th>5h / 7d 每分钟</th>
@@ -121,12 +126,12 @@
                     transition(r)
                       ? '转为降智'
                       : r.verdict === 'healthy'
-                        ? '正常'
+                        ? (r.prior_verdict === 'degraded' ? '恢复正常' : '正常')
                         : r.prior_verdict
                           ? '持续降智'
                           : '初次检出'
                   }}
-                  · {{ categories[r.coverage] }}
+                  · {{ sourceLabel(r) }}
                 </td>
                 <td>{{ r.model || '—' }} / {{ r.interval_minutes || '—' }} 分</td>
                 <td>{{ r.peak ?? '—' }} / {{ r.starts ?? '—' }}</td>
@@ -151,6 +156,9 @@
   </AppLayout>
 </template>
 <script setup lang="ts">
+import DegradationAccounts from './DegradationAccounts.vue'
+import { sourceLabel, type History } from './degradationHistory'
+import Icon from '@/components/icons/Icon.vue'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import { dateRange, rangeBounds } from '@/utils/dateRange'
@@ -168,6 +176,7 @@ type Row = {
   shop: string
   merchant_id: number
   order_id: number
+  source: string
   prior_verdict: string
   observed_at: string
   verdict: string
@@ -180,6 +189,10 @@ type Row = {
   model: string
   age_hours: number | null
 }
+const views = [{ key: 'accounts', label: '账号变化' }, { key: 'details', label: '检测明细' }] as const
+const view = ref<'accounts' | 'details'>('accounts')
+const history = shallowRef<History>()
+const bookError = ref(false)
 const period = ref(dateRange('7days'))
 const initial = new URLSearchParams(window.location.search)
 const account = ref(Number(initial.get('account')) || 0),
@@ -191,20 +204,20 @@ const account = ref(Number(initial.get('account')) || 0),
 type Analysis = { rows: Row[]; uncertain: number; truncated: boolean }
 const books = shallowRef<Books>(), data = shallowRef<Analysis>()
 const loadingMore = ref(false), moreError = ref('')
-const selection = computed(() => [period.value.preset, period.value.startDate, period.value.endDate, account.value, merchant.value, batch.value].join('|'))
+const selection = computed(() => [view.value, period.value.preset, period.value.startDate, period.value.endDate, account.value, merchant.value, batch.value].join('|'))
 const lastQuery = ref('')
 const dirty = computed(() => lastQuery.value !== selection.value)
 let queryVersion = 0
 const shops = computed(() => new Map(books.value?.orders.map(o =>
   [o.merchant_id, merchantLabel(o.shop, books.value?.merchants?.[o.merchant_id])])))
+const orders = computed(() => books.value?.orders.filter(o => o.product === 'account' && (!merchant.value || o.merchant_id === merchant.value)))
 const categories: Record<string, string> = {
   all: '全部',
-  paired: '相邻自动检测',
-  first: '首次观察',
-  manual: '含手动检测',
-  gap: '检测空档',
-  different: '条件变化',
-  ongoing: '前次已降智'
+  degraded: '降智',
+  recovered: '恢复正常',
+  first: '首次检测',
+  automatic: '自动检测',
+  manual: '手动检测'
 }
 const dimensions = ['负载', '账号', '模型', '时段', '来源', '批次', '启用时长', '间隔']
 const dimension = ref('负载'),
@@ -216,16 +229,9 @@ const peak = useStorage('lite.analysis.peak', 3),
 const transition = (r: Row) => r.prior_verdict === 'healthy' && r.verdict === 'degraded'
 const rows = computed(() => data.value?.rows ?? [])
 const paired = computed(() => rows.value.filter((r) => r.coverage === 'paired'))
-const metrics = computed(
-  () =>
-    [
-      ['转为降智（含手动）', rows.value.filter(transition).length],
-      ['可比时段', paired.value.length],
-      ['独立账号', new Set(rows.value.map((r) => r.account_id)).size],
-      ['首次观察即降智', rows.value.filter((r) => !r.prior_verdict && r.verdict === 'degraded').length],
-      ['无法确认', data.value?.uncertain ?? 0]
-    ] as const
-)
+const usable = computed(() => paired.value.filter(r => r.peak != null && r.five_rate != null).length)
+const transitions = computed(() => rows.value.filter(transition).length)
+const includedTransitions = computed(() => groups.value.reduce((count, g) => count + g.bad, 0))
 const simultaneous = computed(() => {
   const m = new Map<string, Set<number>>()
   for (const r of rows.value.filter(transition)) {
@@ -288,14 +294,16 @@ const groups = computed(() => {
     }
   })
 })
-const count = (k: string) => (k === 'all' ? rows.value.length : rows.value.filter((r) => r.coverage === k).length)
-const visible = computed(() =>
-  rows.value.filter((r) =>
-    focus.value
-      ? r.coverage === 'paired' && group(r) === focus.value
-      : filter.value === 'all' || r.coverage === filter.value
-  )
-)
+function matches(r: Row, key: string) {
+  if (key === 'first') return !r.prior_verdict
+  if (key === 'degraded') return r.verdict === 'degraded'
+  if (key === 'recovered') return r.verdict === 'healthy' && r.prior_verdict === 'degraded'
+  return key === 'all' || r.source === key + '_check'
+}
+const count = (key: string) => rows.value.filter(r => matches(r, key)).length
+const visible = computed(() => rows.value.filter(r => focus.value
+  ? r.coverage === 'paired' && group(r) === focus.value
+  : matches(r, filter.value)))
 watch([dimension, peak, rate], () => (focus.value = ''))
 let queriedRange = rangeBounds(period.value)
 function queryParams() {
@@ -330,7 +338,14 @@ async function load() {
   busy.value = true
   error.value = ''
   focus.value = ''
+  filter.value = 'all'
+  review.value = undefined
   try {
+    if (view.value === 'accounts') {
+      const result = await apiClient.get<History>('/procurement/analysis', { params: { ...queryParams(), view: 'accounts' } })
+      if (version === queryVersion) history.value = result.data
+      return
+    }
     const next = (await apiClient.get<Analysis>('/procurement/analysis', { params: queryParams() })).data
     if (version === queryVersion) data.value = next
   } catch (e) {
@@ -339,11 +354,17 @@ async function load() {
     if (version === queryVersion) busy.value = false
   }
 }
+async function loadBooks() {
+  bookError.value = false
+  try {
+    books.value = await bookAPI.read()
+  } catch {
+    bookError.value = true
+  }
+}
+watch(selection, load)
 onMounted(() => {
-  void bookAPI
-    .read()
-    .then((b) => (books.value = b))
-    .catch(() => (error.value = '筛选项读取失败'))
+  void loadBooks()
   void load()
 })
 </script>

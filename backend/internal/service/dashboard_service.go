@@ -117,7 +117,7 @@ func (s *DashboardService) GetDashboardStats(ctx context.Context) (*usagestats.D
 		}
 	}
 
-	stats, err := s.refreshDashboardStats(ctx)
+	stats, err := s.RefreshDashboardStats(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get dashboard stats: %w", err)
 	}
@@ -241,7 +241,8 @@ func (s *DashboardService) getCachedDashboardStats(ctx context.Context) (*usages
 	return entry.Stats, age <= s.cacheFreshTTL, nil
 }
 
-func (s *DashboardService) refreshDashboardStats(ctx context.Context) (*usagestats.DashboardStats, error) {
+// RefreshDashboardStats reads the current counters without serving a cached snapshot.
+func (s *DashboardService) RefreshDashboardStats(ctx context.Context) (*usagestats.DashboardStats, error) {
 	stats, err := s.fetchDashboardStats(ctx)
 	if err != nil {
 		return nil, err

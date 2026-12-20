@@ -1,15 +1,12 @@
 <template>
   <AppLayout>
     <div class="space-y-6">
-      <UsageStatsCards v-if="usageStats" :stats="usageStats" :show-account-cost="false" :strike-standard-cost="true" />
-
-      <p v-else class="card p-4 text-sm text-gray-500" role="status">
-        {{ chartsLoading ? t('common.loading') : t('usage.statsUnavailable') }}
-      </p>
-
       <TokenTrendCard v-model="range" v-model:selected-model="selectedModel" :points="trendData" :generated-at="generatedAt"
         :loading="chartsLoading" :failed="chartFailed" :show-account-cost="false" error-key="usage.failedToLoad"
-        @change="onTrendChange" @refresh="refreshData" />
+        @change="onTrendChange" @refresh="refreshData">
+        <UsageStatsCards v-if="usageStats" :stats="usageStats" :show-account-cost="false" :strike-standard-cost="true" embedded />
+        <p v-else-if="!chartsLoading" class="mt-4 text-sm text-gray-500" role="status">{{ t('usage.statsUnavailable') }}</p>
+      </TokenTrendCard>
 
       <div class="card p-6">
         <div class="flex flex-wrap items-end justify-between gap-4">
@@ -35,26 +32,26 @@
               <Select v-model="errorFilter.status_code" :options="errorStatusOptions" @change="applyErrorFilters" />
             </div>
           </div>
-          <div v-else class="flex flex-1 flex-wrap items-end gap-4">
-            <div class="w-full sm:w-auto sm:min-w-[220px]">
+          <div v-else class="grid w-full grid-cols-1 items-end gap-3 sm:grid-cols-2 xl:flex-1 xl:grid-cols-[minmax(160px,1.5fr)_repeat(3,minmax(115px,1fr))]">
+            <div class="min-w-0">
               <label class="input-label">{{ t('usage.model') }}</label>
-              <Select v-model="filters.model" :options="modelOptions" searchable @change="applyModelFilter" />
+              <Select v-model="filters.model" :options="modelOptions" :placeholder="t('admin.usage.allModels')" searchable @change="applyModelFilter" />
             </div>
-            <div class="w-full sm:w-auto sm:min-w-[180px]">
+            <div class="min-w-0">
               <label class="input-label">{{ t('usage.type') }}</label>
-              <Select v-model="filters.request_type" :options="requestTypeOptions" @change="applyFilters" />
+              <Select v-model="filters.request_type" :options="requestTypeOptions" :placeholder="t('admin.usage.allTypes')" @change="applyFilters" />
             </div>
-            <div class="w-full sm:w-auto sm:min-w-[180px]">
+            <div class="min-w-0">
               <label class="input-label">{{ t('usage.compactionFilter') }}</label>
               <Select v-model="filters.native_compaction_v2" :options="compactionOptions" @change="applyFilters" />
             </div>
-            <div class="w-full sm:w-auto sm:min-w-[200px]">
+            <div class="min-w-0">
               <label class="input-label">{{ t('admin.usage.billingMode') }}</label>
               <Select v-model="filters.billing_mode" :options="billingModeOptions" @change="applyFilters" />
             </div>
           </div>
 
-          <div class="flex w-full flex-wrap items-center justify-end gap-3 sm:w-auto">
+          <div class="ml-auto flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
             <button v-if="errorViewEnabled" type="button" class="btn btn-secondary" data-testid="toggle-error-requests"
               @click="toggleErrorRequests">
               {{ activeTab === 'errors' ? t('usage.title') : t('usage.tabs.errors') }}
@@ -141,7 +138,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, shallowRef } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { usageAPI } from '@/api'
@@ -151,7 +148,8 @@ import Select, { type SelectOption } from '@/components/common/Select.vue'
 import UsageStatsCards from '@/components/admin/usage/UsageStatsCards.vue'
 import UsageTable from '@/components/admin/usage/UsageTable.vue'
 import TokenTrendCard from '@/components/charts/TokenTrendCard.vue'
-import { lastDayRange, trendStats } from '@/components/charts/modelTokenTrend'
+import { lastDayRange, trendStats, type TrendRange } from '@/components/charts/modelTokenTrend'
+import { dateRange } from '@/utils/dateRange'
 import Icon from '@/components/icons/Icon.vue'
 import UserErrorRequestsTable from '@/components/user/UserErrorRequestsTable.vue'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
@@ -237,7 +235,11 @@ let abortController: AbortController | null = null
 let chartReqSeq = 0
 let errorReqSeq = 0
 
-const range = ref(lastDayRange())
+const props = defineProps<{ today?: boolean }>()
+const initialRange = (): TrendRange => props.today
+  ? { ...dateRange('today'), granularity: 'hour', rolling: false }
+  : lastDayRange()
+const range = ref(initialRange())
 const dateParams = computed(() => ({
   start_date: range.value.startDate,
   end_date: range.value.endDate,
@@ -392,6 +394,9 @@ const applyModelFilter = () => {
 }
 
 const refreshData = () => {
+  if (range.value.preset && !range.value.rolling) {
+    range.value = { ...range.value, ...dateRange(range.value.preset) }
+  }
   void loadLogs()
   void loadChartData()
   if (activeTab.value === 'errors') void loadErrors()
@@ -717,6 +722,12 @@ const toggleErrorRequests = () => {
   activeTab.value = 'errors'
   if (errorRows.value.length === 0) void loadErrors()
 }
+
+watch(() => props.today, () => {
+  range.value = initialRange()
+  selectedModel.value = null
+  applyFilters()
+})
 
 onMounted(() => {
   loadSavedColumns()

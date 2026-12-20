@@ -1,10 +1,12 @@
 package handler
 
 import (
-	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
-	"github.com/gin-gonic/gin"
+	"encoding/json"
 	"strconv"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/gin-gonic/gin"
 )
 
 func (h *WorkspaceHandler) Analysis(c *gin.Context) {
@@ -26,7 +28,13 @@ func (h *WorkspaceHandler) Analysis(c *gin.Context) {
 		response.BadRequest(c, "请选择 93 天以内的有效时间范围")
 		return
 	}
-	data, err := r.Analysis(c.Request.Context(), start, end, aid, mid, bid, before)
+	var data json.RawMessage
+	var err error
+	if c.Query("view") == "accounts" {
+		data, err = r.DegradationHistory(c.Request.Context(), start, end, aid, mid, bid)
+	} else {
+		data, err = r.Analysis(c.Request.Context(), start, end, aid, mid, bid, before)
+	}
 	if err != nil {
 		response.InternalError(c, "分析读取失败")
 		return

@@ -12,6 +12,7 @@ export interface ModelTrendProps extends TrendRange {
   points: TrendDataPoint[]
   generatedAt: string
   showAccountCost?: boolean
+  showSummary?: boolean
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')
@@ -55,6 +56,8 @@ export function cacheHitRate(input = 0, read = 0, created = 0) {
 }
 
 export const percent = (value: number) => (value * 100).toFixed(1) + '%'
+
+export const formatUsageCost = (value = 0) => '$' + (Number.isFinite(value) ? value : 0).toFixed(4)
 
 export function formatTokens(value = 0) {
   if (value >= 1e9) return (value / 1e9).toFixed(2) + 'B'

@@ -802,6 +802,28 @@ func (s *UsageLogRepoSuite) TestDashboardStats_TodayTotalsAndPerformance() {
 	s.Require().NoError(err, "getPerformanceStats")
 	s.Require().Equal(wantRpm, stats.Rpm, "Rpm mismatch")
 	s.Require().Equal(wantTpm, stats.Tpm, "Tpm mismatch")
+
+	// A new entry arrives before the next daily rollup. The existing rollup
+	// already includes today's earlier requests and must not be counted twice.
+	recent := &service.UsageLog{
+		UserID: userToday.ID, APIKeyID: apiKey1.ID, AccountID: accNormal.ID, Model: "claude-3",
+		InputTokens: 11, OutputTokens: 4, CacheReadTokens: 21, CacheCreationTokens: 2,
+		TotalCost: 2.5, ActualCost: 1.5, AccountStatsCost: new(0.75), AccountRateMultiplier: new(2.0),
+		DurationMs: &d1, CreatedAt: time.Now().UTC().Add(-time.Millisecond),
+	}
+	_, err = s.repo.Create(s.ctx, recent)
+	s.Require().NoError(err)
+	live, err := s.repo.GetDashboardStats(s.ctx)
+	s.Require().NoError(err)
+	s.Require().Equal(stats.TotalRequests+1, live.TotalRequests)
+	s.Require().Equal(stats.TodayRequests+1, live.TodayRequests)
+	s.Require().Equal(stats.TotalTokens+38, live.TotalTokens)
+	s.Require().Equal(stats.TodayTokens+38, live.TodayTokens)
+	s.Require().InDelta(stats.TotalCost+2.5, live.TotalCost, 1e-8)
+	s.Require().InDelta(stats.TodayActualCost+1.5, live.TodayActualCost, 1e-8)
+	s.Require().InDelta(stats.TotalAccountCost+1.5, live.TotalAccountCost, 1e-8)
+	s.Require().InDelta(stats.TodayAccountCost+1.5, live.TodayAccountCost, 1e-8)
+	s.Require().InDelta((stats.AverageDurationMs*float64(stats.TotalRequests)+100)/float64(live.TotalRequests), live.AverageDurationMs, 1e-6)
 }
 
 func (s *UsageLogRepoSuite) TestDashboardStatsWithRange_Fallback() {

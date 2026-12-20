@@ -144,6 +144,20 @@ func (c *dashboardCacheStub) readLastEntry(t *testing.T) dashboardStatsCacheEntr
 	return entry
 }
 
+func TestDashboardService_RefreshBypassesFreshCache(t *testing.T) {
+	payload, err := json.Marshal(dashboardStatsCacheEntry{
+		Stats: &usagestats.DashboardStats{TotalRequests: 12}, UpdatedAt: time.Now().Unix(),
+	})
+	require.NoError(t, err)
+	cache := &dashboardCacheStub{get: func(context.Context) (string, error) { return string(payload), nil }}
+	repo := &usageRepoStub{stats: &usagestats.DashboardStats{TotalRequests: 15}}
+	svc := NewDashboardService(repo, nil, cache, nil)
+	got, err := svc.RefreshDashboardStats(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, int64(15), got.TotalRequests)
+	require.Equal(t, int64(15), cache.readLastEntry(t).Stats.TotalRequests)
+}
+
 func TestDashboardService_CacheHitFresh(t *testing.T) {
 	stats := &usagestats.DashboardStats{
 		TotalUsers:     10,

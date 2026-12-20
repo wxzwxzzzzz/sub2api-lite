@@ -4,10 +4,14 @@ import { createPinia, setActivePinia } from 'pinia'
 
 import type { DashboardStats } from '@/types'
 import DashboardView from '../DashboardView.vue'
+import { useAdminSettingsStore } from '@/stores/adminSettings'
 
-const { overview, getSnapshotV2, getUserUsageTrend, getUserSpendingRanking } = vi.hoisted(() => ({
+const getDashboardOverview = vi.hoisted(() => vi.fn())
+vi.mock('@/api/admin/ops', () => ({ opsAPI: { getDashboardOverview } }))
+
+const { overview, getStats, getUserUsageTrend, getUserSpendingRanking } = vi.hoisted(() => ({
   overview: vi.fn(),
-  getSnapshotV2: vi.fn(),
+  getStats: vi.fn(),
   getUserUsageTrend: vi.fn(),
   getUserSpendingRanking: vi.fn()
 }))
@@ -17,7 +21,7 @@ vi.mock('@/api/admin/accountAudio', () => ({ accountAudio: { overview } }))
 vi.mock('@/api/admin', () => ({
   adminAPI: {
     dashboard: {
-      getSnapshotV2,
+      getStats,
       getUserUsageTrend,
       getUserSpendingRanking
     }
@@ -45,13 +49,6 @@ vi.mock('vue-i18n', async () => {
     })
   }
 })
-
-const formatLocalDate = (date: Date): string => {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
 
 const createDashboardStats = (): DashboardStats => ({
   total_users: 0,
@@ -84,7 +81,7 @@ const createDashboardStats = (): DashboardStats => ({
   today_tokens: 0,
   today_cost: 0,
   today_actual_cost: 0,
-  today_account_cost: 0,
+  today_account_cost: 1399.25,
   average_duration_ms: 0,
   uptime: 0,
   rpm: 0,
@@ -103,99 +100,75 @@ describe('admin DashboardView', () => {
       5: { category: 'verification' },
       6: { category: 'deleted' }
     })
-    getSnapshotV2.mockReset()
+    getStats.mockReset()
     getUserUsageTrend.mockReset()
     getUserSpendingRanking.mockReset()
 
-    getSnapshotV2.mockResolvedValue({
-      generated_at: new Date().toISOString(),
-      stats: createDashboardStats(),
-      trend: [],
-      models: []
+    getStats.mockResolvedValue(createDashboardStats())
+    getDashboardOverview.mockReset().mockResolvedValue({
+      success_count: 70, request_count_total: 80, error_count_total: 0, upstream_429_count: 0,
+      upstream_529_count: 0, upstream_error_count_excl_429_529: 0, ttft: { avg_ms: 215 },
+      duration: { avg_ms: 2200 }, output_tps: { avg: 74.25, sample_count: 60 }
     })
   })
 
-  it('loads personal metrics without user rankings or user trends', async () => {
-    const wrapper = mount(DashboardView, {
+  function render() {
+    return mount(DashboardView, {
       global: { stubs: {
-        AppLayout: { template: '<div><slot /></div>' }, ApiAccessCard: true, LoadingSpinner: true,
-        Icon: true, DateRangePicker: true, ModelTokenTrend: true,
+        AppLayout: { template: '<div><slot /></div>' }, ApiAccessCard: true, LoadingSpinner: true, Icon: true,
         RouterLink: { props: ['to'], template: '<a :href="to"><slot /></a>' }
       } }
     })
+  }
+
+  it('separates live usage from one-hour health and links today to the same dates', async () => {
+    const wrapper = render()
     await flushPromises()
     expect(getUserUsageTrend).not.toHaveBeenCalled()
     expect(getUserSpendingRanking).not.toHaveBeenCalled()
-    const cards = wrapper.findAll('a')
-    expect(cards.map(link => link.attributes('href'))).toEqual(['/admin/accounts', '/usage', '/usage', '/usage', '/usage'])
-    expect(wrapper.text()).not.toContain('admin.dashboard.totalUsers')
-    expect(cards[0].text()).toContain('当前可用 / 全部账号')
-    expect(cards[0].text()).toContain('1 / 6')
+    expect(getStats).toHaveBeenCalledTimes(1)
+    const account = wrapper.get('a[href="/admin/accounts"]')
+    expect(account.text()).toContain('1 / 6')
     for (const status of ['5h 用尽 1', '7d 用尽 2', '降智 1', '需二验 1', '已封禁 1']) {
-      expect(cards[0].text()).toContain(status)
+      expect(account.text()).toContain(status)
     }
-    expect(cards[0].text()).not.toContain('暂停')
-    expect(cards[1].text()).toContain('123')
-    expect(cards[2].text()).toContain('190')
-    expect(cards[3].text()).toContain('70.0%')
-    expect(cards[4].text()).toContain('$9.45')
-
-    const totals = cards.map(card => card.text())
-    wrapper.getComponent({ name: 'ModelTokenTrend' }).vm.$emit('update:selectedModel', 'model-a')
-    await wrapper.findAll('button[aria-pressed]')[1].trigger('click')
-    await flushPromises()
-    expect(overview).toHaveBeenCalledTimes(1)
-    expect(wrapper.findAll('a').map(card => card.text())).toEqual(totals)
-
+    const cards = wrapper.findAll('a[href="/usage?period=today"]')
+    expect(cards).toHaveLength(4)
+    expect(cards[0].text()).toContain('今日请求4累计 123')
+    expect(cards[1].text()).toContain('累计 190')
+    expect(cards[2].text()).toContain('累计 70.0%')
+    expect(cards[3].text()).toContain('$1399.2500')
+    expect(cards[3].text()).toContain('$9.4500')
+    expect(wrapper.find('canvas').exists()).toBe(false)
+    expect(getDashboardOverview).toHaveBeenCalledWith({ time_range: '1h', platform: 'openai', mode: 'raw' }, expect.anything())
+    expect(wrapper.text()).toContain('87.50%')
+    expect(wrapper.text()).toContain('215 ms')
+    expect(wrapper.text()).toContain('74.3 tok/s')
+    expect(wrapper.find('a[href="/admin/ops"]').exists()).toBe(true)
     overview.mockRejectedValueOnce(new Error('unavailable'))
+    getStats.mockResolvedValueOnce({ ...createDashboardStats(), today_requests: 17 })
     await wrapper.get('button[aria-label="common.refresh"]').trigger('click')
     await flushPromises()
+    expect(getStats).toHaveBeenCalledTimes(2)
+    expect(getDashboardOverview).toHaveBeenCalledTimes(2)
     expect(overview).toHaveBeenCalledTimes(2)
-    expect(cards[0].text()).toContain('— / 6')
-    expect(cards[3].text()).toContain('70.0%')
+    expect(account.text()).toContain('— / 6')
+    expect(cards[0].text()).toContain('今日请求17')
     wrapper.unmount()
   })
 
-  it('uses last 24 hours as default dashboard range', async () => {
-    const wrapper = mount(DashboardView, {
-      global: {
-        stubs: {
-          AppLayout: { template: '<div><slot /></div>' },
-          ApiAccessCard: true, LoadingSpinner: true,
-          Icon: true,
-          DateRangePicker: true,
-          ModelTokenTrend: true,
-          RouterLink: true
-        }
-      }
-    })
-
+  it('keeps usage available on an ops error and hides monitoring when disabled', async () => {
+    getDashboardOverview.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = render()
     await flushPromises()
-
-    const now = new Date()
-    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000)
-
-    expect(getSnapshotV2).toHaveBeenCalledTimes(1)
-    expect(getSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({
-      start_date: formatLocalDate(yesterday),
-      end_date: formatLocalDate(now),
-      granularity: 'hour',
-      period: 'last24h',
-      trend_by_model: true,
-      include_model_stats: false
-    }))
-    expect(wrapper.findAll('model-token-trend-stub')).toHaveLength(1)
-    await wrapper.findAll('button[aria-pressed]')[1].trigger('click')
+    expect(wrapper.text()).toContain('今日请求4')
+    expect(wrapper.text()).toContain('admin.ops.failedToLoadOverview')
+    wrapper.unmount()
+    useAdminSettingsStore().opsMonitoringEnabled = false
+    const disabled = render()
     await flushPromises()
-    expect(getSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({
-      granularity: 'day', period: 'last24h', include_stats: false, trend_by_model: true
-    }))
-    wrapper.findComponent({ name: 'DateRangePicker' }).vm.$emit('change', {
-      preset: '7days', startDate: '2026-04-01', endDate: '2026-04-07'
-    })
-    await flushPromises()
-    expect(getSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({
-      period: undefined, granularity: 'day'
-    }))
+    expect(getDashboardOverview).toHaveBeenCalledTimes(1)
+    expect(disabled.text()).not.toContain('运行状况')
+    disabled.unmount()
   })
 })

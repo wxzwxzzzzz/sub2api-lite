@@ -157,8 +157,9 @@ const usageLog = {
   native_compaction_v2: false,
 }
 
-function mountUsageView() {
+function mountUsageView(today = false) {
   return mount(UsageView, {
+    props: { today },
     global: {
       stubs: {
         AppLayout: simpleStub,
@@ -308,6 +309,24 @@ describe('user UsageView', () => {
     resolveFirst({ items: [{ id: 1 }], total: 10 })
     await flushPromises()
     expect(table.props()).toMatchObject({ rows: [{ id: 3 }], total: 55, loading: false })
+    wrapper.unmount()
+  })
+
+  it('opens today from the home cards, with the same dates for the list and chart', async () => {
+    const wrapper = mountUsageView(true)
+    await flushPromises()
+    const filters = query.mock.calls[0][0]
+    expect(filters.period).toBeUndefined()
+    expect(filters.start_date).toBe(filters.end_date)
+    expect(getDashboardSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({
+      start_date: filters.start_date, end_date: filters.end_date, granularity: 'hour', period: undefined
+    }))
+    expect(wrapper.getComponent({ name: 'ModelTokenTrend' }).props('showSummary')).toBe(false)
+    expect(wrapper.getComponent(UsageStatsCards).props('embedded')).toBe(true)
+    await wrapper.setProps({ today: false })
+    await flushPromises()
+    expect(query.mock.calls.at(-1)?.[0].period).toBe('last24h')
+    expect(getDashboardSnapshotV2.mock.calls.at(-1)?.[0].period).toBe('last24h')
     wrapper.unmount()
   })
 

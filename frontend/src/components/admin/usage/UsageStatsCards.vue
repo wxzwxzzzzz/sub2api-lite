@@ -1,5 +1,5 @@
 <template>
-  <div class="grid grid-cols-2 gap-3 tabular-nums xl:grid-cols-5">
+  <div class="grid grid-cols-2 gap-3 tabular-nums xl:grid-cols-5" :class="{ 'embedded mt-4': embedded }" aria-live="polite">
     <div class="card col-span-2 p-4 xl:col-span-1">
       <p class="stat-label">{{ t('usage.totalRequests') }}<Icon name="document" size="sm" class="text-blue-500" /></p>
       <p class="my-1 text-xl font-bold">{{ stats?.total_requests?.toLocaleString() || '0' }}</p>
@@ -7,7 +7,7 @@
     </div>
     <div class="card p-4">
       <p class="stat-label">{{ t('usage.totalTokens') }}<Icon name="bolt" size="sm" class="text-amber-500" /></p>
-      <p class="my-1 text-xl font-bold">{{ formatTokens(stats?.total_tokens) }}</p>
+      <p class="my-1 text-xl font-bold" :title="stats?.total_tokens?.toLocaleString()">{{ formatTokens(stats?.total_tokens) }}</p>
       <p class="stat-details">
         <span>{{ t('usage.in') }} {{ formatTokens(stats?.total_input_tokens) }}</span>
         <span>{{ t('usage.out') }} {{ formatTokens(stats?.total_output_tokens) }}</span>
@@ -24,14 +24,14 @@
     </div>
     <div class="card p-4">
       <p class="stat-label">{{ t('usage.totalCost') }}<Icon name="dollar" size="sm" class="text-green-500" /></p>
-      <p class="my-1 break-all text-xl font-bold text-green-600">${{ (stats?.total_actual_cost || 0).toFixed(4) }}</p>
+      <p class="my-1 break-all text-xl font-bold text-green-600">{{ formatUsageCost(stats?.total_actual_cost) }}</p>
       <p class="stat-details">
         <span v-if="showAccountCost && totalAccountCost != null" class="text-orange-500">
-          {{ t('usage.accountCost') }} ${{ totalAccountCost.toFixed(4) }}
+          {{ t('usage.accountCost') }} {{ formatUsageCost(totalAccountCost) }}
         </span>
         <span>
           {{ t('usage.standardCost') }}
-          <span :class="{ 'line-through': strikeStandardCost }">${{ (stats?.total_cost || 0).toFixed(4) }}</span>
+          <span :class="{ 'line-through': strikeStandardCost }">{{ formatUsageCost(stats?.total_cost) }}</span>
         </span>
       </p>
     </div>
@@ -48,12 +48,13 @@ import { useI18n } from 'vue-i18n'
 import type { AdminUsageStatsResponse } from '@/api/admin/usage'
 import type { UsageStatsResponse } from '@/types'
 import Icon from '@/components/icons/Icon.vue'
-import { cacheHitRate, formatTokens, percent } from '@/components/charts/modelTokenTrend'
+import { cacheHitRate, formatTokens, formatUsageCost, percent } from '@/components/charts/modelTokenTrend'
 
 const props = withDefaults(defineProps<{
   stats: (AdminUsageStatsResponse | UsageStatsResponse) | null
   showAccountCost?: boolean
   strikeStandardCost?: boolean
+  embedded?: boolean
 }>(), {
   showAccountCost: true,
   strikeStandardCost: false,
@@ -73,6 +74,9 @@ const formatDuration = (ms: number) =>
 </script>
 
 <style scoped>
+.embedded > .card {
+  @apply rounded-xl border-0 bg-gray-50 p-3 shadow-none dark:bg-dark-900;
+}
 .stat-label {
   @apply flex items-center justify-between gap-2 text-sm text-gray-500 dark:text-gray-400;
 }

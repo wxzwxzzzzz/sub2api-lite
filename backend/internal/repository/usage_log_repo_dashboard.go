@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"time"
 
@@ -81,7 +80,7 @@ type DashboardStats = usagestats.DashboardStats
 func (r *usageLogRepository) GetDashboardStats(ctx context.Context) (*DashboardStats, error) {
 	stats := &DashboardStats{}
 	now := timezone.Now()
-	todayStart := timezone.Today()
+	todayStart := timezone.StartOfDay(now)
 
 	if err := r.fillDashboardEntityStats(ctx, stats, todayStart, now); err != nil {
 		return nil, err
@@ -192,90 +191,49 @@ func (r *usageLogRepository) fillDashboardEntityStats(ctx context.Context, stats
 	return nil
 }
 
-func (r *usageLogRepository) fillDashboardUsageStatsAggregated(ctx context.Context, stats *DashboardStats, todayUTC, now time.Time) error {
-	totalStatsQuery := `
-		SELECT
-			COALESCE(SUM(total_requests), 0) as total_requests,
-			COALESCE(SUM(input_tokens), 0) as total_input_tokens,
-			COALESCE(SUM(output_tokens), 0) as total_output_tokens,
-			COALESCE(SUM(cache_creation_tokens), 0) as total_cache_creation_tokens,
-			COALESCE(SUM(cache_read_tokens), 0) as total_cache_read_tokens,
-			COALESCE(SUM(total_cost), 0) as total_cost,
-			COALESCE(SUM(actual_cost), 0) as total_actual_cost,
-			COALESCE(SUM(account_cost), 0) as total_account_cost,
-			COALESCE(SUM(total_duration_ms), 0) as total_duration_ms
-		FROM usage_dashboard_daily
-	`
+// Use closed local days only. Today's rollup can lag behind newly billed requests.
+func (r *usageLogRepository) fillDashboardUsageStatsAggregated(ctx context.Context, stats *DashboardStats, today, now time.Time) error {
+	const query = `
+		WITH history AS (
+			SELECT COALESCE(SUM(total_requests),0) requests,
+				COALESCE(SUM(input_tokens),0) input, COALESCE(SUM(output_tokens),0) output,
+				COALESCE(SUM(cache_creation_tokens),0) created, COALESCE(SUM(cache_read_tokens),0) cached,
+				COALESCE(SUM(total_cost),0) cost, COALESCE(SUM(actual_cost),0) actual,
+				COALESCE(SUM(account_cost),0) account, COALESCE(SUM(total_duration_ms),0) duration
+			FROM usage_dashboard_daily WHERE bucket_date < $1::date
+		), today AS (
+			SELECT COUNT(*) requests,
+				COALESCE(SUM(input_tokens),0) input, COALESCE(SUM(output_tokens),0) output,
+				COALESCE(SUM(cache_creation_tokens),0) created, COALESCE(SUM(cache_read_tokens),0) cached,
+				COALESCE(SUM(total_cost),0) cost, COALESCE(SUM(actual_cost),0) actual,
+				COALESCE(SUM(COALESCE(account_stats_cost,total_cost) * COALESCE(account_rate_multiplier,1)),0) account,
+				COALESCE(SUM(duration_ms),0) duration, COUNT(DISTINCT user_id) active,
+				COUNT(DISTINCT user_id) FILTER (WHERE created_at >= $4) hourly
+			FROM usage_logs WHERE created_at >= $2 AND created_at < $3
+		)
+		SELECT h.requests+t.requests, h.input+t.input, h.output+t.output,
+			h.created+t.created, h.cached+t.cached, h.cost+t.cost, h.actual+t.actual, h.account+t.account,
+			h.duration+t.duration, t.requests, t.input, t.output, t.created, t.cached,
+			t.cost, t.actual, t.account, t.active, t.hourly
+		FROM history h CROSS JOIN today t`
 	var totalDurationMs int64
-	if err := scanSingleRow(
-		ctx,
-		r.sql,
-		totalStatsQuery,
-		nil,
-		&stats.TotalRequests,
-		&stats.TotalInputTokens,
-		&stats.TotalOutputTokens,
-		&stats.TotalCacheCreationTokens,
-		&stats.TotalCacheReadTokens,
-		&stats.TotalCost,
-		&stats.TotalActualCost,
-		&stats.TotalAccountCost,
-		&totalDurationMs,
-	); err != nil {
+	// Pass the date separately so the database session timezone cannot move midnight.
+	err := scanSingleRow(ctx, r.sql, query, []any{today.Format("2006-01-02"), today, now, now.Truncate(time.Hour)},
+		&stats.TotalRequests, &stats.TotalInputTokens, &stats.TotalOutputTokens,
+		&stats.TotalCacheCreationTokens, &stats.TotalCacheReadTokens,
+		&stats.TotalCost, &stats.TotalActualCost, &stats.TotalAccountCost, &totalDurationMs,
+		&stats.TodayRequests, &stats.TodayInputTokens, &stats.TodayOutputTokens,
+		&stats.TodayCacheCreationTokens, &stats.TodayCacheReadTokens,
+		&stats.TodayCost, &stats.TodayActualCost, &stats.TodayAccountCost,
+		&stats.ActiveUsers, &stats.HourlyActiveUsers)
+	if err != nil {
 		return err
 	}
 	stats.TotalTokens = stats.TotalInputTokens + stats.TotalOutputTokens + stats.TotalCacheCreationTokens + stats.TotalCacheReadTokens
+	stats.TodayTokens = stats.TodayInputTokens + stats.TodayOutputTokens + stats.TodayCacheCreationTokens + stats.TodayCacheReadTokens
 	if stats.TotalRequests > 0 {
 		stats.AverageDurationMs = float64(totalDurationMs) / float64(stats.TotalRequests)
 	}
-
-	todayStatsQuery := `
-		SELECT
-			total_requests as today_requests,
-			input_tokens as today_input_tokens,
-			output_tokens as today_output_tokens,
-			cache_creation_tokens as today_cache_creation_tokens,
-			cache_read_tokens as today_cache_read_tokens,
-			total_cost as today_cost,
-			actual_cost as today_actual_cost,
-			account_cost as today_account_cost,
-			active_users as active_users
-		FROM usage_dashboard_daily
-		WHERE bucket_date = $1::date
-	`
-	if err := scanSingleRow(
-		ctx,
-		r.sql,
-		todayStatsQuery,
-		[]any{todayUTC},
-		&stats.TodayRequests,
-		&stats.TodayInputTokens,
-		&stats.TodayOutputTokens,
-		&stats.TodayCacheCreationTokens,
-		&stats.TodayCacheReadTokens,
-		&stats.TodayCost,
-		&stats.TodayActualCost,
-		&stats.TodayAccountCost,
-		&stats.ActiveUsers,
-	); err != nil {
-		if err != sql.ErrNoRows {
-			return err
-		}
-	}
-	stats.TodayTokens = stats.TodayInputTokens + stats.TodayOutputTokens + stats.TodayCacheCreationTokens + stats.TodayCacheReadTokens
-
-	hourlyActiveQuery := `
-		SELECT active_users
-		FROM usage_dashboard_hourly
-		WHERE bucket_start = $1
-	`
-	hourStart := now.In(timezone.Location()).Truncate(time.Hour)
-	if err := scanSingleRow(ctx, r.sql, hourlyActiveQuery, []any{hourStart}, &stats.HourlyActiveUsers); err != nil {
-		if err != sql.ErrNoRows {
-			return err
-		}
-	}
-
 	return nil
 }
 
