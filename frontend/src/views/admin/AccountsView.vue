@@ -218,6 +218,7 @@
             :usage-error="usageBatchErrorByAccountId[row.id]" :usage-loading="!!usageBatchLoadingByAccountId[row.id]"
             @quota-checked="refreshOverview(true)" @query="queueBatchedUsage(row, { force: true })" @updated="handleAccountUpdated"
             @select="toggleSel(row.id)" @schedule="handleToggleSchedulable(row)" @edit="handleEdit(row)"
+            @edit-schedule="scheduleAccount = row"
             @test="handleTest(row)" @reauth="handleReAuth(row)" @duplicate="handleDuplicateAccount(row)"
             @recover="handleRecoverState(row)" @reset-quota="handleResetQuota(row)"
             @delete="handleDelete(row)" @stats="handleViewStats(row)" @details="!overviewReady || accessBlocked(row.id) ? review = row : detailId = row.id" />
@@ -266,6 +267,8 @@
     </div>
     <CreateAccountModal :show="showCreate" @close="showCreate = false" @created="handleAccountsCreated" />
     <EditAccountModal :show="showEdit" :account="edAcc" @close="showEdit = false" @updated="handleAccountUpdated" />
+    <AccountScheduleDialog v-if="scheduleAccount" :key="scheduleAccount.id" :account="scheduleAccount"
+      @close="scheduleAccount = null" @saved="handleScheduleSaved" />
     <ReAuthAccountModal :show="showReAuth" :account="reAuthAcc" :verification-required="!!reAuthAcc && overview[reAuthAcc.id]?.category === 'verification'"
       @close="closeReAuthModal" @reauthorized="handleAccountUpdated" />
     <AccountLoginDialog v-if="stockLogin" :key="stockLogin.id" :account="{ id: 0, name: stockLogin.name }" :unit="stockLogin.id"
@@ -304,6 +307,7 @@ import AppLayout from '@/components/layout/AppLayout.vue'
 import AccountPriorityCell from '@/components/account/AccountPriorityCell.vue'
 import { canSetTraining, trainingStatusKey } from '@/utils/trainingSharing'
 import AccountCard from '@/components/account/AccountCard.vue'
+import AccountScheduleDialog from '@/components/account/AccountScheduleDialog.vue'
 import AccessSnapshot from '@/components/account/AccessSnapshot.vue'
 import MerchantName from '@/components/common/MerchantName.vue'
 import { merchantTerms } from '@/utils/merchant'
@@ -385,6 +389,7 @@ const selTypes = computed<AccountType[]>(() => {
 })
 const showCreate = ref(false)
 const showEdit = ref(false)
+const scheduleAccount = ref<AccountListItem | null>(null)
 const showImportData = ref(false)
 const showExportDataDialog = ref(false)
 const showBulkEdit = ref(false)
@@ -1085,6 +1090,7 @@ const isAnyModalOpen = computed(() => {
     !!detail.value ||
     showCreate.value ||
     showEdit.value ||
+    !!scheduleAccount.value ||
     showImportData.value ||
     showExportDataDialog.value ||
     showBulkEdit.value ||
@@ -1339,6 +1345,12 @@ const handleEdit = async (a: AccountListItem) => {
   if (!account) return
   edAcc.value = account
   showEdit.value = true
+}
+async function handleScheduleSaved() {
+  scheduleAccount.value = null
+  enterAutoRefreshSilentWindow()
+  await load()
+  await refreshOverview(true)
 }
 const handleBulkDelete = async () => {
   const accountIds = [...selIds.value]

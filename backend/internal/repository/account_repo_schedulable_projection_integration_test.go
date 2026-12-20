@@ -4,12 +4,34 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 )
+
+func TestAccountScheduleSQLMatchesGateway(t *testing.T) {
+	// Evaluate the production predicate at fixed instants, including Sunday to Monday.
+	predicate := strings.ReplaceAll(scheduleOpenSQL("extra"), "now()", "$2::timestamptz")
+	query := `SELECT ` + predicate + ` FROM (SELECT $1::jsonb AS extra) a`
+	sunday := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	for _, times := range [][2]string{{"09:00", "17:00"}, {"22:00", "06:00"}, {"22:00", "00:00"}} {
+		account := service.Account{Extra: map[string]any{
+			service.AccountScheduleKey: map[string]any{"enabled": true, "start": times[0], "end": times[1], "days": []any{"sun"}},
+		}}
+		extradata, err := json.Marshal(account.Extra)
+		require.NoError(t, err)
+		for hour := -8; hour <= 30; hour++ {
+			at := sunday.Add(time.Duration(hour) * time.Hour)
+			var open bool
+			require.NoError(t, liteDB.QueryRowContext(t.Context(), query, string(extradata), at).Scan(&open))
+			require.Equal(t, !account.SchedulePausedAt(at), open, "hours=%v at=%s", times, at)
+		}
+	}
+}
 
 func TestListSchedulableAccountLoadsMatchesListSchedulable(t *testing.T) {
 	ctx := context.Background()

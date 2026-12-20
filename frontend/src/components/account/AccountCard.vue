@@ -9,6 +9,13 @@
       <input type="checkbox" :checked="selected" :aria-label="(zh ? '选择 ' : 'Select ') + account.name"
         class="h-4 w-4 shrink-0 cursor-pointer rounded border-gray-300 accent-primary-600" @change="emit('select')" />
       <button class="min-w-0 flex-1 truncate text-left text-sm font-semibold hover:text-primary-600" :title="account.name" @click="emit('details')">{{ account.name }}</button>
+      <button v-if="!snapshot && !accessPending" type="button" data-testid="account-schedule"
+        class="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-xs tabular-nums hover:bg-primary-50 hover:text-primary-700 dark:hover:bg-primary-900/40 dark:hover:text-primary-300"
+        :class="schedule?.enabled ? 'bg-primary-50 text-primary-700 dark:bg-primary-900/30 dark:text-primary-300' : 'text-gray-500 dark:text-gray-400'"
+        :title="scheduleTitle" :aria-label="`${account.name} · ${scheduleTitle}`" @click="emit('edit-schedule')">
+        <Icon name="clock" size="xs" />
+        {{ schedule?.enabled ? `${schedule.start}–${schedule.end}` : t('admin.accounts.schedule.action') }}
+      </button>
       <button v-if="!snapshot && !accessPending" role="switch" :aria-checked="account.schedulable" :disabled="pending"
         :title="toggleLabel" :aria-label="toggleLabel + ' ' + account.name"
         :class="account.schedulable ? 'bg-primary-500 hover:bg-primary-600' : 'bg-gray-300 dark:bg-dark-500'"
@@ -161,6 +168,7 @@ const emit = defineEmits<{
   audio: []
   review: []
   'quota-checked': []
+  'edit-schedule': []
   query: []; updated: [account: Account]
   select: []; schedule: []; details: []; stats: []; edit: []; delete: []
   test: []; reauth: []; duplicate: []; recover: []; 'reset-quota': []
@@ -170,6 +178,14 @@ const zh = computed(() => locale.value.startsWith('zh'))
 const concurrency = computed(() => props.liveCount === undefined ? props.account.current_concurrency ?? 0 : props.liveCount)
 const active = computed(() => (concurrency.value ?? 0) > 0)
 const fixed = computed(() => props.account.extra?.concurrency_mode === 'fixed')
+const schedule = computed(() => props.account.extra?.account_schedule)
+const scheduleTitle = computed(() => {
+  const rule = schedule.value
+  if (!rule?.enabled) return t('admin.accounts.schedule.title')
+  const days = rule.days.length === 7 ? t('admin.accounts.schedule.daily') : rule.days.map(day => t(`admin.accounts.schedule.days.${day}`)).join(' ')
+  const next = rule.end < rule.start ? t('admin.accounts.schedule.tomorrow') + ' ' : ''
+  return `${t('admin.accounts.schedule.title')} · ${days} ${rule.start}–${next}${rule.end} · ${t('admin.accounts.schedule.timezone')}`
+})
 const refreshTitle = computed(() => zh.value ? '刷新此账号的额度和 401 状态' : 'Check quota and authorization')
 const refreshLabel = computed(() => props.usageLoading ? (zh.value ? '刷新中' : 'Checking') : (zh.value ? '刷新' : 'Refresh'))
 const canRefresh = computed(() => props.overview?.refreshable ?? (
@@ -253,6 +269,7 @@ const status = computed(() => {
   if (future(a.overload_until)) return { text: t('admin.accounts.status.overloaded'), color: warn }
   if (future(a.temp_unschedulable_until)) return { text: t('admin.accounts.status.tempUnschedulable'), color: warn }
   if (overview?.category === 'restricted') return { text: zh.value ? '其他受限' : 'Other limits', color: warn }
+  if (overview?.schedule_paused) return { text: t('admin.accounts.schedule.paused'), color: warn }
   if (props.overview?.category === 'unconfirmed') return { text: zh.value ? '待确认' : 'Unknown', color: warn }
   return { text: t('admin.accounts.status.active'), color: 'text-emerald-600 dark:text-emerald-400' }
 })

@@ -1013,9 +1013,9 @@ type groupAccountCounts struct {
 	RateLimited int64
 }
 
-const (
+var (
 	// 分组页的"可用"账号数必须与账号仓储的 ListSchedulableByGroupID 过滤口径一致。
-	groupAccountAvailableSQL = `a.deleted_at IS NULL
+	groupAccountAvailableSQL = scheduleOpenSQL("a.extra") + ` AND a.deleted_at IS NULL
 				AND a.status = 'active'
 				AND a.schedulable = true
 				AND (a.expires_at IS NULL OR a.expires_at > NOW() OR a.auto_pause_on_expired = FALSE)
@@ -1029,6 +1029,7 @@ const (
 				AND a.schedulable = true
 				AND (a.expires_at IS NULL OR a.expires_at > NOW() OR a.auto_pause_on_expired = FALSE)
 				AND (
+					NOT ` + scheduleOpenSQL("a.extra") + ` OR
 					a.rate_limit_reset_at > NOW() OR
 					a.overload_until > NOW() OR
 					a.temp_unschedulable_until > NOW()

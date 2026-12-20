@@ -234,7 +234,7 @@ func (s *OpenAIQuotaAutoResetService) scanEnabledAccounts(ctx context.Context) {
 		}
 		for i := range accounts {
 			account := &accounts[i]
-			if account.Schedulable && ResolveOpenAIAutoResetCreditConfig(account).Enabled {
+			if account.Schedulable && ResolveOpenAIAutoResetCreditConfig(account).Enabled && !account.SchedulePausedAt(time.Now()) {
 				s.Notify(account.ID)
 			}
 		}
@@ -288,7 +288,7 @@ func (s *OpenAIQuotaAutoResetService) evaluateAccount(ctx context.Context, accou
 		return nil
 	}
 	config := ResolveOpenAIAutoResetCreditConfig(account)
-	if !config.Enabled || !account.IsActive() || !account.Schedulable {
+	if !config.Enabled || !account.IsActive() || !account.Schedulable || account.SchedulePausedAt(time.Now()) {
 		return nil
 	}
 
@@ -372,7 +372,7 @@ func (s *OpenAIQuotaAutoResetService) evaluateAccount(ctx context.Context, accou
 		copyOpenAIAutoResetAttempt(next, latestState)
 		return s.persistState(ctx, accountID, next)
 	}
-	if !config.Enabled || !account.IsActive() || !account.Schedulable {
+	if !config.Enabled || !account.IsActive() || !account.Schedulable || account.SchedulePausedAt(time.Now()) {
 		return finalizeWithoutRedeem("")
 	}
 	assessment = s.assessUsage(usage, account, config, now)

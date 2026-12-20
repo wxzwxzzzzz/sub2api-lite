@@ -38,7 +38,7 @@ func (r *personalRepository) ListChannels(ctx context.Context, ownerID int64) (*
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	accounts, err := r.db.QueryContext(ctx, `SELECT id,name,type,status,schedulable FROM accounts
+	accounts, err := r.db.QueryContext(ctx, `SELECT id,name,type,status,schedulable AND `+scheduleOpenSQL("extra")+` FROM accounts
 		WHERE platform='openai' AND deleted_at IS NULL ORDER BY id`)
 	if err != nil {
 		return nil, err

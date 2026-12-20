@@ -51,6 +51,7 @@ type AccountOverview struct {
 	FiveFull        bool            `json:"five_full"`
 	SevenFull       bool            `json:"seven_full"`
 	Schedulable     bool            `json:"schedulable"`
+	SchedulePaused  bool            `json:"schedule_paused,omitempty"`
 	Refreshable     bool            `json:"refreshable"`
 	QuotaError      string          `json:"quota_error,omitempty"`
 	QuotaUpdated    string          `json:"quota_updated,omitempty"`
@@ -93,6 +94,7 @@ func (o AccountOverview) Matches(category string) bool {
 // Use the same stored readings and reset rules as the card. No upstream calls.
 func AccountOverviewAt(a *Account, now time.Time) AccountOverview {
 	o := AccountOverview{Schedulable: a.Schedulable, Refreshable: a.IsOpenAIOAuth() && !a.IsShadow() && !a.IsSyntheticUITest()}
+	o.SchedulePaused = a.SchedulePausedAt(now)
 	o.QuotaUpdated, _ = a.Extra["codex_usage_updated_at"].(string)
 	window := func(label string) *UsageProgress {
 		n, ok := resolveAccountExtraNumber(a.Extra, "codex_"+label+"_used_percent")
@@ -130,6 +132,8 @@ func AccountOverviewAt(a *Account, now time.Time) AccountOverview {
 		o.Category = "exhausted_7d"
 	case limited:
 		o.Category = "restricted"
+	case o.SchedulePaused:
+		o.Category = "paused"
 	case !known:
 		o.Category = "unconfirmed"
 	default:

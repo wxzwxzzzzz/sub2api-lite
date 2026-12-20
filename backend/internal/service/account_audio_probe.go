@@ -256,7 +256,7 @@ func (s *AccountTestService) CheckAudio(ctx context.Context, id int64, scan *Aud
 		return AudioResult{}, err
 	}
 	info := AccountOverviewAt(a, time.Now())
-	if !info.Testable || (scan != nil && !a.Schedulable) {
+	if !info.Testable || (scan != nil && (!a.Schedulable || info.SchedulePaused)) {
 		skipped = "unavailable"
 		return AudioResult{}, infraerrors.Conflict("AUDIO_UNAVAILABLE", "账号当前不可检测")
 	}

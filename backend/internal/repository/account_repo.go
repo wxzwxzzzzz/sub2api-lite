@@ -680,7 +680,8 @@ func lockAndMergeAccountExtra(
 			extra -> 'grok_observed_models',
 			extra -> 'upstream_model_metadata',
 			extra -> 'privacy_mode',
-			extra -> 'training_allowed'
+			extra -> 'training_allowed',
+			extra -> 'account_schedule'
 		FROM accounts
 		WHERE id = $1 AND deleted_at IS NULL
 		FOR NO KEY UPDATE
@@ -702,6 +703,7 @@ func lockAndMergeAccountExtra(
 		opencodeGroupIdentityUnchanged bool
 		currentPrivacyMode             []byte
 		currentTrainingAllowed         []byte
+		currentSchedule                []byte
 		currentOllamaSession           []byte
 		currentOllamaAutoRefresh       []byte
 		currentOllamaSnapshot          []byte
@@ -723,6 +725,7 @@ func lockAndMergeAccountExtra(
 		&currentUpstreamModelMetadata,
 		&currentPrivacyMode,
 		&currentTrainingAllowed,
+		&currentSchedule,
 	); err != nil {
 		return nil, err
 	}
@@ -792,9 +795,9 @@ func lockAndMergeAccountExtra(
 			}
 		}
 	}
-	// Grok 目录和能力 metadata 是同步写入的受管状态。普通更新在行锁内采用最新
-	// 数据库值，忽略表单旧值、缺键和注入。来源身份变化不删除已有成功快照。
+	// 普通编辑和重新授权可能带着旧值。定时规则与受管元数据以行锁内读到的值为准。
 	for key, raw := range map[string][]byte{
+		service.AccountScheduleKey:            currentSchedule,
 		"grok_observed_models":                currentGrokObservedModels,
 		service.UpstreamModelMetadataExtraKey: currentUpstreamModelMetadata,
 	} {
@@ -1146,6 +1149,7 @@ func (r *accountRepository) ListOpsAccountsForStats(ctx context.Context, platfor
 			dbaccount.FieldStatus,
 			dbaccount.FieldErrorMessage,
 			dbaccount.FieldSchedulable,
+			dbaccount.FieldExtra,
 			dbaccount.FieldRateLimitResetAt,
 			dbaccount.FieldOverloadUntil,
 			dbaccount.FieldTempUnschedulableUntil,
@@ -2031,6 +2035,7 @@ func (r *accountRepository) schedulableAccountsQuery(now time.Time) *dbent.Accou
 			dbaccount.SchedulableEQ(true),
 			tempUnschedulablePredicate(),
 			notExpiredPredicate(now),
+			scheduleOpenPredicate(),
 			dbaccount.Or(dbaccount.OverloadUntilIsNil(), dbaccount.OverloadUntilLTE(now)),
 			dbaccount.Or(dbaccount.RateLimitResetAtIsNil(), dbaccount.RateLimitResetAtLTE(now)),
 		).
@@ -2053,6 +2058,7 @@ func (r *accountRepository) ListSchedulableByPlatform(ctx context.Context, platf
 			dbaccount.SchedulableEQ(true),
 			tempUnschedulablePredicate(),
 			notExpiredPredicate(now),
+			scheduleOpenPredicate(),
 			dbaccount.Or(dbaccount.OverloadUntilIsNil(), dbaccount.OverloadUntilLTE(now)),
 			dbaccount.Or(dbaccount.RateLimitResetAtIsNil(), dbaccount.RateLimitResetAtLTE(now)),
 		).
@@ -2087,6 +2093,7 @@ func (r *accountRepository) ListSchedulableByPlatforms(ctx context.Context, plat
 			dbaccount.SchedulableEQ(true),
 			tempUnschedulablePredicate(),
 			notExpiredPredicate(now),
+			scheduleOpenPredicate(),
 			dbaccount.Or(dbaccount.OverloadUntilIsNil(), dbaccount.OverloadUntilLTE(now)),
 			dbaccount.Or(dbaccount.RateLimitResetAtIsNil(), dbaccount.RateLimitResetAtLTE(now)),
 		).
@@ -2108,6 +2115,7 @@ func (r *accountRepository) ListSchedulableUngroupedByPlatform(ctx context.Conte
 			dbaccount.Not(dbaccount.HasAccountGroups()),
 			tempUnschedulablePredicate(),
 			notExpiredPredicate(now),
+			scheduleOpenPredicate(),
 			dbaccount.Or(dbaccount.OverloadUntilIsNil(), dbaccount.OverloadUntilLTE(now)),
 			dbaccount.Or(dbaccount.RateLimitResetAtIsNil(), dbaccount.RateLimitResetAtLTE(now)),
 		).
@@ -2132,6 +2140,7 @@ func (r *accountRepository) ListSchedulableUngroupedByPlatforms(ctx context.Cont
 			dbaccount.Not(dbaccount.HasAccountGroups()),
 			tempUnschedulablePredicate(),
 			notExpiredPredicate(now),
+			scheduleOpenPredicate(),
 			dbaccount.Or(dbaccount.OverloadUntilIsNil(), dbaccount.OverloadUntilLTE(now)),
 			dbaccount.Or(dbaccount.RateLimitResetAtIsNil(), dbaccount.RateLimitResetAtLTE(now)),
 		).
@@ -3130,7 +3139,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		}
 	}
 	if rows > 0 && contextTx == nil {
-		shouldSync := false
+		_, shouldSync := updates.Extra[service.AccountScheduleKey]
 		if updates.Status != nil && (*updates.Status == service.StatusError || *updates.Status == service.StatusDisabled) {
 			shouldSync = true
 		}
@@ -3171,6 +3180,7 @@ func (r *accountRepository) queryAccountsByGroup(ctx context.Context, groupID in
 			preds = append(preds,
 				tempUnschedulablePredicate(),
 				notExpiredPredicate(now),
+				scheduleOpenPredicate(),
 				dbaccount.Or(dbaccount.OverloadUntilIsNil(), dbaccount.OverloadUntilLTE(now)),
 				dbaccount.Or(dbaccount.RateLimitResetAtIsNil(), dbaccount.RateLimitResetAtLTE(now)),
 			)

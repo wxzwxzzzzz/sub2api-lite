@@ -42,6 +42,7 @@ export interface AccountOverview {
   five_full: boolean
   seven_full: boolean
   schedulable: boolean
+  schedule_paused?: boolean
   refreshable: boolean
   quota_error?: string
   quota_updated?: string

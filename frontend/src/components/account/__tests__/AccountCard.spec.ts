@@ -19,6 +19,31 @@ function mountCard() {
 }
 
 describe('personal account card', () => {
+  it('separates the clock from the master switch and prioritizes a manual pause', async () => {
+    const card = mountCard()
+    const account: AccountListItem = {
+      ...card.props('account'), schedulable: true,
+      extra: { account_schedule: { enabled: true, days: ['fri'], start: '23:00', end: '06:00' } },
+    }
+    await card.setProps({ account, overview: {
+      category: 'paused', schedule_paused: true, testable: true, refreshable: true,
+      schedulable: true, five_full: false, seven_full: false,
+    } })
+    expect(card.text()).toContain('admin.accounts.schedule.paused')
+    expect(card.get('[role="switch"]').attributes('aria-checked')).toBe('true')
+    const clock = card.get('[data-testid="account-schedule"]')
+    expect(clock.text()).toContain('23:00–06:00')
+    expect(clock.attributes('title')).toContain('admin.accounts.schedule.days.fri')
+    await clock.trigger('click')
+    expect(card.emitted('edit-schedule')).toHaveLength(1)
+    expect(card.emitted('schedule')).toBeUndefined()
+    await card.setProps({ account: { ...account, schedulable: false } })
+    expect(card.text()).toContain('已暂停')
+    expect(card.text()).not.toContain('admin.accounts.schedule.paused')
+    await card.setProps({ accessPending: true })
+    expect(card.find('[data-testid="account-schedule"]').exists()).toBe(false)
+  })
+
   it('holds account actions until the first access check completes', async () => {
     const card = mountCard()
     await card.setProps({ accessPending: true })

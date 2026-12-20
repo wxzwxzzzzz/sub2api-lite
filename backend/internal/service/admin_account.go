@@ -471,6 +471,9 @@ func validateConcurrencyMode(extra map[string]any, limit int) error {
 }
 
 func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]any) (*Account, error) {
+	if _, err := parseAccountSchedule(accountExtra[AccountScheduleKey]); err != nil {
+		return nil, err
+	}
 	if err := validateConcurrencyMode(accountExtra, input.Concurrency); err != nil {
 		return nil, err
 	}
@@ -982,6 +985,8 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, updates map[string]any) error {
 	updates = sanitizedCodexFingerprintExtraUpdates(updates)
 	updates = stripOpenAIAutoResetCreditManagedExtra(updates, true)
+	// Reauthorization may carry a stale copy of the schedule. Changes use the targeted bulk patch.
+	delete(updates, AccountScheduleKey)
 	delete(updates, OllamaCloudUsageSessionExtraKey)
 	delete(updates, OllamaCloudUsageAutoRefreshExtraKey)
 	delete(updates, OllamaCloudUsageSnapshotExtraKey)
@@ -1045,6 +1050,9 @@ func (s *adminServiceImpl) UpdateAccountExtra(ctx context.Context, id int64, upd
 // BulkUpdateAccounts updates multiple accounts in one request.
 // It merges credentials/extra keys instead of overwriting the whole object.
 func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUpdateAccountsInput) (*BulkUpdateAccountsResult, error) {
+	if _, err := parseAccountSchedule(input.Extra[AccountScheduleKey]); err != nil {
+		return nil, err
+	}
 	limit := 0
 	if input.Concurrency != nil {
 		limit = *input.Concurrency
@@ -1128,6 +1136,13 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	for _, account := range cachedTargets {
 		if account != nil {
 			targetsByID[account.ID] = account
+		}
+	}
+	if _, updatingSchedule := input.Extra[AccountScheduleKey]; updatingSchedule {
+		for _, id := range input.AccountIDs {
+			if targetsByID[id] == nil {
+				return nil, ErrAccountNotFound
+			}
 		}
 	}
 	if openAISettings.any() {

@@ -9,6 +9,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestAccountScheduleSurvivesSchedulerMetadata(t *testing.T) {
+	account := service.Account{Extra: map[string]any{
+		service.AccountScheduleKey: map[string]any{"enabled": true, "start": "22:00", "end": "06:00", "days": []any{"sun"}},
+	}}
+	_, metadata, err := marshalSchedulerCacheAccount(account)
+	require.NoError(t, err)
+	var cached service.Account
+	require.NoError(t, json.Unmarshal(metadata, &cached))
+	sunday := time.Date(2026, 12, 20, 13, 59, 0, 0, time.UTC)
+	require.True(t, cached.SchedulePausedAt(sunday))
+	require.False(t, cached.SchedulePausedAt(sunday.Add(time.Minute)))
+	require.True(t, cached.SchedulePausedAt(sunday.Add(9*time.Hour)))
+}
+
 func TestFilterSchedulerCredentialsKeepsSubscriptionPlanType(t *testing.T) {
 	filtered := filterSchedulerCredentials(map[string]any{
 		"plan_type":     "plus",
