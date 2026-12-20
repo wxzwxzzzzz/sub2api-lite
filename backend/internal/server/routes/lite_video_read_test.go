@@ -23,8 +23,12 @@ type liteVideoSticky struct {
 }
 
 func (s *liteVideoSticky) GetSessionAccountID(_ context.Context, _ int64, key string) (int64, error) {
-	if id, ok := s.bindings.Load(key); ok {
-		return id.(int64), nil
+	if value, found := s.bindings.Load(key); found {
+		id, ok := value.(int64)
+		if !ok {
+			return 0, fmt.Errorf("unexpected video session binding type %T", value)
+		}
+		return id, nil
 	}
 	return 0, service.ErrStickySessionNotFound
 }

@@ -211,10 +211,6 @@ func (s *OpenAIGatewayService) probeOpenAIVideoToolSupportBeforeUpload(
 		return true, nil
 	}
 
-	type probeOutcome struct {
-		supported bool
-		err       error
-	}
 	cache := &s.openaiVideoToolSupportCache
 	cache.mu.Lock()
 	gen := cache.gen
@@ -222,7 +218,7 @@ func (s *OpenAIGatewayService) probeOpenAIVideoToolSupportBeforeUpload(
 	result := cache.sf.DoChan(key.singleflightKey()+"|"+strconv.FormatUint(gen, 10), func() (any, error) {
 		now := time.Now()
 		if supported, found := s.openaiVideoToolSupportCache.get(key, now); found {
-			return probeOutcome{supported: supported}, nil
+			return supported, nil
 		}
 
 		// Start from a clean background context with its own working-memory lease
@@ -237,7 +233,7 @@ func (s *OpenAIGatewayService) probeOpenAIVideoToolSupportBeforeUpload(
 		supported, err := remote.ProbeVideoTool(probeCtx)
 		if err != nil {
 			if !errors.Is(err, openaivideo.ErrVideoToolUnsupported) {
-				return probeOutcome{supported: false, err: err}, nil
+				return false, err
 			}
 			supported = false
 		}
@@ -250,7 +246,7 @@ func (s *OpenAIGatewayService) probeOpenAIVideoToolSupportBeforeUpload(
 		s.openaiVideoToolSupportCache.mu.Lock()
 		s.openaiVideoToolSupportCache.storeLocked(gen, key, supported, storeNow.Add(ttl), storeNow)
 		s.openaiVideoToolSupportCache.mu.Unlock()
-		return probeOutcome{supported: supported}, nil
+		return supported, nil
 	})
 	select {
 	case <-ctx.Done():
@@ -259,8 +255,14 @@ func (s *OpenAIGatewayService) probeOpenAIVideoToolSupportBeforeUpload(
 		if err := ctx.Err(); err != nil {
 			return false, err
 		}
-		outcome := res.Val.(probeOutcome)
-		return outcome.supported, outcome.err
+		if res.Err != nil {
+			return false, res.Err
+		}
+		supported, ok := res.Val.(bool)
+		if !ok {
+			return false, errors.New("unexpected video tool probe result")
+		}
+		return supported, nil
 	}
 }
 

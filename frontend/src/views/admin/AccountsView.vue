@@ -844,7 +844,7 @@ function cancelLiveCounts() {
   liveRequest?.abort()
   liveRequest = undefined
 }
-watch(() => accounts.value.map(a => a.id).join(','), () => {
+watch(() => accounts.value.map(a => a.id).sort((a, b) => a - b).join(','), () => {
   cancelLiveCounts()
   liveCounts.value = {}
 })
@@ -866,7 +866,10 @@ useEventListener(document, 'visibilitychange', () => {
   if (document.hidden) {
     cancelLiveCounts()
     liveCounts.value = null
-  } else void readLiveCounts()
+  } else {
+    void readLiveCounts()
+    pollOverview()
+  }
 })
 onUnmounted(cancelLiveCounts)
 
@@ -874,7 +877,7 @@ const overviewFilters = () => ({ search: params.search })
 const canBatchTest = computed(() => !overviewReady.value ||
   Object.values(overview.value).some(row => row.testable && matchesCategory(row, params.status)))
 
-async function refreshOverview(reconcile = false) {
+async function refreshOverview(reconcile = false, { checkLastUsed = false } = {}) {
   const version = ++overviewVersion
   try {
     const { rows, access_stock } = await accountAudio.overviewWithAccessStock(overviewFilters())
@@ -901,10 +904,12 @@ async function refreshOverview(reconcile = false) {
       await load()
       return
     }
-    // The overview is cheap to poll. Fetch updated rows only when visible
-    // quota windows changed. List and card snapshot reads stay local.
-    if (!inAutoRefreshSilentWindow() && accounts.value.some(row =>
-      rows[row.id]?.quota_updated && rows[row.id].quota_updated !== row.extra?.codex_usage_updated_at)) {
+    // Last use is recorded independently of quota. The newest account can be
+    // on another page, so revalidate the server-sorted page with its ETag.
+    const recent = checkLastUsed && params.sort_by === 'last_used_at'
+    const quotaChanged = accounts.value.some(row =>
+      rows[row.id]?.quota_updated && rows[row.id].quota_updated !== row.extra?.codex_usage_updated_at)
+    if ((recent || quotaChanged) && !inAutoRefreshSilentWindow() && !isAnyModalOpen.value) {
       await refreshAccountsIncrementally()
       return
     }
@@ -917,10 +922,11 @@ async function refreshOverview(reconcile = false) {
   }
 }
 
-useIntervalFn(() => {
+function pollOverview() {
   if (document.hidden || loading.value || audioBatchRunning.value || refreshingCategory.value) return
-  void refreshOverview(true)
-}, 10000)
+  void refreshOverview(true, { checkLastUsed: true })
+}
+useIntervalFn(pollOverview, 10000)
 
 async function testOne(id: number, batch?: { status: string; rows: OverviewRows }) {
   if (audioBusy.has(id) || audioController.signal.aborted) return false
@@ -1087,6 +1093,7 @@ watch(accounts, (rows) => {
 const isAnyModalOpen = computed(() => {
   return (
     !!detail.value ||
+    !!review.value ||
     showCreate.value ||
     showEdit.value ||
     showImportData.value ||
@@ -1114,6 +1121,7 @@ const inAutoRefreshSilentWindow = () => {
 const shouldReplaceAutoRefreshRow = (current: Account, next: Account) => {
   return (
     current.updated_at !== next.updated_at ||
+    current.last_used_at !== next.last_used_at ||
     current.extra?.privacy_mode !== next.extra?.privacy_mode ||
     current.current_concurrency !== next.current_concurrency ||
     current.current_window_cost !== next.current_window_cost ||
@@ -1176,7 +1184,8 @@ const refreshAccountsIncrementally = async () => {
       { etag: autoRefreshETag.value }
     )
 
-    if (loading.value || audioController.signal.aborted || query !== JSON.stringify([pagination.page, pagination.page_size, params])) return
+    if (loading.value || document.hidden || isAnyModalOpen.value || audioController.signal.aborted ||
+      query !== JSON.stringify([pagination.page, pagination.page_size, params])) return
     if (result.etag) {
       autoRefreshETag.value = result.etag
     }
@@ -1185,9 +1194,8 @@ const refreshAccountsIncrementally = async () => {
       pagination.pages = result.data.pages || 0
       mergeAccountsIncrementally(result.data.items || [])
       hasPendingListSync.value = false
+      await refreshTodayStatsBatch()
     }
-
-    await refreshTodayStatsBatch()
   } catch (error) {
     console.error('Auto refresh failed:', error)
   } finally {
