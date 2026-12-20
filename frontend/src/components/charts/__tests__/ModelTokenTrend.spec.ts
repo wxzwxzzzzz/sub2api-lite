@@ -4,9 +4,7 @@ import type { TrendDataPoint } from '@/types'
 import ModelTokenTrend from '../ModelTokenTrend.vue'
 import { sumUsage, trendLabels } from '../modelTokenTrend'
 
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({ locale: { value: 'en' }, t: (key: string) => key })
-}))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 vi.mock('vue-chartjs', () => ({
   Bar: { name: 'Bar', props: ['data', 'options'], template: '<canvas />' }
 }))

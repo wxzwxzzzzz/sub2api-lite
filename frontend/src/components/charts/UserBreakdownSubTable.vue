@@ -17,7 +17,7 @@
             {{ user.email || `User #${user.user_id}` }}
           </td>
           <td class="py-1 text-right text-gray-500 dark:text-gray-400">
-            {{ user.requests.toLocaleString() }}
+            {{ user.requests.toLocaleString('zh-CN') }}
           </td>
           <td class="py-1 text-right text-gray-500 dark:text-gray-400">
             {{ formatTokens(user.total_tokens) }}
@@ -39,11 +39,9 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import type { UserBreakdownItem } from '@/types'
-
-const { t } = useI18n()
 
 const props = withDefaults(defineProps<{
   items: UserBreakdownItem[]
@@ -60,7 +58,7 @@ const formatTokens = (value: number): string => {
   if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`
   if (value >= 1_000) return `${(value / 1_000).toFixed(2)}K`
-  return value.toLocaleString()
+  return value.toLocaleString('zh-CN')
 }
 
 const formatCost = (value: number | undefined | null): string => {

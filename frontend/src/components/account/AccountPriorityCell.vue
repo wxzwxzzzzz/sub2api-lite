@@ -75,7 +75,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { update as updateAccount } from '@/api/admin/accounts'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import type { Account } from '@/types'
@@ -90,8 +90,6 @@ const emit = defineEmits<{
   (e: 'updated', account: Account): void
   (e: 'error', message: string): void
 }>()
-
-const { t } = useI18n()
 
 const draft = ref(props.account.priority)
 const saving = ref(false)

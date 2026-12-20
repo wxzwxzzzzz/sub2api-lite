@@ -6,7 +6,7 @@ import { workspaceAPI, type ProcurementOffer, type ProcurementProduct } from '@/
 import ProcurementOffers from '../ProcurementOffers.vue'
 
 vi.mock('@/api/client', () => ({ apiClient: {} }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 vi.mock('../ProcurementTrend.vue', () => ({ default: { template: '<div />' } }))
 afterEach(() => { vi.restoreAllMocks(); localStorage.clear() })
 

@@ -5,7 +5,6 @@ import ProcurementTrend from '../ProcurementTrend.vue'
 
 const api = vi.hoisted(() => ({ priceHistory: vi.fn(), market: vi.fn() }))
 vi.mock('@/api/workspace', () => ({ workspaceAPI: api }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('vue-chartjs', () => ({ Line: { name: 'TrendLine', props: ['data', 'options'], template: '<div />' } }))
 
 describe('inventory history', () => {
@@ -22,7 +21,7 @@ describe('inventory history', () => {
     expect(datasets.map((d: { yAxisID: string }) => d.yAxisID)).toEqual(['y', 'stock'])
     expect(datasets[1].data.map((p: { y: number | null }) => p.y)).toEqual([9, null, 0])
     expect(datasets[1].spanGaps).toBe(true)
-    expect(wrapper.text()).toContain('procurement.inventory 0')
+    expect(wrapper.text()).toContain('库存 0')
     wrapper.unmount()
   })
   it('shows reported totals in the market overview and table', async () => {
@@ -31,11 +30,17 @@ describe('inventory history', () => {
     })))
     const wrapper = mount(ProcurementTrend, { props, global: { stubs: { Icon: true } } })
     await flushPromises()
-    const datasets = wrapper.getComponent({ name: 'TrendLine' }).props('data').datasets
+    const chart = wrapper.getComponent({ name: 'TrendLine' })
+    const datasets = chart.props('data').datasets
+    const label = chart.props('options').plugins.tooltip.callbacks.label
+    expect(label({ dataset: datasets[2], dataIndex: 1 })).toBe('已知库存  52')
+    expect(wrapper.findAll('.space-y-1').find(item => item.text().includes('已知库存'))!.attributes('title')).toBeUndefined()
     expect(datasets[2].data[1].y).toBe(52)
     for (const dataset of datasets) expect(dataset.spanGaps).toBe(true)
-    await wrapper.findAll('button').find(b => b.text() === 'procurement.table')!.trigger('click')
-    expect(wrapper.findAll('tbody tr').map(row => row.findAll('td')[4].text())).toEqual(['52', '—'])
+    await wrapper.findAll('button').find(b => b.text() === '行情表')!.trigger('click')
+    const stockCells = wrapper.findAll('tbody tr').map(row => row.findAll('td')[4])
+    expect(stockCells.map(cell => cell.text())).toEqual(['52', '—'])
+    expect(stockCells[0].attributes('title')).toBeUndefined()
     wrapper.unmount()
   })
   it('connects observations across missed intervals at their original times and remembers the range', async () => {
@@ -56,7 +61,7 @@ describe('inventory history', () => {
       expect(dataset.segment).toBeUndefined()
     }
     await wrapper.get('.date-picker-trigger').trigger('click')
-    await wrapper.findAll('.date-picker-preset').find(b => b.text() === 'dates.last6Hours')!.trigger('click')
+    await wrapper.findAll('.date-picker-preset').find(b => b.text() === '近 6 小时')!.trigger('click')
     await wrapper.get('.date-picker-apply').trigger('click')
     await flushPromises()
     wrapper.unmount()
@@ -64,7 +69,7 @@ describe('inventory history', () => {
     await flushPromises()
     const { from, to } = api.priceHistory.mock.lastCall![1]
     expect(Date.parse(to) - Date.parse(from)).toBe(6 * 3600_000)
-    expect(again.get('.date-picker-trigger').text()).toContain('dates.last6Hours')
+    expect(again.get('.date-picker-trigger').text()).toContain('近 6 小时')
     again.unmount()
   })
 })

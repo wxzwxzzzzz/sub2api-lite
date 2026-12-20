@@ -58,7 +58,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { adminAPI } from '@/api/admin'
 import type { CNProviderBalanceEntry, CNProviderBalanceResult } from '@/api/admin/cnProviders'
 import type { Account } from '@/types'
@@ -68,8 +68,6 @@ import { cnBalanceCellVisible } from './credentialsBuilder'
 const props = defineProps<{
   account: Account
 }>()
-
-const { t } = useI18n()
 
 // 仅 kimi / deepseek payg 账号有公开余额端点（智谱 payg 无）。
 const visible = computed(() => cnBalanceCellVisible(props.account))

@@ -83,7 +83,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import Icon from '@/components/icons/Icon.vue'
 import { createStableObjectKeyResolver } from '@/utils/stableObjectKey'
 import {
@@ -110,7 +110,6 @@ const emit = defineEmits<{
   (e: 'update:rows', rows: OpenCodeGoProtocolRule[]): void
 }>()
 
-const { t } = useI18n()
 const getRowKey = createStableObjectKeyResolver<OpenCodeGoProtocolRule>('opencode-go-protocol-rule')
 
 const addRow = () => {

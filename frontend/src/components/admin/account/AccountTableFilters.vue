@@ -9,10 +9,9 @@
 </template>
 
 <script setup lang="ts">
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import SearchInput from '@/components/common/SearchInput.vue'
 
 defineProps<{ searchQuery: string }>()
 defineEmits(['update:searchQuery', 'change'])
-const { t } = useI18n()
 </script>

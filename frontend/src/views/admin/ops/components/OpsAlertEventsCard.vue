@@ -3,7 +3,7 @@ import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import { dateRange, opsTimeParams, shortPresets } from '@/utils/dateRange'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 import Select from '@/components/common/Select.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -13,7 +13,6 @@ import type { AlertEvent } from '../types'
 import { formatDateTime } from '../utils/opsFormatters'
 
 const props = defineProps<{ bounds?: OpsBounds }>()
-const { t } = useI18n()
 const appStore = useAppStore()
 
 // 与 DataTable 一致：< 768px 切换为卡片视图，避免宽表在移动端被截断。

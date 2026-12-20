@@ -47,7 +47,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 import { useClipboard } from '@/composables/useClipboard'
 import {
@@ -64,12 +64,9 @@ const emit = defineEmits<{
   (e: 'update:rows', rows: HeaderOverrideRow[]): void
 }>()
 
-const { t } = useI18n()
 const appStore = useAppStore()
 const { copyToClipboard } = useClipboard()
 
-// JSON 示例语言中立，且花括号会被 vue-i18n 消息编译器当作插值占位符解析
-// 导致渲染时抛 SyntaxError，因此不走 i18n。
 const IMPORT_JSON_PLACEHOLDER = '{"user-agent": "my-client/1.0", "x-relay-token": "..."}'
 
 const showImportPanel = ref(false)

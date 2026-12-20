@@ -25,20 +25,14 @@ const messages: Record<string, string> = {
   'admin.redeem.userPrefix': 'User #{id}',
 }
 
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return {
-    ...actual,
-    useI18n: () => ({
-      t: (key: string, params?: Record<string, unknown>) => {
-        const message = messages[key] ?? key
-        return params
-          ? message.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name]))
-          : message
-      },
-    }),
+vi.mock('@/messages', () => ({
+  t: (key: string, params?: Record<string, unknown>) => {
+    const message = messages[key] ?? key
+    return params
+      ? message.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name]))
+      : message
   }
-})
+}))
 
 vi.mock('vue-chartjs', () => ({
   Doughnut: {

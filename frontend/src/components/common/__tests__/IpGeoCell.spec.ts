@@ -11,28 +11,22 @@ vi.mock('@/utils/ipGeoLookup', () => ({
   fetchOne: mocks.fetchOne,
 }))
 
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return {
-    ...actual,
-    useI18n: () => ({
-      t: (key: string) => {
-        const table: Record<string, string> = {
-          'usage.ipGeo.fetch': 'Fetch region',
-          'usage.ipGeo.fetching': 'Fetching...',
-          'usage.ipGeo.failed': 'Failed',
-          'usage.ipGeo.private': 'Private address',
-          'usage.ipGeo.refreshTitle': 'Refresh',
-          'usage.ipGeo.detailOrg': 'ISP',
-          'usage.ipGeo.detailTimezone': 'Timezone',
-          'usage.ipGeo.detailAccuracy': 'Accuracy',
-          'usage.ipGeo.detailCoordinates': 'Coordinates',
-        }
-        return table[key] ?? key
-      },
-    }),
+vi.mock('@/messages', () => ({
+  t: (key: string) => {
+    const table: Record<string, string> = {
+      'usage.ipGeo.fetch': 'Fetch region',
+      'usage.ipGeo.fetching': 'Fetching...',
+      'usage.ipGeo.failed': 'Failed',
+      'usage.ipGeo.private': 'Private address',
+      'usage.ipGeo.refreshTitle': 'Refresh',
+      'usage.ipGeo.detailOrg': 'ISP',
+      'usage.ipGeo.detailTimezone': 'Timezone',
+      'usage.ipGeo.detailAccuracy': 'Accuracy',
+      'usage.ipGeo.detailCoordinates': 'Coordinates',
+    }
+    return table[key] ?? key
   }
-})
+}))
 
 import IpGeoCell from '../IpGeoCell.vue'
 

@@ -3,11 +3,7 @@ import { mount } from '@vue/test-utils'
 
 import AccountBulkActionsBar from '../AccountBulkActionsBar.vue'
 
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({
-    t: (key: string) => key
-  })
-}))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 describe('AccountBulkActionsBar', () => {
   it('allows selecting all results before any row is selected', async () => {

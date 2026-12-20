@@ -152,7 +152,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import type { Account, TempUnschedulableStatus } from '@/types'
@@ -169,7 +169,6 @@ const emit = defineEmits<{
   reset: [account: Account]
 }>()
 
-const { t } = useI18n()
 const appStore = useAppStore()
 
 const loading = ref(false)

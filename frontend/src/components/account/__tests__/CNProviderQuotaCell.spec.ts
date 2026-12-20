@@ -15,17 +15,7 @@ vi.mock('@/api/admin', () => ({
   }
 }))
 
-// 保留 vue-i18n 真实导出：UsageProgressBar 依赖 @/utils/format → @/i18n，
-// 其模块级 createI18n 需要真实 createI18n 存在。
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return {
-    ...actual,
-    useI18n: () => ({
-      t: (key: string) => key
-    })
-  }
-})
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 const account = {
   id: 7,
@@ -64,7 +54,7 @@ describe('CNProviderQuotaCell', () => {
     expect(queryQuota).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('27%')
 
-    // probe 按钮文案是动词 key（i18n mock 返回 key 本身），点击触发查询
+    // probe 按钮文案是动词 key（message mock 返回 key 本身），点击触发查询
     const probeButton = root.get('[data-test="cn-provider-quota-probe"]')
     expect(probeButton.text()).toBe('admin.accounts.cnProviders.probe')
     await probeButton.trigger('click')
@@ -95,7 +85,7 @@ describe('CNProviderQuotaCell', () => {
 
     // The control reads as an action ("query"), unlike the old noun label
     // ("5-hour window/weekly window") which looked like a passive caption.
-    // The i18n mock returns the key itself.
+    // The message mock returns the key itself.
     const probeButton = wrapper.get('[data-test="cn-provider-quota-probe"]')
     expect(probeButton.text()).toBe('admin.accounts.cnProviders.probe')
 

@@ -86,14 +86,13 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { adminAPI } from '@/api/admin'
 import type { Account, OllamaCloudUsageState } from '@/types'
 import UsageProgressBar from './UsageProgressBar.vue'
 
 const props = defineProps<{ account: Account }>()
 const emit = defineEmits<{ updated: [state: OllamaCloudUsageState] }>()
-const { t } = useI18n()
 const state = ref(props.account.ollama_cloud_usage)
 const refreshing = ref(false)
 const snapshot = computed(() => state.value?.snapshot)
@@ -144,7 +143,7 @@ const snapshotTimeLabel = computed(() => {
   const raw = snapshot.value?.fetched_at
   if (!raw) return ''
   const date = new Date(raw)
-  const formatted = Number.isNaN(date.getTime()) ? raw : date.toLocaleString()
+  const formatted = Number.isNaN(date.getTime()) ? raw : date.toLocaleString('zh-CN')
   return `${t('admin.accounts.ollamaCloud.updatedAt')}: ${formatted}`
 })
 

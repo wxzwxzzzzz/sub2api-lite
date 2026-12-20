@@ -39,7 +39,7 @@
 
 <script setup lang="ts">
 import { watch, ref, shallowRef } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import Icon from '@/components/icons/Icon.vue'
 import { opsAPI, type OpsDashboardOverview, type OpsErrorLog } from '@/api/admin/ops'
 import { formatDateTime } from '../utils/opsFormatters'
@@ -49,8 +49,7 @@ const emit = defineEmits<{
   openErrorDetails: [kind: 'request' | 'upstream']
   openError: [id: number]
 }>()
-const { t, locale } = useI18n()
-const number = (n: number) => n.toLocaleString(locale.value)
+const number = (n: number) => n.toLocaleString('zh-CN')
 
 const recent = shallowRef<OpsErrorLog[]>([])
 const recentLoading = ref(false)

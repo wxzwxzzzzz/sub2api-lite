@@ -7,10 +7,7 @@ const { listRequestErrors, listUpstreamErrors } = vi.hoisted(() => ({
   listUpstreamErrors: vi.fn().mockResolvedValue({ items: [], total: 0 })
 }))
 vi.mock('@/api/admin/ops', () => ({ opsAPI: { listRequestErrors, listUpstreamErrors } }))
-vi.mock('vue-i18n', async (importOriginal) => ({
-  ...await importOriginal<typeof import('vue-i18n')>(),
-  useI18n: () => ({ t: (key: string) => key })
-}))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 describe('OpsErrorDetailsModal', () => {
   it('loads once per change and preserves the selected page when returning from an error', async () => {

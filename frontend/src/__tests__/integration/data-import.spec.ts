@@ -22,11 +22,7 @@ vi.mock('@/api/admin', () => ({
   }
 }))
 
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({
-    t: (key: string) => key
-  })
-}))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 const mountModal = () =>
   mount(ImportDataModal, {

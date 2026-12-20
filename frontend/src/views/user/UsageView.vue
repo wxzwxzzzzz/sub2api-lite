@@ -148,7 +148,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useStorage } from '@vueuse/core'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 import { usageAPI } from '@/api'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -175,7 +175,6 @@ import type {
 import type { Column } from '@/components/common/types'
 import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
 
-const { t } = useI18n()
 const appStore = useAppStore()
 
 

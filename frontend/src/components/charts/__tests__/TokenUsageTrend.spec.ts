@@ -8,15 +8,7 @@ const messages: Record<string, string> = {
   'admin.dashboard.noDataAvailable': 'No data available',
 }
 
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return {
-    ...actual,
-    useI18n: () => ({
-      t: (key: string) => messages[key] ?? key,
-    }),
-  }
-})
+vi.mock('@/messages', () => ({ t: (key: string) => messages[key] ?? key }))
 
 vi.mock('vue-chartjs', () => ({
   Line: {

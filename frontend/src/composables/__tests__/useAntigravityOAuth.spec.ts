@@ -6,11 +6,7 @@ vi.mock('@/stores/app', () => ({
   })
 }))
 
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({
-    t: (key: string) => key
-  })
-}))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 vi.mock('@/api/admin', () => ({
   adminAPI: {

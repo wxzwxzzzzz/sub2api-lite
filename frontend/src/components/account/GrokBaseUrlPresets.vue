@@ -14,7 +14,7 @@
 </template>
 
 <script setup lang="ts">
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { GROK_BASE_URL_PRESETS, type GrokBaseUrlPreset } from './credentialsBuilder'
 
 // Grok 快捷端点：点击把预设地址填入调用方的输入框。
@@ -22,8 +22,6 @@ import { GROK_BASE_URL_PRESETS, type GrokBaseUrlPreset } from './credentialsBuil
 const emit = defineEmits<{
   (e: 'select', url: string): void
 }>()
-
-const { t } = useI18n()
 
 const presetLabel = (preset: GrokBaseUrlPreset) =>
   preset.label ?? t(`admin.accounts.grokCustomBaseUrl.presets.${preset.labelKey}`)

@@ -18,10 +18,9 @@
 </template>
 
 <script setup lang="ts">
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 
 defineProps<{ id: string; disabled?: boolean }>()
-const { t } = useI18n()
 const mode = defineModel<'auto' | 'fixed'>('mode', { required: true })
 const limit = defineModel<number>('limit', { required: true })
 </script>

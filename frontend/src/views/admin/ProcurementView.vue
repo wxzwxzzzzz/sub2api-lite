@@ -29,7 +29,7 @@
 
 <script setup lang="ts">
 import { computed, shallowRef, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useRoute, useRouter } from 'vue-router'
 import type { ProcurementProduct } from '@/api/workspace'
 import type { ShopOffer } from './procurement'
@@ -43,7 +43,6 @@ import PurchaseRecord from './PurchaseRecord.vue'
 
 const selected = shallowRef<ShopOffer>()
 
-const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const sections=[['market','市场报价'],['orders','我的采购'],['quality','商家表现']] as const

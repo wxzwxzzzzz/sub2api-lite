@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import { ref } from 'vue'
 import { Bar } from 'vue-chartjs'
 import type { OpsDashboardOverview, OpsErrorTrendResponse, OpsThroughputTrendResponse } from '@/api/admin/ops'
 import OpsRecentErrors from '../OpsRecentErrors.vue'
@@ -8,10 +7,7 @@ import OpsPersonalOverview from '../OpsPersonalOverview.vue'
 
 const { listRequestErrors } = vi.hoisted(() => ({ listRequestErrors: vi.fn() }))
 vi.mock('@/api/admin/ops', () => ({ opsAPI: { listRequestErrors } }))
-vi.mock('vue-i18n', async (importOriginal) => ({
-  ...await importOriginal<typeof import('vue-i18n')>(),
-  useI18n: () => ({ locale: ref('en'), t: (key: string) => key })
-}))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 vi.mock('vue-chartjs', () => ({
   Line: { name: 'Line', props: ['data', 'options'], template: '<div />' },
   Bar: { name: 'Bar', props: ['data', 'options'], template: '<div />' }

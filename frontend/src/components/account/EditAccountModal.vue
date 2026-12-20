@@ -3444,7 +3444,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount, onMounted } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 
 import { adminAPI } from '@/api/admin'
@@ -3535,7 +3535,7 @@ import {
   getBrowserTimeZone,
   parseDateTimeLocalInput
 } from '@/utils/format'
-import { extractApiErrorMessage, extractI18nErrorMessage } from '@/utils/apiError'
+import { extractApiErrorMessage, extractApiErrorByReason } from '@/utils/apiError'
 import { createStableObjectKeyResolver } from '@/utils/stableObjectKey'
 import { supportsAccountQuota } from '@/utils/accountQuota'
 import { getAccountExpiryTimestamp } from '@/components/account/accountExpiry'
@@ -3573,7 +3573,6 @@ const emit = defineEmits<{
   updated: [account: Account]
 }>()
 
-const { t } = useI18n()
 const concurrencyMode = ref<'auto' | 'fixed'>('auto')
 const appStore = useAppStore()
 const browserTimeZone = getBrowserTimeZone()
@@ -3603,7 +3602,7 @@ const opencodeGoFormatPercent = (value?: number) => typeof value === 'number' &&
 const opencodeGoFormatDate = (value?: string) => {
   if (!value) return '-'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
 }
 const opencodeGoWindowSummary = (window?: OpenCodeGoUsageWindow) => {
   if (!window) return '-'
@@ -3646,9 +3645,8 @@ const refreshOpenCodeGoUsage = async () => {
     applyOpenCodeGoState(await adminAPI.accounts.refreshOpenCodeGoUsage(props.account!.id))
     appStore.showSuccess(t('admin.accounts.opencodeGo.refreshSuccess'))
   } catch (error) {
-    appStore.showError(extractI18nErrorMessage(
+    appStore.showError(extractApiErrorByReason(
       error,
-      t,
       'admin.accounts.opencodeGo.errors',
       t('admin.accounts.opencodeGo.refreshFailed')
     ))

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 
 const props = defineProps<{
@@ -8,7 +8,6 @@ const props = defineProps<{
   type?: string
 }>()
 const model = defineModel<string>({ default: '' })
-const { t } = useI18n()
 
 interface HeaderExample {
   label: string

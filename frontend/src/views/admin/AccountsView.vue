@@ -11,7 +11,7 @@
             :loading="loading || refreshingCategory"
             :hide-refresh="accessIssueCategory"
             :refresh-label="refreshLabel"
-            :refresh-title="zh ? '刷新当前分类和搜索结果中的所有页，检查额度和 401 状态' : 'Check quota and authorization for all matches across pages'"
+            refresh-title="刷新当前分类和搜索结果中的所有页，检查额度和 401 状态"
             @refresh="handleManualRefresh()"
             @create="showCreate = true"
           >
@@ -37,7 +37,7 @@
                         @change="saveRefresh(!refreshSettings.enabled, refreshSettings.interval_minutes)" />
                     </label>
                     <p class="my-2 text-xs leading-5 text-gray-500 dark:text-gray-400">
-                      {{ zh ? '后台逐个刷新账号，跳过需二验和已封禁账号。每个账号从上次有效检查后单独计时。' : 'Background refresh skips accounts that require verification or are banned. Each account is timed from its last verified check.' }}
+                      后台逐个刷新账号，跳过需二验和已封禁账号。每个账号从上次有效检查后单独计时。
                     </p>
                     <div class="grid grid-cols-3 gap-1.5">
                       <button v-for="minutes in autoRefreshIntervals" :key="minutes" :disabled="refreshSettingsBusy"
@@ -48,13 +48,13 @@
                     </div>
                   </template>
                   <span v-else-if="refreshSettingsBusy">{{ t('common.loading') }}</span>
-                  <button v-else @click="loadRefreshSettings">{{ zh ? '重新读取刷新设置' : 'Reload settings' }}</button>
+                  <button v-else @click="loadRefreshSettings">重新读取刷新设置</button>
                 </div>
               </div>
               <button v-if="!accessIssueCategory" type="button" data-testid="audio-batch" class="btn btn-secondary"
-                :disabled="audioBatchRunning || loading || !pagination.total || !canBatchTest" :title="zh ? '检测当前筛选中符合条件的账号，含已暂停账号。按系统设置处理降智结果' : 'Check eligible matches on all pages, including paused accounts. Degradation results follow system settings.'"
+                :disabled="audioBatchRunning || loading || !pagination.total || !canBatchTest" title="检测当前筛选中符合条件的账号，含已暂停账号。按系统设置处理降智结果"
                 @click="runAudioBatch">
-                {{ audioBatchRunning ? (zh ? '检测中 ' : 'Checking ') + audioProgress : (zh ? '一键降智检测' : 'Check for degradation') }}
+                {{ audioBatchRunning ? '检测中 ' + audioProgress : '一键降智检测' }}
               </button>
 
               <!-- More Tools Dropdown -->
@@ -85,7 +85,7 @@
                       </div>
                       <button class="account-tools-menu-item" @click="showAccountToolsDropdown = false; showRemoved = true">
                         <span class="account-tools-menu-icon bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300"><Icon name="trash" size="sm" /></span>
-                        {{ zh ? '移除记录' : 'Removed accounts' }}
+                        移除记录
                       </button>
                       <button class="account-tools-menu-item" @click="openImportData">
                         <span class="account-tools-menu-icon bg-emerald-50 text-emerald-600 dark:bg-emerald-900/30 dark:text-emerald-300">
@@ -148,26 +148,26 @@
         <div class="flex flex-wrap items-center gap-3 text-xs text-gray-600 dark:text-gray-300">
           <label class="flex cursor-pointer items-center gap-1.5">
             <input v-model="compactCards" type="checkbox" class="h-4 w-4 rounded accent-primary-600" data-testid="compact-cards" />
-            {{ zh ? '简洁模式' : 'Compact mode' }}
+            简洁模式
           </label>
-          <div role="group" :aria-label="zh ? '账号分类' : 'Account categories'" class="flex flex-wrap items-center gap-0.5 border-l border-gray-300 pl-2 dark:border-dark-600">
-            <button v-for="[key, cn, en] in visibleCategories" :key="key" type="button"
+          <div role="group" aria-label="账号分类" class="flex flex-wrap items-center gap-0.5 border-l border-gray-300 pl-2 dark:border-dark-600">
+            <button v-for="[key, label] in visibleCategories" :key="key" type="button"
               :data-testid="'category-' + (key || 'all')" :aria-pressed="params.status === key"
               class="inline-flex h-7 items-center gap-1 rounded-md px-2 font-medium transition-colors"
               :class="params.status === key ? 'bg-white text-primary-700 shadow-sm ring-1 ring-primary-200 dark:bg-dark-700 dark:text-primary-300 dark:ring-primary-800' : 'hover:bg-white/70 dark:hover:bg-dark-700'"
               @click="selectCategory(key)">
-              {{ zh ? cn : en }}
+              {{ label }}
               <span v-if="overviewReady" class="text-sm font-bold leading-none tabular-nums"
                 :class="params.status !== key && 'text-gray-900 dark:text-gray-100'">{{ (counts[key] || 0) + stockIssueCount(key) }}</span>
             </button>
           </div>
           <div class="ml-auto flex items-center gap-1">
             <select class="rounded-md border border-gray-200 bg-white px-2 py-1.5 text-xs dark:border-dark-700 dark:bg-dark-800"
-              :value="sortState.sort_by" :aria-label="zh ? '排序' : 'Sort by'"
+              :value="sortState.sort_by" aria-label="排序"
               @change="handleSort(($event.target as HTMLSelectElement).value)">
               <option v-for="option in sortOptions" :key="option.key" :value="option.key">{{ option.label }}</option>
             </select>
-            <button v-if="sortState.sort_by !== 'auto'" class="rounded-md p-1.5 hover:bg-gray-100 dark:hover:bg-dark-700" :aria-label="zh ? '切换排序方向' : 'Reverse sort'"
+            <button v-if="sortState.sort_by !== 'auto'" class="rounded-md p-1.5 hover:bg-gray-100 dark:hover:bg-dark-700" aria-label="切换排序方向"
               @click="handleSort(sortState.sort_by, sortState.sort_order === 'asc' ? 'desc' : 'asc')">
               <Icon :name="sortState.sort_order === 'asc' ? 'arrowUp' : 'arrowDown'" size="sm" />
             </button>
@@ -227,7 +227,7 @@
         </div>
         <div v-else-if="!showAccessStock" class="card flex flex-col items-center gap-3 px-4 py-16 text-center">
           <Icon name="users" size="lg" class="text-primary-500" />
-          <h2 class="font-medium text-gray-900 dark:text-white">{{ filtered ? (zh ? '没有匹配的账号' : 'No matching accounts') : (zh ? '添加第一个 OpenAI 账号' : 'Add your first OpenAI account') }}</h2>
+          <h2 class="font-medium text-gray-900 dark:text-white">{{ filtered ? '没有匹配的账号' : '添加第一个 OpenAI 账号' }}</h2>
           <div v-if="!filtered" class="flex items-center gap-3">
             <button class="btn btn-secondary" @click="openImportData">{{ t('admin.accounts.dataImport') }}</button>
             <button class="btn btn-primary" @click="showCreate = true">{{ t('admin.accounts.createAccount') }}</button>
@@ -258,10 +258,10 @@
               <dd><AccountTodayStatsCell :stats="todayStatsByAccountId[detail.id] ?? null" :loading="todayStatsLoading" :error="todayStatsError" /></dd>
               <dt>{{ t('admin.accounts.columns.lastUsed') }}</dt><dd>{{ formatRelativeTime(detail.last_used_at) }}</dd>
               <dt>{{ t('admin.accounts.columns.createdAt') }}</dt><dd>{{ formatDateTime(detail.created_at) }}</dd>
-              <dt>{{ zh ? '订阅到期时间' : 'Subscription expiry' }}</dt>
+              <dt>订阅到期时间</dt>
               <dd>{{ formatDateTime(overview[detail.id]?.subscription_expires_at) || '—' }}</dd>
               <template v-if="detail.expires_at">
-                <dt>{{ zh ? '本地账号到期时间' : 'Local account expiry' }}</dt><dd>{{ formatExpiresAt(detail.expires_at) }}</dd>
+                <dt>本地账号到期时间</dt><dd>{{ formatExpiresAt(detail.expires_at) }}</dd>
               </template>
             </dl>
           </div>
@@ -298,7 +298,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted, toRaw, watch } from 'vue'
 import { useEventListener, useIntervalFn, useStorage } from '@vueuse/core'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import { useTableLoader } from '@/composables/useTableLoader'
@@ -335,13 +335,11 @@ import { accountAudio, type OverviewRows, type AccessInventory, type RefreshSett
 import { nameMatcher } from '@/utils/nameSearch'
 import { fetchAllAccountIds } from '@/utils/accountSelection'
 import { buildAccountUsageRefreshKey } from '@/utils/accountUsageRefresh'
-import { formatDateTime, formatRelativeTime } from '@/utils/format'
+import { formatDateTime, formatDateTimeToMinute, formatRelativeTime } from '@/utils/format'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { getFloatingPanelPosition } from '@/utils/floatingPanel'
 import type { Account, AccountListItem, AccountPlatform, AccountType, AccountUsageInfo, WindowStats } from '@/types'
 
-const { t, locale } = useI18n()
-const zh = computed(() => locale.value.startsWith('zh'))
 const appStore = useAppStore()
 
 const compactCards = useStorage('account-cards-compact', false)
@@ -459,21 +457,21 @@ type AccountSortState = {
   sort_order: AccountSortOrder
 }
 const accountSortChoices = [
-  ['remaining_5h', '5h 剩余额度', '5h remaining', 'desc'],
-  ['remaining_7d', '7d 剩余额度', '7d remaining', 'desc'],
-  ['reset_5h', '5h 重置时间', '5h reset', 'asc'],
-  ['reset_7d', '7d 重置时间', '7d reset', 'asc'],
-  ['subscription_expires_at', '订阅到期时间', 'Subscription expiry', 'asc'],
-  ['quota_updated', '额度更新时间', 'Quota updated', 'desc'],
-  ['audio_checked_at', '降智检测时间', 'Degradation check time', 'desc'],
-  ['disabled_at', '暂停时间', 'Paused at', 'desc'],
-  ['access_confirmed_at', '二验或封禁时间', 'Access issue time', 'desc'],
-  ['restriction_reset', '限制解除时间', 'Limit ends', 'asc'],
-  ['updated_at', '账号更新时间', 'Account updated', 'desc'],
-  ['created_at', '添加时间', 'Added', 'desc'],
-  ['last_used_at', '最近使用', 'Last used', 'desc'],
-  ['priority', '调度优先级', 'Priority', 'asc'],
-  ['name', '账号名称', 'Account name', 'asc']
+  ['remaining_5h', '5h 剩余额度', 'desc'],
+  ['remaining_7d', '7d 剩余额度', 'desc'],
+  ['reset_5h', '5h 重置时间', 'asc'],
+  ['reset_7d', '7d 重置时间', 'asc'],
+  ['subscription_expires_at', '订阅到期时间', 'asc'],
+  ['quota_updated', '额度更新时间', 'desc'],
+  ['audio_checked_at', '降智检测时间', 'desc'],
+  ['disabled_at', '暂停时间', 'desc'],
+  ['access_confirmed_at', '二验或封禁时间', 'desc'],
+  ['restriction_reset', '限制解除时间', 'asc'],
+  ['updated_at', '账号更新时间', 'desc'],
+  ['created_at', '添加时间', 'desc'],
+  ['last_used_at', '最近使用', 'desc'],
+  ['priority', '调度优先级', 'asc'],
+  ['name', '账号名称', 'asc']
 ] as const
 type AccountSortKey = typeof accountSortChoices[number][0]
 const categorySort: Record<typeof overviewCategories[number][0], AccountSortKey> = {
@@ -495,7 +493,7 @@ function automaticSort(category: string) {
 }
 function resolvedSort(category: string): AccountSortState {
   if (sortState.sort_by !== 'auto') return { ...sortState }
-  const [sort_by, , , sort_order] = automaticSort(category)
+  const [sort_by, , sort_order] = automaticSort(category)
   return { sort_by, sort_order }
 }
 const loadInitialAccountSortState = (): AccountSortState => {
@@ -716,7 +714,7 @@ const refreshTodayStatsBatch = async () => {
   }
 }
 
-const intervalLabel = (minutes: number) => minutes + (zh.value ? ' 分钟' : ' min')
+const intervalLabel = (minutes: number) => minutes + ' 分钟'
 
 async function loadRefreshSettings() {
   if (refreshSettingsBusy.value) return
@@ -724,7 +722,7 @@ async function loadRefreshSettings() {
   try {
     refreshSettings.value = await accountAudio.refreshSettings()
   } catch {
-    appStore.showError(zh.value ? '读取自动刷新设置失败' : 'Could not read refresh settings')
+    appStore.showError('读取自动刷新设置失败')
   } finally {
     refreshSettingsBusy.value = false
   }
@@ -742,7 +740,7 @@ async function saveRefresh(enabled: boolean, minutes: number) {
   try {
     refreshSettings.value = await accountAudio.saveRefreshSettings(enabled, minutes)
   } catch {
-    appStore.showError(zh.value ? '保存自动刷新设置失败' : 'Could not save refresh settings')
+    appStore.showError('保存自动刷新设置失败')
   } finally {
     refreshSettingsBusy.value = false
   }
@@ -771,9 +769,9 @@ const {
 })
 
 const sortOptions = computed(() => {
-  const [, cn, en, order] = automaticSort(params.status)
-  const label = (zh.value ? '自动排序 · ' + cn : 'Auto · ' + en) + (order === 'asc' ? ' ↑' : ' ↓')
-  return [{ key: 'auto', label }, ...accountSortChoices.map(([key, cn, en]) => ({ key, label: zh.value ? cn : en }))]
+  const [, name, order] = automaticSort(params.status)
+  const label = '自动排序 · ' + name + (order === 'asc' ? ' ↑' : ' ↓')
+  return [{ key: 'auto', label }, ...accountSortChoices.map(([key, label]) => ({ key, label }))]
 })
 
 const {
@@ -941,7 +939,7 @@ async function testOne(id: number, batch?: { status: string; rows: OverviewRows 
     }
     return true
   } catch (error) {
-    if (!batch && !audioController.signal.aborted) appStore.showError(extractApiErrorMessage(error, zh.value ? '降智检测失败' : 'Degradation check failed'))
+    if (!batch && !audioController.signal.aborted) appStore.showError(extractApiErrorMessage(error, '降智检测失败'))
     return false
   } finally {
     audioBusy.delete(id)
@@ -959,7 +957,7 @@ async function runAudioBatch() {
     const ids = Object.keys(rows).map(Number).filter(id => matchesCategory(rows[id], filters.status))
     const eligible = ids.filter(id => rows[id]?.testable && !audioBusy.has(id))
     if (!eligible.length) {
-      appStore.showInfo(zh.value ? '当前分类没有可检测的账号' : 'No eligible accounts in this view')
+      appStore.showInfo('当前分类没有可检测的账号')
       return
     }
     const queue = eligible.values()
@@ -977,13 +975,11 @@ async function runAudioBatch() {
     await Promise.all(Array.from({ length: Math.min(3, eligible.length) }, worker))
     if (audioController.signal.aborted) return
     const skipped = ids.length - eligible.length
-    const message = zh.value
-      ? '降智检测完成 ' + (done - failed) + ' 个，跳过 ' + skipped + ' 个，失败 ' + failed + ' 个'
-      : 'Degradation checks completed ' + (done - failed) + ', skipped ' + skipped + ', failed ' + failed
+    const message = '降智检测完成 ' + (done - failed) + ' 个，跳过 ' + skipped + ' 个，失败 ' + failed + ' 个'
     if (failed) appStore.showWarning(message)
     else appStore.showSuccess(message)
   } catch {
-    appStore.showError(zh.value ? '无法读取当前分类的账号' : 'Could not load matching accounts')
+    appStore.showError('无法读取当前分类的账号')
   } finally {
     audioBatchRunning.value = false
     if (!audioController.signal.aborted) void refreshOverview(true)
@@ -1047,7 +1043,7 @@ const handlePageSizeChange = (size: number) => {
   baseHandlePageSizeChange(size)
 }
 
-const handleSort = (key: string, order: AccountSortOrder = accountSortChoices.find(([value]) => value === key)?.[3] ?? 'asc') => {
+const handleSort = (key: string, order: AccountSortOrder = accountSortChoices.find(([value]) => value === key)?.[2] ?? 'asc') => {
   try { localStorage.setItem(ACCOUNT_SORT_STORAGE_KEY, JSON.stringify({ key, order })) } catch { /* optional */ }
   sortState.sort_by = key
   sortState.sort_order = order
@@ -1218,10 +1214,10 @@ watch(
 )
 
 const refreshLabel = computed(() => {
-  if (refreshingCategory.value) return (zh.value ? '刷新中 ' : 'Checking ') + refreshProgress.value
-  if (params.search) return zh.value ? '刷新搜索结果' : 'Refresh matches'
+  if (refreshingCategory.value) return '刷新中 ' + refreshProgress.value
+  if (params.search) return '刷新搜索结果'
   const category = overviewCategories.find(([key]) => key === params.status) ?? overviewCategories[0]
-  return zh.value ? '刷新' + category[1] : 'Refresh ' + category[2]
+  return '刷新' + category[1]
 })
 
 const canRetry = (o: OverviewRows[number]) => !!o.quota_error && !['401','forbidden'].includes(o.quota_error) && o.refreshable
@@ -1236,7 +1232,7 @@ const handleManualRefresh = async (failedOnly=false) => {
     const rows = await accountAudio.overview(overviewFilters())
     const ids = Object.keys(rows).map(Number).filter(id => rows[id].refreshable && matchesCategory(rows[id], category) && (!failedOnly || canRetry(rows[id])))
     if (!ids.length) {
-      appStore.showInfo(zh.value ? '当前没有可刷新额度的账号' : 'No matching accounts support quota checks')
+      appStore.showInfo('当前没有可刷新额度的账号')
       return
     }
     let failed = 0
@@ -1263,13 +1259,11 @@ const handleManualRefresh = async (failedOnly=false) => {
       refreshProgress.value = (i + batch.length) + '/' + ids.length
     }
     if (audioController.signal.aborted) return
-    const message = zh.value
-      ? `已检查 ${ids.length} 个账号，401 异常 ${unauthorized} 个，授权失效 ${revoked} 个，查询失败 ${failed} 个`
-      : `Checked ${ids.length} accounts, 401 errors ${unauthorized}, revoked ${revoked}, failed ${failed}`
+    const message = `已检查 ${ids.length} 个账号，401 异常 ${unauthorized} 个，授权失效 ${revoked} 个，查询失败 ${failed} 个`
     if (failed || unauthorized || revoked) appStore.showWarning(message)
     else appStore.showSuccess(message)
   } catch {
-    appStore.showError(zh.value ? '无法读取当前分类的账号' : 'Could not load matching accounts')
+    appStore.showError('无法读取当前分类的账号')
   } finally {
     if (!audioController.signal.aborted && !loading.value) {
       await refreshOverview(true)
@@ -1677,7 +1671,7 @@ const closeReAuthModal = () => { showReAuth.value = false; reAuthAcc.value = nul
 const closeStockLogin = () => { stockLogin.value = null; void refreshOverview(true) }
 const stockLoginComplete = () => {
   stockLogin.value = null
-  appStore.showSuccess(zh.value ? '账号登录成功' : 'Account signed in')
+  appStore.showSuccess('账号登录成功')
   void reload()
 }
 const handleTest = async (a: AccountListItem) => {
@@ -1761,18 +1755,7 @@ const handleTempUnschedReset = async (updated: Account) => {
 }
 const formatExpiresAt = (value: number | null) => {
   if (!value) return '-'
-  return formatDateTime(
-    new Date(value * 1000),
-    {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false
-    },
-    'sv-SE'
-  )
+  return formatDateTimeToMinute(new Date(value * 1000))
 }
 const handleViewportResize = () => {
   if (showAccountToolsDropdown.value) updateAccountToolsDropdownPosition()

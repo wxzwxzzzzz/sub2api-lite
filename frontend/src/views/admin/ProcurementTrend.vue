@@ -30,7 +30,7 @@
     <div v-if="!points.length" class="py-4 text-center">{{ t(loading ? 'common.loading' : 'procurement.noSamples') }}</div>
     <div v-else :class="!link && !collapsed ? 'grid grid-cols-[minmax(280px,32%)_1fr] gap-6' : ''">
       <div v-if="latestMarket" class="grid items-center gap-3" :class="collapsed ? 'grid-cols-5' : 'grid-cols-2'">
-        <div v-for="item in stats" :key="item.title" class="space-y-1" :title="item.hint">
+        <div v-for="item in stats" :key="item.title" class="space-y-1">
           <div class="flex items-center gap-1.5">
             <i v-if="item.color" class="h-2 w-2 rounded-full" :style="{ backgroundColor: item.color }"></i>
             {{ item.title }}
@@ -63,7 +63,7 @@
                 </template>
                 <template v-else>
                   <td>{{ formatQuote(p.low) }}</td><td>{{ formatQuote(p.median) }}</td><td>{{ p.shops }}</td>
-                  <td :title="coverage(p)">{{ formatStock(p.stock) }}</td>
+                  <td>{{ formatStock(p.stock) }}</td>
                   <td>{{ p.up + p.down + p.flat ? '↑' + p.up + '  ↓' + p.down + '  — ' + p.flat : '—' }}</td>
                 </template>
               </tr>
@@ -86,7 +86,7 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import { dateRange, rangeBounds, type DateRange } from '@/utils/dateRange'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useStorage } from '@vueuse/core'
 import { Chart, LinearScale, LineElement, PointElement, Tooltip, type ChartOptions } from 'chart.js'
 import { Line } from 'vue-chartjs'
@@ -96,7 +96,6 @@ import { formatQuote } from './procurement'
 
 Chart.register(LinearScale, LineElement, PointElement, Tooltip)
 const props = defineProps<{ product: ProcurementProduct; observedAt: string; intervalMinutes: number; link?: string }>()
-const { t } = useI18n()
 const scope = props.link ? 'procurement.history' : 'procurement.market'
 const range = useStorage<DateRange>(scope + '.range', dateRange('7days'))
 const multiDay = computed(() => {
@@ -143,14 +142,12 @@ const latestQuote = computed(() => {
   return last && 'price' in last ? last : null
 })
 const colors = { price: '#059669', low: '#059669', median: '#6366f1', stock: '#d97706' }
-const formatStock = (stock: number | null) => stock == null ? '—' : stock.toLocaleString()
-const coverage = (point: MarketPoint) => t('procurement.stockCoverage', { known: point.stock_samples, total: point.samples })
+const formatStock = (stock: number | null) => stock == null ? '—' : stock.toLocaleString('zh-CN')
 const stats = computed(() => [
   { title: t('procurement.low'), value: formatQuote(latestMarket.value?.low), color: colors.low },
   { title: t('procurement.median'), value: formatQuote(latestMarket.value?.median), color: colors.median },
   { title: t('procurement.shops'), value: latestMarket.value?.shops },
-  { title: t('procurement.knownStock'), value: formatStock(latestMarket.value?.stock ?? null), color: colors.stock,
-    hint: latestMarket.value ? coverage(latestMarket.value) : '' }
+  { title: t('procurement.knownStock'), value: formatStock(latestMarket.value?.stock ?? null), color: colors.stock }
 ])
 const columns = computed(() => props.link ? ['recorded', 'price', 'inventory', 'status'] : ['recorded', 'low', 'median', 'shops', 'knownStock', 'moves'])
 
@@ -187,8 +184,7 @@ const options: ChartOptions<'line'> = {
       label: item => {
         const point = points.value[item.dataIndex]
         if (item.dataset.yAxisID === 'stock') {
-          const hint = 'stock_samples' in point ? ' · ' + coverage(point) : ''
-          return item.dataset.label + '  ' + formatStock(point.stock) + hint
+          return item.dataset.label + '  ' + formatStock(point.stock)
         }
         return item.dataset.label + '  ' + formatQuote(item.parsed.y, 'currency' in point ? point.currency : 'CNY')
       }

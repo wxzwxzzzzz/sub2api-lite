@@ -21,24 +21,20 @@ vi.mock('@/composables/useClipboard', () => ({
   })
 }))
 
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
+vi.mock('@/messages', () => {
   const messages: Record<string, string> = {
     'admin.accounts.imagePromptDefault': 'Generate a cute orange cat astronaut sticker on a clean pastel background.'
   }
   return {
-    ...actual,
-    useI18n: () => ({
-      t: (key: string, params?: Record<string, string | number>) => {
-        if (key === 'admin.accounts.imageReceived' && params?.count) {
-          return `received-${params.count}`
-        }
-        if (key === 'admin.accounts.imagePreviewAlt' && params?.index) {
-          return `test-image-${params.index}`
-        }
-        return messages[key] || key
+    t: (key: string, params?: Record<string, string | number>) => {
+      if (key === 'admin.accounts.imageReceived' && params?.count) {
+        return `received-${params.count}`
       }
-    })
+      if (key === 'admin.accounts.imagePreviewAlt' && params?.index) {
+        return `test-image-${params.index}`
+      }
+      return messages[key] || key
+    }
   }
 })
 

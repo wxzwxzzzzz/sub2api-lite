@@ -5,7 +5,7 @@ import type { AccountListItem, AccountUsageInfo } from '@/types'
 
 vi.mock('@/api/admin/accounts', () => ({ update: vi.fn(), refreshOpenAIQuota: vi.fn(), resetOpenAIQuota: vi.fn() }))
 vi.mock('@/utils/format', () => ({ formatDateTime: (value: string) => value, formatCompactNumber: String }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ locale: { value: 'zh' }, t: (key: string) => key }) }))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 function mountCard() {
   return mount(AccountCard, {

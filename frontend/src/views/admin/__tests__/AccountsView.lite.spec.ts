@@ -62,10 +62,7 @@ vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ token: 'test-token', isSimpleMode: false })
 }))
 
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return { ...actual, useI18n: () => ({ locale: { value: 'zh' }, t: (key: string) => key }) }
-})
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 const EditAccountModalStub = defineComponent({
   props: { show: Boolean, account: { type: Object, default: null }, proxies: Array },

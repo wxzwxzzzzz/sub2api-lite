@@ -24,13 +24,7 @@ vi.mock('@/composables/useClipboard', () => ({
   useClipboard: () => ({ copyToClipboard: mocks.copyToClipboard })
 }))
 
-vi.mock('vue-i18n', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('vue-i18n')>()
-  return {
-    ...actual,
-    useI18n: () => ({ t: (key: string) => key })
-  }
-})
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 describe('OpsErrorDetailModal', () => {
   beforeEach(() => {

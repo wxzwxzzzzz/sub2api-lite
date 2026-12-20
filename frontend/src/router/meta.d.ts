@@ -62,12 +62,12 @@ declare module 'vue-router' {
     requiresSubscription?: boolean
 
     /**
-     * i18n key for the page title
+     * Message key for the page title
      */
     titleKey?: string
 
     /**
-     * i18n key for the page description
+     * Message key for the page description
      */
     descriptionKey?: string
   }

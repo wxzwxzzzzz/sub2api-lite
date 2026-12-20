@@ -52,7 +52,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useMutationObserver } from '@vueuse/core'
 import { Bar } from 'vue-chartjs'
 import { BarElement, CategoryScale, Chart, LinearScale, Tooltip, type ChartOptions } from 'chart.js'
@@ -62,7 +62,6 @@ import { formatUsageCost as money, groupByModel, percent, sumUsage, trendLabels,
 Chart.register(BarElement, CategoryScale, LinearScale, Tooltip)
 
 const props = withDefaults(defineProps<ModelTrendProps>(), { showAccountCost: true, showSummary: true })
-const { t, locale } = useI18n()
 const metrics = ['tokens', 'actual'] as const
 const distribution = ref<typeof metrics[number]>('tokens')
 const selected = defineModel<string | null>('selectedModel', { default: null })
@@ -81,7 +80,7 @@ useMutationObserver(document.documentElement, () => {
 const notation = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 })
 const compact = (value: number) => notation.format(value)
 const tokenAmount = (value: number) => compact(value) + ' Token'
-const number = (value: number) => value.toLocaleString(locale.value)
+const number = (value: number) => value.toLocaleString('zh-CN')
 const modelName = (name: string) => name || t('usage.unknown')
 const costLabel = computed(() => t(props.showAccountCost ? 'admin.dashboard.accountCost' : 'usage.totalCost'))
 const displayedCost = (s: ReturnType<typeof sumUsage>) => money(props.showAccountCost ? s.account : s.actual)

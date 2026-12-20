@@ -25,7 +25,7 @@ export function requestTypeBadgeClass(kind: UsageRequestKind): string {
   return 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'
 }
 
-/** 请求类型 i18n 键(展示方自行 t()) */
+/** 请求类型文案键 */
 export function requestTypeLabelKey(kind: UsageRequestKind): string {
   if (kind === 'cyber') return 'usage.cyber'
   if (kind === 'live') return 'usage.live'

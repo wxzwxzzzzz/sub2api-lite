@@ -126,7 +126,7 @@ const HEADER_OVERRIDE_VARIABLE_OPEN = '{{'
 const HEADER_OVERRIDE_VARIABLE_CLOSE = '}}'
 const HEADER_OVERRIDE_VARIABLE_SET: ReadonlySet<string> = new Set(HEADER_OVERRIDE_VARIABLES)
 
-/** 变量在覆写值中的写法。花括号会被 vue-i18n 当作插值解析，因此只在代码里拼接。 */
+/** 变量在覆写值中的写法。 */
 export function headerOverrideVariableToken(name: HeaderOverrideVariable): string {
   return `${HEADER_OVERRIDE_VARIABLE_OPEN}${name}${HEADER_OVERRIDE_VARIABLE_CLOSE}`
 }
@@ -221,7 +221,7 @@ export function getHeaderOverrideRowErrors(
   })
 }
 
-/** 校验请求头覆写行，返回首个错误的 i18n key（无错误返回 null）。 */
+/** 校验请求头覆写行，返回首个错误的文案键（无错误返回 null）。 */
 export function validateHeaderOverrideRows(
   rows: HeaderOverrideRow[],
   options: HeaderOverrideValidationOptions = {}
@@ -319,9 +319,9 @@ export function isCustomGrokBaseUrl(value: unknown): boolean {
 }
 
 export interface GrokBaseUrlPreset {
-  /** i18n 子键：admin.accounts.grokCustomBaseUrl.presets.<labelKey> */
+  /** 文案子键：admin.accounts.grokCustomBaseUrl.presets.<labelKey> */
   labelKey?: 'cli' | 'official'
-  /** 字面标签（如区域标识 us-east-1），专有名词不参与 i18n */
+  /** 字面标签（如区域标识 us-east-1） */
   label?: string
   url: string
 }
@@ -567,7 +567,7 @@ export function applyOpenCodeGoProtocolRules(
 export interface CnBaseUrlPreset {
   mode: CnAccountMode
   protocol: CnApiProtocol
-  /** 专有名词，不参与 i18n */
+  /** 专有名词，直接显示 */
   label: string
   url: string
 }

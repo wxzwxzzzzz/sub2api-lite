@@ -1,11 +1,10 @@
 /**
  * Axios HTTP Client Configuration
- * Local console client with locale, time zone and structured errors
+ * Local console client with time zone and structured errors
  */
 
 import axios, { AxiosInstance, AxiosError, InternalAxiosRequestConfig, AxiosResponse } from 'axios'
 import type { ApiResponse } from '@/types'
-import { getLocale } from '@/i18n'
 import {
   ADMIN_UI_REQUEST_HEADER,
   USER_UI_REQUEST_HEADER,
@@ -22,7 +21,8 @@ export const apiClient: AxiosInstance = axios.create({
   withCredentials: true,
   timeout: 30000,
   headers: {
-    'Content-Type': 'application/json'
+    'Content-Type': 'application/json',
+    'Accept-Language': 'zh-CN'
   }
 })
 
@@ -40,11 +40,6 @@ const getUserTimezone = (): string => {
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
     config.headers['X-Lite-Console'] = '1'
-
-    // Attach locale for backend translations
-    if (config.headers) {
-      config.headers['Accept-Language'] = getLocale()
-    }
 
     // Attach timezone for all GET requests (backend may use it for default date ranges)
     if (config.method === 'get') {
@@ -94,7 +89,7 @@ apiClient.interceptors.response.use(
         return Promise.reject({
           status: response.status,
           code: apiResponse.code,
-          message: apiResponse.message || 'Unknown error',
+          message: apiResponse.message || '未知错误',
           reason: resp.reason,
           metadata: resp.metadata,
         })
@@ -159,7 +154,7 @@ apiClient.interceptors.response.use(
     return Promise.reject({
       status: 0,
       code: error.code || 'ERR_NETWORK',
-      message: 'Network error. Please check your connection.'
+      message: '网络异常，请检查网络连接。'
     })
   }
 )

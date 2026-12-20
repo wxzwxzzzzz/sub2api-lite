@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { ref } from 'vue'
 
 import DateRangePicker from '../DateRangePicker.vue'
 
@@ -19,12 +18,7 @@ const messages: Record<string, string> = {
   'dates.selectDateRange': 'Select date range'
 }
 
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({
-    t: (key: string) => messages[key] ?? key,
-    locale: ref('en')
-  })
-}))
+vi.mock('@/messages', () => ({ t: (key: string) => messages[key] ?? key }))
 
 const formatLocalDate = (date: Date): string => {
   const year = date.getFullYear()

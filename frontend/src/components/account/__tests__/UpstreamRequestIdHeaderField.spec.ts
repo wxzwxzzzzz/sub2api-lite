@@ -2,16 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import UpstreamRequestIdHeaderField from '../UpstreamRequestIdHeaderField.vue'
 
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return {
-    ...actual,
-    useI18n: () => ({
-      t: (key: string, params?: Record<string, unknown>) =>
-        params?.platform ? `${key}:${String(params.platform)}` : key,
-    }),
-  }
-})
+vi.mock('@/messages', () => ({
+  t: (key: string, params?: Record<string, unknown>) =>
+    params?.platform ? `${key}:${String(params.platform)}` : key
+}))
 
 function mountField(props: { platform?: string; type?: string; modelValue?: string }) {
   return mount(UpstreamRequestIdHeaderField, {

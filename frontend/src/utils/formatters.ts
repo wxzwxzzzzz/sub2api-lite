@@ -4,7 +4,7 @@
 export function formatCacheTokens(tokens: number): string {
   if (tokens >= 1000000) return `${(tokens / 1000000).toFixed(1)}M`
   if (tokens >= 1000) return `${(tokens / 1000).toFixed(1)}K`
-  return tokens.toLocaleString()
+  return tokens.toLocaleString('zh-CN')
 }
 
 /**

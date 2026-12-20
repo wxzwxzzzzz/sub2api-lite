@@ -1,9 +1,9 @@
 import { ref } from 'vue'
 import type { AuthorizationTrace } from '@/api/admin/accounts'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
-import { extractApiErrorMessage, extractI18nErrorMessage } from '@/utils/apiError'
+import { extractApiErrorMessage, extractApiErrorByReason } from '@/utils/apiError'
 
 export interface OpenAITokenInfo {
   access_token?: string
@@ -34,7 +34,6 @@ export function useOpenAIOAuth(context?: () => { job?: number; account?: number 
     return trace
   }
   const appStore = useAppStore()
-  const { t } = useI18n()
   const endpointPrefix = '/admin/openai'
 
   // State
@@ -105,7 +104,7 @@ export function useOpenAIOAuth(context?: () => { job?: number; account?: number 
     proxyId?: number | null
   ): Promise<OpenAITokenInfo | null> => {
     if (!code.trim() || !currentSessionId || !state.trim()) {
-      error.value = 'Missing auth code, session ID, or state'
+      error.value = '缺少授权码、会话 ID 或 state 参数'
       return null
     }
 
@@ -125,9 +124,8 @@ export function useOpenAIOAuth(context?: () => { job?: number; account?: number 
       const tokenInfo = await adminAPI.accounts.exchangeCode(`${endpointPrefix}/exchange-code`, payload, traceContext())
       return tokenInfo as OpenAITokenInfo
     } catch (err: any) {
-      error.value = extractI18nErrorMessage(
+      error.value = extractApiErrorByReason(
         err,
-        t,
         'admin.accounts.oauth.openai.errors',
         t('admin.accounts.oauth.openai.failedToExchangeCode')
       )
@@ -146,7 +144,7 @@ export function useOpenAIOAuth(context?: () => { job?: number; account?: number 
     clientId?: string
   ): Promise<OpenAITokenInfo | null> => {
     if (!refreshToken.trim()) {
-      error.value = 'Missing refresh token'
+      error.value = '缺少刷新令牌'
       return null
     }
 
@@ -164,9 +162,8 @@ export function useOpenAIOAuth(context?: () => { job?: number; account?: number 
       )
       return tokenInfo as OpenAITokenInfo
     } catch (err: any) {
-      error.value = extractI18nErrorMessage(
+      error.value = extractApiErrorByReason(
         err,
-        t,
         'admin.accounts.oauth.openai.errors',
         t('admin.accounts.oauth.openai.failedToValidateRT')
       )

@@ -4,13 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AccountPlatform } from '@/types'
 import PlatformTypeBadge from '../PlatformTypeBadge.vue'
 
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return {
-    ...actual,
-    useI18n: () => ({ t: (key: string) => key }),
-  }
-})
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 function mountPlan(platform: AccountPlatform, planType: string) {
   return mount(PlatformTypeBadge, {

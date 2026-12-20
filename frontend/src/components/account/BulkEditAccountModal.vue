@@ -1435,7 +1435,7 @@
 
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import type {
@@ -1501,7 +1501,6 @@ const emit = defineEmits<{
   updated: []
 }>()
 
-const { t } = useI18n()
 const concurrencyMode = ref<'auto' | 'fixed'>('auto')
 const appStore = useAppStore()
 

@@ -1,23 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import { i18n } from '@/i18n'
-import zhCommon from '@/i18n/locales/zh/common'
-
-const originalI18nT = i18n.global.t.bind(i18n.global)
-
-function installCatalogClock() {
-  (i18n.global as { t: (key: string, params?: Record<string, unknown>) => string }).t = (key, params) => {
-    let current: unknown = zhCommon
-    for (const segment of key.split('.')) {
-      if (!current || typeof current !== 'object') return key
-      current = (current as Record<string, unknown>)[segment]
-    }
-    return typeof current === 'string'
-      ? current.replace(/\{(\w+)\}/g, (token, name) => String(params?.[name] ?? token))
-      : key
-  }
-}
 
 const {
   updateAccountMock,
@@ -91,15 +74,7 @@ vi.mock('@/api/admin/accounts', () => ({
   }
 }))
 
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return {
-    ...actual,
-    useI18n: () => ({
-      t: translateMock
-    })
-  }
-})
+vi.mock('@/messages', () => ({ t: translateMock }))
 
 import EditAccountModal from '../EditAccountModal.vue'
 
@@ -235,7 +210,6 @@ async function openDiagnosticsDetails(wrapper: ReturnType<typeof mountModal>) {
 
 describe('EditAccountModal Grok OAuth upstream config', () => {
   beforeEach(() => {
-    installCatalogClock()
     authIsSimpleMode.value = true
     updateAccountMock.mockReset()
     checkMixedChannelRiskMock.mockReset()
@@ -252,7 +226,6 @@ describe('EditAccountModal Grok OAuth upstream config', () => {
 
   afterEach(() => {
     for (const wrapper of mounted.splice(0)) wrapper.unmount()
-    ;(i18n.global as { t: typeof originalI18nT }).t = originalI18nT
   })
 
   it('enabling the custom base URL toggle and saving persists base_url', async () => {

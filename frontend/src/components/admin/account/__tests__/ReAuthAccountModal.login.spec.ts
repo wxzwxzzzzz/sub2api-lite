@@ -15,10 +15,7 @@ vi.mock('@/composables/useGeminiOAuth', () => ({ useGeminiOAuth: () => oauthStat
 vi.mock('@/composables/useAntigravityOAuth', () => ({ useAntigravityOAuth: () => oauthState() }))
 vi.mock('@/composables/useGrokOAuth', () => ({ useGrokOAuth: () => oauthState() }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: vi.fn() }) }))
-vi.mock('vue-i18n', async () => ({
-  ...await vi.importActual<typeof import('vue-i18n')>('vue-i18n'),
-  useI18n: () => ({ t: (key: string) => key })
-}))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 const account = { id: 7, name: '需二验账号', platform: 'openai', type: 'oauth' } as Account
 const global = { stubs: {

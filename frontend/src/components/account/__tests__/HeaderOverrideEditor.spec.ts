@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { createI18n } from 'vue-i18n'
 import { createPinia } from 'pinia'
 import { defineComponent, h, ref } from 'vue'
 import HeaderOverrideEditor from '../HeaderOverrideEditor.vue'
 import type { HeaderOverrideRow } from '../credentialsBuilder'
-
-const i18n = createI18n({ legacy: false, locale: 'en', missingWarn: false, fallbackWarn: false, messages: { en: {} } })
 
 function mountEditor(initial: HeaderOverrideRow[], allowVariables = true) {
   const rows = ref<HeaderOverrideRow[]>(initial)
@@ -20,7 +17,7 @@ function mountEditor(initial: HeaderOverrideRow[], allowVariables = true) {
         }
       })
   })
-  const wrapper = mount(Host, { attachTo: document.body, global: { plugins: [i18n, createPinia()] } })
+  const wrapper = mount(Host, { attachTo: document.body, global: { plugins: [createPinia()] } })
   return { wrapper, rows }
 }
 

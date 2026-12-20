@@ -79,7 +79,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import Icon from '@/components/icons/Icon.vue'
 import {
   calendarPresets, dateRange, formatDateLocalInput, formatDateTimeLocalInput, rangeBounds, type DateRange
@@ -100,7 +100,6 @@ const emit = defineEmits<{
   'update:endDate': [value: string]
   change: [range: DateRange]
 }>()
-const { t, locale } = useI18n()
 const labels: Record<string, string> = {
   today: 'today', yesterday: 'yesterday', last24Hours: 'last24Hours', '7days': 'last7Days',
   '14days': 'last14Days', '30days': 'last30Days', thisMonth: 'thisMonth', lastMonth: 'lastMonth',
@@ -123,7 +122,7 @@ function tomorrow() {
 function formatDate(value: string) {
   const d = new Date(value.includes('T') ? value : value + 'T00:00')
   const showTime = value.includes('T')
-  return d.toLocaleString(locale?.value === 'zh' ? 'zh-CN' : 'en-US', {
+  return d.toLocaleString('zh-CN', {
     year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
     month: 'short', day: 'numeric', hour: showTime ? '2-digit' : undefined, minute: showTime ? '2-digit' : undefined
   })

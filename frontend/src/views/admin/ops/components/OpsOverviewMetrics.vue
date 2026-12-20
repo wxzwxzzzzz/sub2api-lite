@@ -25,7 +25,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import Icon from '@/components/icons/Icon.vue'
 import { formatOpsDuration as duration } from '../utils/opsFormatters'
 import type { OpsDashboardOverview } from '@/api/admin/ops'
@@ -33,8 +33,7 @@ import type { OpsRequestDetailsPreset } from './OpsRequestDetailsModal.vue'
 
 const props = defineProps<{ overview: OpsDashboardOverview; interactive?: boolean; active?: string; ttftLimit?: number | null }>()
 const emit = defineEmits<{ openRequestDetails: [preset: OpsRequestDetailsPreset] }>()
-const { t, locale } = useI18n()
-const number = (n: number) => n.toLocaleString(locale.value)
+const number = (n: number) => n.toLocaleString('zh-CN')
 interface Metric {
   action?: string
   warning?: boolean

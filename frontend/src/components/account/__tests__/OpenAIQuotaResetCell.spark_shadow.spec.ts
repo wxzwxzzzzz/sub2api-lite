@@ -12,16 +12,10 @@ vi.mock('@/api/admin/accounts', () => ({
   sendOpenAIReferralInvite: vi.fn(),
 }))
 
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return {
-    ...actual,
-    useI18n: () => ({
-      t: (key: string, params?: Record<string, unknown>) =>
-        params?.time ? `${key}:${params.time}` : params?.count ? `${key}:${params.count}` : key,
-    }),
-  }
-})
+vi.mock('@/messages', () => ({
+  t: (key: string, params?: Record<string, unknown>) =>
+    params?.time ? `${key}:${params.time}` : params?.count ? `${key}:${params.count}` : key
+}))
 
 // 缓存水合会丢弃已过期的重置卡，因此缓存类用例必须使用未来时间。
 const FUTURE_EXPIRY_EARLY = '2099-07-03T04:05:06Z'

@@ -185,7 +185,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import {
@@ -226,7 +226,6 @@ const emit = defineEmits<{
 }>()
 
 const appStore = useAppStore()
-const { t } = useI18n()
 
 // OAuth composables
 const claudeOAuth = useAccountOAuth()

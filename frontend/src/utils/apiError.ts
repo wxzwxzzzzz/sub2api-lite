@@ -1,3 +1,5 @@
+import { t } from '@/messages'
+
 /**
  * Centralized API error message extraction
  *
@@ -25,7 +27,7 @@ interface ApiErrorLike {
  * Extract the error code from an API error object.
  *
  * Prefers the string `reason` (e.g. "PAYMENT_PROVIDER_MISCONFIGURED") over the
- * numeric HTTP `code`, because reason is granular enough to drive i18n lookup
+ * numeric HTTP `code`, because reason is granular enough to drive message lookup
  * while HTTP code is not.
  */
 export function extractApiErrorCode(err: unknown): string | undefined {
@@ -37,7 +39,7 @@ export function extractApiErrorCode(err: unknown): string | undefined {
 
 /**
  * Extract metadata (interpolation params) from an API error object.
- * Backend errors carry `metadata` with template variables that fill i18n placeholders.
+ * Backend errors carry `metadata` with template variables that fill message placeholders.
  */
 export function extractApiErrorMetadata(err: unknown): Record<string, unknown> | undefined {
   if (!err || typeof err !== 'object') return undefined
@@ -45,12 +47,8 @@ export function extractApiErrorMetadata(err: unknown): Record<string, unknown> |
   return e.metadata
 }
 
-type TranslateFn = (key: string, params?: Record<string, unknown>) => string
-type TranslateWithExistsFn = TranslateFn & { te?: (key: string) => boolean }
-
-export function extractI18nErrorMessage(
+export function extractApiErrorByReason(
   err: unknown,
-  t: TranslateFn,
   namespace: string,
   fallback: string,
 ): string {
@@ -59,11 +57,7 @@ export function extractI18nErrorMessage(
     const key = `${namespace}.${code}`
     const metadata = extractApiErrorMetadata(err) ?? {}
     const translated = t(key, metadata)
-    // Vue i18n returns the key itself when missing; detect that and fall back.
     if (translated !== key) return translated
-    // If the framework exposes `te`, use it to double-check.
-    const te = (t as TranslateWithExistsFn).te
-    if (te && te(key)) return translated
   }
   return extractApiErrorMessage(err, fallback)
 }
@@ -73,19 +67,19 @@ export function extractI18nErrorMessage(
  *
  * @param err - The caught error (unknown type)
  * @param fallback - Fallback message if none can be extracted (use t('common.error') or similar)
- * @param i18nMap - Optional map of error codes to i18n translated strings
+ * @param messagesByCode - Optional map of error codes to messages
  */
 export function extractApiErrorMessage(
   err: unknown,
-  fallback = 'Unknown error',
-  i18nMap?: Record<string, string>,
+  fallback = '未知错误',
+  messagesByCode?: Record<string, string>,
 ): string {
   if (!err) return fallback
 
-  // Try i18n mapping by error code first
-  if (i18nMap) {
+  // Try message mapping by error code first
+  if (messagesByCode) {
     const code = extractApiErrorCode(err)
-    if (code && i18nMap[code]) return i18nMap[code]
+    if (code && messagesByCode[code]) return messagesByCode[code]
   }
 
   // Plain object from API client interceptor (most common case)

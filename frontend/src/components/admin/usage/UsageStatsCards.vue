@@ -2,12 +2,12 @@
   <div class="grid grid-cols-2 gap-3 tabular-nums xl:grid-cols-5" :class="{ 'embedded mt-4': embedded }" aria-live="polite">
     <div class="card col-span-2 p-4 xl:col-span-1">
       <p class="stat-label">{{ t('usage.totalRequests') }}<Icon name="document" size="sm" class="text-blue-500" /></p>
-      <p class="my-1 text-xl font-bold">{{ stats?.total_requests?.toLocaleString() || '0' }}</p>
+      <p class="my-1 text-xl font-bold">{{ stats?.total_requests?.toLocaleString('zh-CN') || '0' }}</p>
       <p class="stat-details">{{ t('usage.inSelectedRange') }}</p>
     </div>
     <div class="card p-4">
       <p class="stat-label">{{ t('usage.tokenUsage') }}<Icon name="bolt" size="sm" class="text-amber-500" /></p>
-      <p class="my-1 text-xl font-bold" :title="stats?.total_tokens?.toLocaleString()">{{ formatTokens(stats?.total_tokens) }}</p>
+      <p class="my-1 text-xl font-bold" :title="stats?.total_tokens?.toLocaleString('zh-CN')">{{ formatTokens(stats?.total_tokens) }}</p>
       <p class="stat-details">
         <span>{{ t('usage.in') }} {{ formatTokens(stats?.total_input_tokens) }}</span>
         <span>{{ t('usage.out') }} {{ formatTokens(stats?.total_output_tokens) }}</span>
@@ -44,7 +44,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import type { AdminUsageStatsResponse } from '@/api/admin/usage'
 import type { UsageStatsResponse } from '@/types'
 import Icon from '@/components/icons/Icon.vue'
@@ -60,7 +60,6 @@ const props = withDefaults(defineProps<{
   strikeStandardCost: false,
 })
 
-const { t } = useI18n()
 const hitRate = computed(() => cacheHitRate(
   props.stats?.total_input_tokens, props.stats?.total_cache_read_tokens, props.stats?.total_cache_creation_tokens
 ))

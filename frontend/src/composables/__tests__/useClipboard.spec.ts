@@ -1,15 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
-// Mock i18n
-vi.mock('@/i18n', () => ({
-  i18n: {
-    global: {
-      t: (key: string) => key,
-    },
-  },
-}))
-
 // Mock app store
 const mockShowSuccess = vi.fn()
 const mockShowError = vi.fn()
@@ -77,12 +68,12 @@ describe('useClipboard', () => {
     expect(mockShowSuccess).toHaveBeenCalledWith('已复制')
   })
 
-  it('无自定义消息时使用 i18n 默认消息', async () => {
+  it('无自定义消息时使用中文默认消息', async () => {
     const { copyToClipboard } = useClipboard()
 
     await copyToClipboard('hello')
 
-    expect(mockShowSuccess).toHaveBeenCalledWith('common.copiedToClipboard')
+    expect(mockShowSuccess).toHaveBeenCalledWith('已复制到剪贴板')
   })
 
   it('空文本返回 false 且不复制', async () => {
@@ -136,7 +127,7 @@ describe('useClipboard', () => {
     const { copyToClipboard, copied } = useClipboard()
     await expect(copyToClipboard('text')).resolves.toBe(false)
     expect(copied.value).toBe(false)
-    expect(mockShowError).toHaveBeenCalledWith('common.copyFailed')
+    expect(mockShowError).toHaveBeenCalledWith('复制失败')
     expect(mockShowSuccess).not.toHaveBeenCalled()
     expect(document.querySelector('textarea')).toBeNull()
   })

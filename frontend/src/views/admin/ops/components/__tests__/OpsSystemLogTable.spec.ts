@@ -3,8 +3,7 @@ import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import OpsSystemLogTable from '../OpsSystemLogTable.vue'
 import LogRetentionSelect from '../LogRetentionSelect.vue'
-import enLocale from '@/i18n/locales/en'
-import zhLocale from '@/i18n/locales/zh'
+import opsMessages from '@/messages/admin/ops'
 
 const mockListSystemLogs = vi.fn()
 const mockCleanupSystemLogs = vi.fn()
@@ -30,13 +29,7 @@ vi.mock('@/stores', () => ({
   }),
 }))
 
-vi.mock('vue-i18n', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('vue-i18n')>()
-  return {
-    ...actual,
-    useI18n: () => ({ t: (key: string) => key }),
-  }
-})
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 const SelectStub = defineComponent({
   name: 'SelectControlStub',
@@ -149,11 +142,8 @@ describe('OpsSystemLogTable host support', () => {
     expect((label!.find('input').element as HTMLInputElement).checked).toBe(false)
   })
 
-  it.each([
-    ['zh', zhLocale],
-    ['en', enLocale],
-  ])('defines the Host translation for %s', (_name, locale) => {
-    expect(locale.admin.ops.systemLogs.host).toBe('Host')
+  it('defines the host column label', () => {
+    expect(opsMessages.ops.systemLogs.host).toBe('主机')
   })
 })
 

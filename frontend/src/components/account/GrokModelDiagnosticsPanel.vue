@@ -213,7 +213,7 @@
 
 <script setup lang="ts">
 import { computed, defineComponent, h, onBeforeUnmount, onMounted, ref, useId } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import type { GrokModelDiagnosticItem, GrokModelDiagnostics } from '@/types'
 import { formatDateTime, formatRelativeTime } from '@/utils/format'
 import Icon from '@/components/icons/Icon.vue'
@@ -238,7 +238,6 @@ const emit = defineEmits<{
   sync: []
 }>()
 
-const { t } = useI18n()
 const nowMs = ref(Date.now())
 const detailsOpen = ref(false)
 const differencesOpen = ref(false)

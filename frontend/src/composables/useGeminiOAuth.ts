@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -20,7 +20,6 @@ export interface GeminiTokenInfo {
 
 export function useGeminiOAuth() {
   const appStore = useAppStore()
-  const { t } = useI18n()
 
   const authUrl = ref('')
   const sessionId = ref('')

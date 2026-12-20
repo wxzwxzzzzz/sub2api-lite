@@ -70,7 +70,7 @@
       <!-- Desktop pagination buttons -->
       <nav
         class="relative z-0 inline-flex -space-x-px rounded-md shadow-sm"
-        aria-label="Pagination"
+        aria-label="分页"
       >
         <!-- Previous button -->
         <button
@@ -119,13 +119,11 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import Icon from '@/components/icons/Icon.vue'
 import Select from './Select.vue'
 import { getConfiguredTablePageSizeOptions, normalizeTablePageSize } from '@/utils/tablePreferences'
 import { setPersistedPageSize } from '@/composables/usePersistedPageSize'
-
-const { t } = useI18n()
 
 interface Props {
   total: number

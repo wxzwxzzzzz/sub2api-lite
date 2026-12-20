@@ -328,7 +328,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import type { TLSFingerprintProfile } from '@/api/admin/tlsFingerprintProfile'
@@ -347,7 +347,6 @@ const emit = defineEmits<{
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 void emit // suppress unused warning - emit is used via $emit in template
 
-const { t } = useI18n()
 const appStore = useAppStore()
 
 const profiles = ref<TLSFingerprintProfile[]>([])

@@ -1,12 +1,11 @@
 import { ref } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import type { AntigravityTokenInfo } from '@/api/admin/antigravity'
 
 export function useAntigravityOAuth() {
   const appStore = useAppStore()
-  const { t } = useI18n()
 
   const authUrl = ref('')
   const sessionId = ref('')
