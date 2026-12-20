@@ -11,23 +11,65 @@ import (
 type automaticConcurrencyCandidate struct {
 	*Account
 	reset7d, reset5h time.Duration
+	exhausted        bool
 }
 
-// Read both windows once per candidate, relative to the same instant for the
-// entire selection. Expired or missing windows sort after future resets.
+// A fresh 0% reading can move its reset forward by a full window on every
+// refresh. Only count running windows with actual consumption.
 func automaticCandidateAt(a *Account, now time.Time) automaticConcurrencyCandidate {
+	c := automaticConcurrencyCandidate{Account: a}
 	delay := func(window string) time.Duration {
-		if at, ok := openAICodexWindowResetAt(a.Extra, window); ok && at.After(now) {
-			return at.Sub(now)
+		used := readOpenAIQuotaUsedPercent(a.Extra, window)
+		if used <= 0 || math.IsNaN(used) {
+			return math.MaxInt64
 		}
-		return math.MaxInt64
+		at, ok := openAICodexWindowResetAt(a.Extra, window)
+		if !ok || !at.After(now) {
+			return math.MaxInt64
+		}
+		if used >= 100 {
+			c.exhausted = true
+		}
+		return at.Sub(now)
 	}
-	return automaticConcurrencyCandidate{Account: a, reset7d: delay("7d"), reset5h: delay("5h")}
+	c.reset7d, c.reset5h = delay("7d"), delay("5h")
+	return c
 }
 
-func (c automaticConcurrencyCandidate) exhausted() bool {
-	return (c.reset7d != math.MaxInt64 && readOpenAIQuotaUsedPercent(c.Extra, "7d") >= 100) ||
-		(c.reset5h != math.MaxInt64 && readOpenAIQuotaUsedPercent(c.Extra, "5h") >= 100)
+// Give the weekly window its final 5h cycle and a short window its last
+// half hour. Within each tier, rotate idle accounts before comparing seconds.
+func (c automaticConcurrencyCandidate) resetPriority() int {
+	switch {
+	case c.reset7d <= 5*time.Hour:
+		return 0
+	case c.reset5h <= 30*time.Minute:
+		return 1
+	default:
+		return 2
+	}
+}
+
+func (a automaticConcurrencyCandidate) before(b automaticConcurrencyCandidate, stickyID int64) bool {
+	if a.Priority != b.Priority {
+		return a.Priority < b.Priority
+	}
+	if (a.ID == stickyID) != (b.ID == stickyID) {
+		return a.ID == stickyID
+	}
+	if x, y := a.resetPriority(), b.resetPriority(); x != y {
+		return x < y
+	}
+	if a.LastUsedAt == nil || b.LastUsedAt == nil {
+		if a.LastUsedAt != b.LastUsedAt {
+			return a.LastUsedAt == nil
+		}
+	} else if !a.LastUsedAt.Equal(*b.LastUsedAt) {
+		return a.LastUsedAt.Before(*b.LastUsedAt)
+	}
+	if a.reset7d != b.reset7d {
+		return a.reset7d < b.reset7d
+	}
+	return a.reset5h < b.reset5h
 }
 
 // Both scheduler variants enter here before ordinary stickiness or top-K
@@ -70,7 +112,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		}
 		fixedOnly = fixedOnly && !a.AutomaticConcurrency()
 		candidate := automaticCandidateAt(a, start)
-		if !candidate.exhausted() {
+		if !candidate.exhausted {
 			candidates = append(candidates, candidate)
 			if a.ID == req.StickyAccountID {
 				sticky = a
@@ -99,21 +141,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 	// Redis compares live counts first. Priority and session affinity only
 	// break ties between accounts at the same minimum concurrency.
 	sort.SliceStable(candidates, func(i, j int) bool {
-		a, b := candidates[i], candidates[j]
-		if a.Priority != b.Priority {
-			return a.Priority < b.Priority
-		}
-		aSticky, bSticky := a.ID == req.StickyAccountID, b.ID == req.StickyAccountID
-		if aSticky != bSticky {
-			return aSticky
-		}
-		if a.reset7d != b.reset7d {
-			return a.reset7d < b.reset7d
-		}
-		if a.reset5h != b.reset5h {
-			return a.reset5h < b.reset5h
-		}
-		return s.isBetterAccount(a.Account, b.Account)
+		return candidates[i].before(candidates[j], req.StickyAccountID)
 	})
 	decision.Layer = openAIAccountScheduleLayerLoadBalance
 	decision.CandidateCount = len(candidates)
@@ -148,7 +176,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			release()
 			return nil, decision, true, ctx.Err()
 		}
-		if fresh == nil || automaticCandidateAt(fresh, time.Now()).exhausted() ||
+		if fresh == nil || automaticCandidateAt(fresh, time.Now()).exhausted ||
 			!scheduler.isAccountTransportCompatible(fresh, req.RequiredTransport) ||
 			!scheduler.isAccountRequestCompatible(ctx, fresh, req) || (req.RequireCompact && openAICompactSupportTier(fresh) == 0) {
 			// The snapshot may lag a manual pause or a new upstream rate limit.

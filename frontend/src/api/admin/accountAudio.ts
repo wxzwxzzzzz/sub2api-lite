@@ -45,6 +45,7 @@ export interface AccountOverview {
   refreshable: boolean
   quota_error?: string
   quota_updated?: string
+  subscription_expires_at?: string
   testable: boolean
   audio?: AudioCheck
   disabled_at?: string

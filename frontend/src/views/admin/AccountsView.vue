@@ -258,7 +258,11 @@
               <dd><AccountTodayStatsCell :stats="todayStatsByAccountId[detail.id] ?? null" :loading="todayStatsLoading" :error="todayStatsError" /></dd>
               <dt>{{ t('admin.accounts.columns.lastUsed') }}</dt><dd>{{ formatRelativeTime(detail.last_used_at) }}</dd>
               <dt>{{ t('admin.accounts.columns.createdAt') }}</dt><dd>{{ formatDateTime(detail.created_at) }}</dd>
-              <dt>{{ t('admin.accounts.columns.expiresAt') }}</dt><dd>{{ formatExpiresAt(detail.expires_at ?? null) }}</dd>
+              <dt>{{ zh ? '订阅到期时间' : 'Subscription expiry' }}</dt>
+              <dd>{{ formatDateTime(overview[detail.id]?.subscription_expires_at) || '—' }}</dd>
+              <template v-if="detail.expires_at">
+                <dt>{{ zh ? '本地账号到期时间' : 'Local account expiry' }}</dt><dd>{{ formatExpiresAt(detail.expires_at) }}</dd>
+              </template>
             </dl>
           </div>
         </BaseDialog>
@@ -459,6 +463,7 @@ const accountSortChoices = [
   ['remaining_7d', '7d 剩余额度', '7d remaining', 'desc'],
   ['reset_5h', '5h 重置时间', '5h reset', 'asc'],
   ['reset_7d', '7d 重置时间', '7d reset', 'asc'],
+  ['subscription_expires_at', '订阅到期时间', 'Subscription expiry', 'asc'],
   ['quota_updated', '额度更新时间', 'Quota updated', 'desc'],
   ['audio_checked_at', '降智检测时间', 'Degradation check time', 'desc'],
   ['disabled_at', '暂停时间', 'Paused at', 'desc'],

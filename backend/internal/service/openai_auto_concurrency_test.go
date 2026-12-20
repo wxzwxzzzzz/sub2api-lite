@@ -56,8 +56,10 @@ func TestLiteAutomaticSessionSpillover(t *testing.T) {
 		return Account{
 			ID: id, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Priority: 1,
 			Extra: map[string]any{
-				"codex_7d_reset_at": now.Add(weekly).Format(time.RFC3339),
-				"codex_5h_reset_at": now.Add(short).Format(time.RFC3339),
+				"codex_7d_used_percent": 20,
+				"codex_5h_used_percent": 10,
+				"codex_7d_reset_at":     now.Add(weekly).Format(time.RFC3339),
+				"codex_5h_reset_at":     now.Add(short).Format(time.RFC3339),
 			},
 		}
 	}
@@ -108,4 +110,89 @@ func TestLiteAutomaticSessionSpillover(t *testing.T) {
 	check(2, 2)
 	accounts[1].Schedulable = false
 	check(1, 1)
+}
+
+func TestLiteAutomaticIdleRotation(t *testing.T) {
+	// Same priority and number of active requests, no sticky owner. A refreshed
+	// empty window must not move a long-idle account to the back of the pool.
+	now := time.Now().Truncate(time.Second)
+	old, recent := now.Add(-10*time.Hour), now.Add(-time.Minute)
+	account := func(id int64, last *time.Time, used int, weekly time.Duration) Account {
+		return Account{
+			ID: id, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive,
+			Schedulable: true, Priority: 1, LastUsedAt: last,
+			Extra: map[string]any{
+				"codex_7d_reset_at":     now.Add(weekly).Format(time.RFC3339),
+				"codex_7d_used_percent": used,
+			},
+		}
+	}
+	accounts := []Account{
+		account(1, &recent, 16, 6*24*time.Hour),
+		account(43, &old, 0, 7*24*time.Hour),
+		account(86, nil, 0, 7*24*time.Hour),
+	}
+	svc := &OpenAIGatewayService{
+		cfg: newSchedulerTestOpenAIWSV2Config(), cache: &schedulerTestGatewayCache{},
+		accountRepo:        schedulerTestOpenAIAccountRepo{accounts: accounts},
+		concurrencyService: NewConcurrencyService(&liteBusyAccountCache{}),
+	}
+	req := OpenAIAccountScheduleRequest{Platform: PlatformOpenAI, RequiredTransport: OpenAIUpstreamTransportAny}
+	for i, want := range []int64{86, 43, 1, 86, 43, 1} {
+		selected, _, handled, err := svc.selectAutomaticConcurrency(context.Background(), req)
+		require.NoError(t, err)
+		require.True(t, handled)
+		require.NotNil(t, selected)
+		selected.ReleaseFunc()
+		require.Equal(t, want, selected.Account.ID)
+		for j := range accounts {
+			if accounts[j].ID == want {
+				used := now.Add(time.Duration(i) * time.Second)
+				accounts[j].LastUsedAt = &used
+			}
+		}
+		accounts[1].Extra["codex_7d_reset_at"] = now.Add(7*24*time.Hour + time.Duration(i)*time.Minute).Format(time.RFC3339)
+	}
+}
+
+func TestLiteAutomaticResetTiers(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	old, recent := now.Add(-time.Hour), now.Add(-time.Minute)
+	candidate := func(id int64, last *time.Time, window string, delay time.Duration, used int) automaticConcurrencyCandidate {
+		return automaticCandidateAt(&Account{ID: id, LastUsedAt: last, Extra: map[string]any{
+			"codex_" + window + "_used_percent": used, "codex_" + window + "_reset_at": now.Add(delay).Format(time.RFC3339),
+		}}, now)
+	}
+	idle := candidate(1, &old, "7d", 6*24*time.Hour, 9)
+	for _, tt := range []struct {
+		window            string
+		delay             time.Duration
+		used              int
+		urgent, exhausted bool
+	}{
+		{"7d", 5 * time.Hour, 1, true, false},
+		{"7d", 5*time.Hour + time.Second, 1, false, false},
+		{"5h", 30 * time.Minute, 99, true, false},
+		{"5h", 30*time.Minute + time.Second, 99, false, false},
+		{"5h", time.Minute, 0, false, false},
+		{"7d", time.Minute, 0, false, false},
+		{"5h", 0, 100, false, false},
+		{"7d", -time.Minute, 100, false, false},
+		{"7d", time.Minute, 100, false, true},
+	} {
+		c := candidate(2, &recent, tt.window, tt.delay, tt.used)
+		require.Equal(t, tt.exhausted, c.exhausted, "%+v", tt)
+		if !c.exhausted {
+			require.Equal(t, tt.urgent, c.before(idle, 0), "%+v", tt)
+			require.Equal(t, !tt.urgent, idle.before(c, 0), "%+v", tt)
+			require.True(t, idle.before(c, idle.ID))
+		}
+	}
+	for _, window := range []string{"7d", "5h"} {
+		earlier := candidate(1, &recent, window, time.Minute, 10)
+		later := candidate(2, &old, window, time.Minute+time.Second, 10)
+		require.True(t, later.before(earlier, 0))
+		later.LastUsedAt = &recent
+		require.True(t, earlier.before(later, 0))
+	}
 }

@@ -26,7 +26,8 @@ func (r *accountRepository) accountOverviewQuery(ctx context.Context, platform, 
 	}
 	var sortOverview bool
 	switch params.SortBy {
-	case "remaining_5h", "remaining_7d", "reset_5h", "reset_7d", "quota_updated", "audio_checked_at", "disabled_at", "access_confirmed_at", "restriction_reset":
+	case "remaining_5h", "remaining_7d", "reset_5h", "reset_7d", "quota_updated", "subscription_expires_at",
+		"audio_checked_at", "disabled_at", "access_confirmed_at", "restriction_reset":
 		sortOverview = true
 	}
 	if category == "" && !sortOverview {
@@ -118,6 +119,38 @@ func (r *accountRepository) overviewRows(ctx context.Context, q *dbent.AccountQu
 	if len(data) == 0 {
 		return data, nil
 	}
+	// Search can match a Spark account without its subscription owner.
+	// Load missing parents in one batch without adding them to the result.
+	var missing []int64
+	for _, row := range rows {
+		if row.ParentAccountID != nil {
+			if _, ok := data[*row.ParentAccountID]; !ok {
+				missing = append(missing, *row.ParentAccountID)
+			}
+		}
+	}
+	var parentExpiry map[int64]*time.Time
+	if len(missing) > 0 {
+		parents, err := r.client.Account.Query().Where(dbaccount.IDIn(missing...)).
+			Select(dbaccount.FieldID, dbaccount.FieldPlatform, dbaccount.FieldType, dbaccount.FieldCredentials).All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		parentExpiry = make(map[int64]*time.Time, len(parents))
+		for _, parent := range parents {
+			parentExpiry[parent.ID] = accountEntityToService(parent).SubscriptionExpiry()
+		}
+	}
+	for _, row := range rows {
+		if pid := row.ParentAccountID; pid != nil {
+			child := data[row.ID]
+			child.SubscriptionExpiresAt = data[*pid].SubscriptionExpiresAt
+			if child.SubscriptionExpiresAt == nil {
+				child.SubscriptionExpiresAt = parentExpiry[*pid]
+			}
+			data[row.ID] = child
+		}
+	}
 	issues, err := r.sql.QueryContext(ctx, `SELECT account_id,category,snapshot
  FROM lite_current_access WHERE account_id IS NOT NULL`)
 	if err != nil {
@@ -132,7 +165,7 @@ func (r *accountRepository) overviewRows(ctx context.Context, q *dbent.AccountQu
 			return nil, err
 		}
 		if _, ok := data[id]; ok {
-			entry := service.AccountOverview{Category: category, Schedulable: data[id].Schedulable}
+			entry := service.AccountOverview{Category: category, Schedulable: data[id].Schedulable, SubscriptionExpiresAt: data[id].SubscriptionExpiresAt}
 			if category == "verification" {
 				entry.Verification = json.RawMessage(snapshot)
 			} else {

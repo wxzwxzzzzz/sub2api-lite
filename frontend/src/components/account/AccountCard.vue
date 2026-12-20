@@ -16,11 +16,19 @@
         <span class="absolute left-0.5 top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform" :class="{ 'translate-x-3.5': account.schedulable }" />
       </button>
     </div>
-    <div class="flex min-w-0 items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+    <div class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
       <button class="inline-flex shrink-0 items-center gap-1.5 font-medium" :class="status.color" :title="account.error_message || status.text" @click="emit('details')">
         <span class="h-1.5 w-1.5 rounded-full bg-current"></span>{{ status.text }}
       </button>
-      <span class="min-w-0 truncate capitalize" :title="plan">{{ plan }}</span>
+      <span class="inline-flex min-w-0 items-center gap-1">
+        <span class="truncate capitalize" :title="plan">{{ plan }}</span>
+        <template v-if="subscription">
+          <span aria-hidden="true" class="text-gray-400">·</span>
+          <time data-testid="subscription-expiry" class="shrink-0 text-[11px] tabular-nums"
+            :class="subscription.color" :datetime="subscription.at" :title="subscription.title"
+            :aria-label="subscription.title">{{ subscription.label }}</time>
+        </template>
+      </span>
       <span v-if="!snapshot && !accessPending && account.status === 'active' && canSetTraining(account)" class="shrink-0 truncate text-[11px]"
         :title="t('admin.accounts.trainingSharing') + ' · ' + t(trainingStatusKey(account.extra?.privacy_mode))">
         {{ t(trainingStatusKey(account.extra?.privacy_mode)) }}
@@ -31,6 +39,7 @@
         <span v-if="active" class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
         <span v-if="active">{{ zh ? '请求中' : 'In flight' }}</span>
         <span v-else-if="fixed">{{ zh ? '固定' : 'Fixed' }}</span>
+        <span v-else-if="subscription">{{ zh ? '自动并发' : 'Auto' }}</span>
         <span v-else>{{ zh ? '并发模式：自动' : 'Concurrency: Auto' }}</span>
         <span v-if="active || fixed || concurrency == null">{{ concurrency ?? '—' }}<template v-if="fixed">/{{ account.concurrency }}</template></span>
       </span>
@@ -257,6 +266,23 @@ const status = computed(() => {
   return { text: t('admin.accounts.status.active'), color: 'text-emerald-600 dark:text-emerald-400' }
 })
 const hourMs = 60 * 60 * 1000
+const subscription = computed(() => {
+  const at = props.overview?.subscription_expires_at
+  if (!at) return null
+  const date = new Date(at)
+  if (!Number.isFinite(date.getTime())) return null
+  const left = date.getTime() - props.now
+  const day = 24 * hourMs
+  const shortDate = [date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('-')
+  const label = zh.value
+    ? shortDate + (left <= 0 ? ' 已到期' : ' 到期')
+    : (left <= 0 ? 'Expired ' : 'Expires ') + shortDate
+  const title = (zh.value ? '订阅到期时间 ' : 'Subscription expiry ') + formatDateTime(at)
+  const color = left <= 3 * day ? 'font-medium text-rose-600 dark:text-rose-400'
+    : left <= 7 * day ? 'font-medium text-orange-600 dark:text-orange-400'
+      : 'text-gray-500 dark:text-gray-400'
+  return { at, label, title, color }
+})
 const percentWidth = (value: number) => Math.min(100, Math.max(0, value)) + '%'
 
 function formatTimeLeft(ms: number) {

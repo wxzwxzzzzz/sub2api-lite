@@ -43,21 +43,22 @@ type AudioResult struct {
 }
 
 type AccountOverview struct {
-	five, seven     *UsageProgress
-	restrictedUntil *time.Time
-	Verification    json.RawMessage `json:"verification,omitempty"`
-	Deletion        json.RawMessage `json:"deletion,omitempty"`
-	Category        string          `json:"category"`
-	FiveFull        bool            `json:"five_full"`
-	SevenFull       bool            `json:"seven_full"`
-	Schedulable     bool            `json:"schedulable"`
-	Refreshable     bool            `json:"refreshable"`
-	QuotaError      string          `json:"quota_error,omitempty"`
-	QuotaUpdated    string          `json:"quota_updated,omitempty"`
-	Testable        bool            `json:"testable"`
-	Audio           *AudioResult    `json:"audio,omitempty"`
-	DisabledAt      *time.Time      `json:"disabled_at,omitempty"`
-	DisableReason   string          `json:"disable_reason,omitempty"`
+	five, seven           *UsageProgress
+	restrictedUntil       *time.Time
+	Verification          json.RawMessage `json:"verification,omitempty"`
+	Deletion              json.RawMessage `json:"deletion,omitempty"`
+	Category              string          `json:"category"`
+	FiveFull              bool            `json:"five_full"`
+	SevenFull             bool            `json:"seven_full"`
+	Schedulable           bool            `json:"schedulable"`
+	Refreshable           bool            `json:"refreshable"`
+	QuotaError            string          `json:"quota_error,omitempty"`
+	QuotaUpdated          string          `json:"quota_updated,omitempty"`
+	SubscriptionExpiresAt *time.Time      `json:"subscription_expires_at,omitempty"`
+	Testable              bool            `json:"testable"`
+	Audio                 *AudioResult    `json:"audio,omitempty"`
+	DisabledAt            *time.Time      `json:"disabled_at,omitempty"`
+	DisableReason         string          `json:"disable_reason,omitempty"`
 }
 
 func IsOverviewCategory(status string) bool {
@@ -90,9 +91,23 @@ func (o AccountOverview) Matches(category string) bool {
 	}
 }
 
+// Subscription expiry is independent of token refresh and the optional
+// local account cutoff used by the scheduler.
+func (a *Account) SubscriptionExpiry() *time.Time {
+	if !a.IsOpenAIChatGPTSubscription() {
+		return nil
+	}
+	at := a.GetCredentialAsTime("subscription_expires_at")
+	if at == nil || at.Unix() <= 0 || at.Year() > 9999 {
+		return nil
+	}
+	return at
+}
+
 // Use the same stored readings and reset rules as the card. No upstream calls.
 func AccountOverviewAt(a *Account, now time.Time) AccountOverview {
 	o := AccountOverview{Schedulable: a.Schedulable, Refreshable: a.IsOpenAIOAuth() && !a.IsShadow() && !a.IsSyntheticUITest()}
+	o.SubscriptionExpiresAt = a.SubscriptionExpiry()
 	o.QuotaUpdated, _ = a.Extra["codex_usage_updated_at"].(string)
 	window := func(label string) *UsageProgress {
 		n, ok := resolveAccountExtraNumber(a.Extra, "codex_"+label+"_used_percent")
@@ -185,6 +200,10 @@ func (o AccountOverview) SortValue(key string, now time.Time) (float64, bool) {
 	case "quota_updated":
 		if at, err := parseTime(o.QuotaUpdated); err == nil && !at.IsZero() {
 			return float64(at.UnixMilli()), true
+		}
+	case "subscription_expires_at":
+		if o.SubscriptionExpiresAt != nil {
+			return float64(o.SubscriptionExpiresAt.UnixMilli()), true
 		}
 	}
 	return 0, false

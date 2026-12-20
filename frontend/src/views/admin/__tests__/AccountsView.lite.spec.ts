@@ -536,7 +536,7 @@ describe('Lite account cards', () => {
     await flushPromises()
     const sort = view.get('select[aria-label="排序"]')
     expect(sort.findAll('option').map(item => item.attributes('value'))).toEqual([
-      'auto', 'remaining_5h', 'remaining_7d', 'reset_5h', 'reset_7d', 'quota_updated',
+      'auto', 'remaining_5h', 'remaining_7d', 'reset_5h', 'reset_7d', 'subscription_expires_at', 'quota_updated',
       'audio_checked_at', 'disabled_at', 'access_confirmed_at', 'restriction_reset', 'updated_at', 'created_at', 'last_used_at', 'priority', 'name'
     ])
     await sort.setValue('remaining_7d')
@@ -547,6 +547,9 @@ describe('Lite account cards', () => {
     await sort.setValue('reset_5h')
     await flushPromises()
     expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ sort_by: 'reset_5h', sort_order: 'asc' })
+    await sort.setValue('subscription_expires_at')
+    await flushPromises()
+    expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ status: 'available', sort_by: 'subscription_expires_at', sort_order: 'asc' })
   })
 
   it('remembers compact mode and restores the controls when unchecked', async () => {
@@ -633,11 +636,14 @@ describe('Lite account cards', () => {
   })
 
   it('opens details without duplicating the quota windows or buttons', async () => {
+    audioApi.overview.mockResolvedValue({ 42: { category: 'available', schedulable: true, subscription_expires_at: '2027-01-13T12:30:00Z' } })
     const view = mountView()
     await flushPromises()
     await vi.advanceTimersByTimeAsync(1)
     await view.get('[title="详情"]').trigger('click')
     const detail = view.get('[data-test="detail"]')
+    expect(detail.text()).toContain('订阅到期时间')
+    expect(detail.text()).toContain('2027')
     expect(detail.text()).not.toContain('5h')
     expect(detail.text()).not.toContain('7d')
     expect(detail.find('.quota-actions').exists()).toBe(false)
