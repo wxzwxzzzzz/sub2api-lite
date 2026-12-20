@@ -92,6 +92,30 @@
         </p>
       </div>
       <div class="card p-5 sm:p-6">
+        <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '视频理解' : 'Video understanding' }}</h2>
+        <form v-if="videoEnabled !== undefined" class="mt-4 space-y-4 text-sm dark:text-gray-200" data-testid="video-read-settings" @submit.prevent="saveVideo">
+          <label class="flex cursor-pointer items-start gap-2">
+            <input v-model="videoEnabled" data-testid="video-read-enabled" type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-primary-600" :disabled="savingVideo" />
+            <span>
+              <span class="font-medium">{{ zh ? '默认开启视频理解' : 'Enable video understanding by default' }}</span>
+              <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">
+                {{ zh ? '支持 video_read 的客户端可提交 MP4（最大 32 MiB）。分析时会将完整视频上传到上游，仅提取画面，不读取音轨。' : 'Clients that support video_read can submit MP4 files up to 32 MiB. Analysis uploads the full file to the provider and uses video frames only. Audio is not analyzed.' }}
+              </span>
+              <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">
+                {{ zh ? '仅适用于直连 OpenAI OAuth 账号。单独设置过的账号保持原选择，关闭此项后仍可使用单独开启的账号。' : 'Applies to direct OpenAI OAuth accounts. Individual account settings take precedence, including accounts explicitly enabled when this default is off.' }}
+              </span>
+            </span>
+          </label>
+          <div class="flex justify-end">
+            <button type="submit" class="btn btn-primary" :disabled="savingVideo">{{ t('common.save') }}</button>
+          </div>
+        </form>
+        <p v-else-if="videoFailed" role="alert" class="mt-3 text-sm text-red-600">
+          {{ zh ? '未能加载视频理解设置' : 'Could not load video settings' }}
+          <button class="underline" @click="loadVideo">{{ zh ? '重试' : 'Retry' }}</button>
+        </p>
+      </div>
+      <div class="card p-5 sm:p-6">
         <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '行情采集间隔' : 'Market sampling interval' }}</h2>
         <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
           {{ zh ? '后台自动记录账号和接码的报价、库存。关闭页面后仍会采集，手动刷新也会记录。' : 'Prices and stock are recorded in the background, even when the page is closed. Manual refreshes also save a sample.' }}
@@ -160,11 +184,40 @@ import { useAppStore } from '@/stores/app'
 import { workspaceAPI } from '@/api/workspace'
 import { accountAudio, type AccountAutomationSettings, type AudioSettings, type TrainingSettings } from '@/api/admin/accountAudio'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import { getOverloadCooldownSettings, getRateLimit429CooldownSettings, updateOverloadCooldownSettings, updateRateLimit429CooldownSettings } from '@/api/admin/settings'
+import { getOverloadCooldownSettings, getRateLimit429CooldownSettings, getVideoReadSettings, updateOverloadCooldownSettings, updateRateLimit429CooldownSettings, updateVideoReadSettings } from '@/api/admin/settings'
 
 const { t, locale } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
 const app = useAppStore()
+
+const videoEnabled = ref<boolean>()
+const videoFailed = ref(false)
+const savingVideo = ref(false)
+
+async function loadVideo() {
+  videoFailed.value = false
+  try {
+    videoEnabled.value = (await getVideoReadSettings()).enabled
+  } catch {
+    videoEnabled.value = undefined
+    videoFailed.value = true
+  }
+}
+
+async function saveVideo() {
+  if (videoEnabled.value === undefined || savingVideo.value) return
+  savingVideo.value = true
+  try {
+    videoEnabled.value = (await updateVideoReadSettings(videoEnabled.value)).enabled
+    app.showSuccess(zh.value ? '视频理解设置已保存' : 'Video settings saved')
+  } catch {
+    app.showError(zh.value ? '未能保存视频理解设置' : 'Could not save video settings')
+    await loadVideo()
+  } finally {
+    savingVideo.value = false
+  }
+}
+onMounted(loadVideo)
 
 const training = ref<TrainingSettings>()
 const trainingEnabled = ref(false)

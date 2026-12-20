@@ -741,6 +741,18 @@ func TestLoadOpenAIWSForceHTTPFromEnv(t *testing.T) {
 	require.True(t, cfg.Gateway.OpenAIWS.ForceHTTP)
 }
 
+func TestLoadLiteVideoReadDefaultAndOverride(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.True(t, cfg.Gateway.CodexVideoReadBridgeEnabled)
+
+	t.Setenv("GATEWAY_CODEX_VIDEO_READ_BRIDGE_ENABLED", "false")
+	cfg, err = Load()
+	require.NoError(t, err)
+	require.False(t, cfg.Gateway.CodexVideoReadBridgeEnabled)
+}
+
 func TestLoadDefaultOpenAICompactModel(t *testing.T) {
 	resetViperWithJWTSecret(t)
 

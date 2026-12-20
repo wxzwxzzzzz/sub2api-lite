@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"net/http"
+
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -14,6 +16,30 @@ type SettingHandler struct {
 
 func NewSettingHandler(settingService *service.SettingService) *SettingHandler {
 	return &SettingHandler{settingService: settingService}
+}
+
+func (h *SettingHandler) VideoReadSettings(c *gin.Context) {
+	ctx := c.Request.Context()
+	var enabled bool
+	var err error
+	if c.Request.Method == http.MethodPut {
+		var input struct {
+			Enabled *bool `json:"enabled" binding:"required"`
+		}
+		if c.ShouldBindJSON(&input) != nil {
+			response.BadRequest(c, "请设置视频理解开关")
+			return
+		}
+		enabled = *input.Enabled
+		err = h.settingService.SetVideoReadEnabled(ctx, enabled)
+	} else {
+		enabled, err = h.settingService.VideoReadEnabled(ctx)
+	}
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"enabled": enabled})
 }
 
 // GetOverloadCooldownSettings 获取529过载冷却配置

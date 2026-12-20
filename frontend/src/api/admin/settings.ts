@@ -45,6 +45,14 @@ export async function updateRateLimit429CooldownSettings(
   return data;
 }
 
+export async function getVideoReadSettings() {
+  return (await apiClient.get<{ enabled: boolean }>("/admin/settings/video-read")).data;
+}
+
+export async function updateVideoReadSettings(enabled: boolean) {
+  return (await apiClient.put<{ enabled: boolean }>("/admin/settings/video-read", { enabled })).data;
+}
+
 export interface WebSearchProviderConfig {
   type: "brave" | "tavily" | "exa";
   api_key: string;
