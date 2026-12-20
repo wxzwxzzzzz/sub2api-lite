@@ -907,6 +907,10 @@ func (s *AccountUsageService) refreshOpenAIWindows(ctx context.Context, account 
 	return updates, err
 }
 
+type openAIQuotaWindowStore interface {
+	SaveOpenAIQuotaWindows(context.Context, *Account, map[string]any, bool) (bool, error)
+}
+
 func (s *AccountUsageService) readAndStoreOpenAIWindows(ctx context.Context, account *Account) (map[string]any, error) {
 	if s.openAIQuotaService == nil {
 		return nil, fmt.Errorf("quota service unavailable")
@@ -922,6 +926,22 @@ func (s *AccountUsageService) readAndStoreOpenAIWindows(ctx context.Context, acc
 	}
 	if !hasOpenAIQuotaObservation(updates) {
 		return nil, nil
+	}
+	updates["codex_usage_source"] = "quota"
+	// Match the same cooldown and credential that were observed before the
+	// request. A newer 429 takes precedence over this quota response.
+	if store, ok := s.accountRepo.(openAIQuotaWindowStore); ok && account.IsOpenAIOAuth() &&
+		!account.IsShadow() && !account.IsOpenAIAgentIdentity() && adminaccess.RestrictedFromContext(ctx) == nil {
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		saved, err := store.SaveOpenAIQuotaWindows(saveCtx, account, updates, quota.quotaAvailable)
+		if err != nil {
+			return nil, err
+		}
+		if !saved {
+			return nil, infraerrors.Conflict("QUOTA_CHANGED", "账号信息或限流状态已变化，请重新刷新额度")
+		}
+		return updates, nil
 	}
 	if err := s.persistOpenAICodexProbeSnapshotContext(ctx, account.ID, updates); err != nil {
 		return nil, err

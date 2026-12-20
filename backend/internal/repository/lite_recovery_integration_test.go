@@ -1,0 +1,194 @@
+//go:build integration
+
+package repository
+
+import (
+	"testing"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/stretchr/testify/require"
+)
+
+func liteRecoveryAccount(t *testing.T) *service.Account {
+	t.Helper()
+	a := mustCreateAccount(t, liteEntClient, &service.Account{
+		Name: t.Name(), Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+		Credentials: map[string]any{"access_token": "test-token", "chatgpt_account_id": "local"},
+	})
+	t.Cleanup(func() {
+		for _, table := range []string{"lite_authorizations", "lite_upstream_deletions", "scheduler_outbox", "lite_quota_samples", "lite_account_events"} {
+			_, err := liteDB.Exec("DELETE FROM "+table+" WHERE account_id=$1", a.ID)
+			require.NoError(t, err)
+		}
+		_, err := liteDB.Exec("DELETE FROM accounts WHERE id=$1", a.ID)
+		require.NoError(t, err)
+	})
+	return a
+}
+
+func TestLiteAudioRecovery(t *testing.T) {
+	ctx := t.Context()
+	repo := newAccountRepositoryWithSQL(liteEntClient, liteDB, nil)
+	initial, err := repo.AutomationSettings(ctx)
+	require.NoError(t, err)
+	require.False(t, initial.ResumeOnRecovery)
+	defer func() { _, err := repo.SetAutomationSettings(ctx, initial); require.NoError(t, err) }()
+	for _, tc := range []struct {
+		name                                   string
+		enabled, fromDegraded, resume, discard bool
+	}{
+		{"confirmed", true, true, true, false},
+		{"off", false, true, false, false},
+		{"other view", true, false, false, false},
+		{"ordinary manual pause", true, false, false, false},
+		{"automatic", true, true, false, false},
+		{"inconclusive", true, true, false, false},
+		{"new pause", true, true, false, true},
+		{"newer result", true, true, false, true},
+		{"changed credential", true, true, false, true},
+		{"verification", true, true, false, true},
+		{"deleted", true, true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := liteRecoveryAccount(t)
+			query := func(sql string) {
+				_, err := liteDB.ExecContext(ctx, sql, a.ID)
+				require.NoError(t, err)
+			}
+			set := initial
+			set.ResumeOnRecovery = tc.enabled
+			set.PauseOnDegraded = false
+			got, err := repo.SetAutomationSettings(ctx, set)
+			require.NoError(t, err)
+			require.Equal(t, set, got)
+			query("UPDATE accounts SET schedulable=false WHERE id=$1")
+			a.Schedulable = false
+			var at time.Time
+			var cause string
+			state := func() {
+				require.NoError(t, liteDB.QueryRowContext(ctx, "SELECT disabled_at,disable_reason FROM accounts WHERE id=$1", a.ID).Scan(&at, &cause))
+			}
+			state()
+			require.Equal(t, "manual", cause)
+			original := at
+			if tc.name != "ordinary manual pause" {
+				saved, err := repo.SaveAudioResult(ctx, a, service.AudioResult{CheckedAt: time.Now().Add(-time.Minute), Verdict: service.AudioDegraded, Reason: "audio_unsupported"}, nil, "test-token")
+				require.NoError(t, err)
+				require.True(t, saved)
+				state()
+				require.Equal(t, "degraded", cause)
+				require.True(t, original.Equal(at))
+			}
+			result := service.AudioResult{CheckedAt: time.Now(), Verdict: service.AudioHealthy}
+			if tc.fromDegraded {
+				result.DegradedPauseAt = &original
+			}
+			switch tc.name {
+			case "automatic":
+				result.Automatic = true
+			case "inconclusive":
+				result.Verdict = service.AudioUnknown
+			case "new pause":
+				query("UPDATE accounts SET schedulable=true WHERE id=$1")
+				query("UPDATE accounts SET schedulable=false WHERE id=$1")
+			case "newer result":
+				result.CheckedAt = time.Now().Add(-time.Hour)
+			case "changed credential":
+				query(`UPDATE accounts SET credentials=credentials||'{"access_token":"other"}'::jsonb WHERE id=$1`)
+			case "verification":
+				query("INSERT INTO lite_authorizations(account_id,status,reason) VALUES($1,'failed','email_verification_required')")
+			case "deleted":
+				query("INSERT INTO lite_upstream_deletions(account_id,confirmed_at,snapshot) VALUES($1,now(),'{}')")
+			}
+			query("DELETE FROM scheduler_outbox WHERE account_id=$1")
+			saved, err := repo.SaveAudioResult(ctx, a, result, nil, "test-token")
+			require.NoError(t, err)
+			require.Equal(t, !tc.discard, saved)
+			var enabled, cleared, notified bool
+			require.NoError(t, liteDB.QueryRowContext(ctx, `SELECT schedulable,disabled_at IS NULL AND disable_reason IS NULL,
+ EXISTS (SELECT FROM scheduler_outbox WHERE account_id=$1 AND event_type='account_changed') FROM accounts WHERE id=$1`, a.ID).Scan(&enabled, &cleared, &notified))
+			require.Equal(t, tc.resume, enabled)
+			require.Equal(t, tc.resume, cleared)
+			require.Equal(t, tc.resume, notified)
+		})
+	}
+}
+
+func TestLiteQuotaCooldown(t *testing.T) {
+	ctx := t.Context()
+	repo := newAccountRepositoryWithSQL(liteEntClient, liteDB, nil)
+	for _, tc := range []struct {
+		name             string
+		recover, discard bool
+	}{
+		{"weekly", true, false}, {"hourly", true, false}, {"denied", false, false}, {"unrelated", false, false},
+		{"other window", false, false}, {"new 429", false, true}, {"new token", false, true}, {"new identity", false, true}, {"verification", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := liteRecoveryAccount(t)
+			start := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+			deadline := start.Add(4 * time.Hour)
+			a.RateLimitedAt = &start
+			a.RateLimitResetAt = &deadline
+			_, err := liteDB.ExecContext(ctx, `UPDATE accounts SET rate_limited_at=$2,rate_limit_reset_at=$3,overload_until=$3,schedulable=false WHERE id=$1`, a.ID, start, deadline)
+			require.NoError(t, err)
+			if tc.name != "unrelated" {
+				_, err = liteDB.ExecContext(ctx, `INSERT INTO lite_quota_samples(account_id,observed_at,source,five_used,seven_used,five_reset,seven_reset)
+				VALUES ($1,$2,'business',$3,$4,$5,$5)`, a.ID, start, map[bool]int{true: 100}[tc.name == "hourly"], map[bool]int{true: 100}[tc.name != "hourly"], deadline.Truncate(time.Second))
+				require.NoError(t, err)
+			}
+			updates := map[string]any{"codex_5h_used_percent": 0, "codex_7d_used_percent": 0, "codex_usage_source": "quota", "codex_usage_updated_at": time.Now().UTC().Format(time.RFC3339)}
+			switch tc.name {
+			case "other window":
+				delete(updates, "codex_7d_used_percent")
+			case "new 429":
+				_, err = liteDB.ExecContext(ctx, "UPDATE accounts SET rate_limited_at=now() WHERE id=$1", a.ID)
+			case "new identity":
+				_, err = liteDB.ExecContext(ctx, `UPDATE accounts SET credentials=credentials||'{"chatgpt_account_id":"other"}'::jsonb WHERE id=$1`, a.ID)
+			case "new token":
+				_, err = liteDB.ExecContext(ctx, `UPDATE accounts SET credentials=credentials||'{"access_token":"new"}'::jsonb WHERE id=$1`, a.ID)
+			case "verification":
+				_, err = liteDB.ExecContext(ctx, "INSERT INTO lite_authorizations(account_id,status,reason) VALUES($1,'failed','email_verification_required')", a.ID)
+			}
+			require.NoError(t, err)
+			_, err = liteDB.ExecContext(ctx, "DELETE FROM scheduler_outbox WHERE account_id=$1", a.ID)
+			require.NoError(t, err)
+			saved, err := repo.SaveOpenAIQuotaWindows(ctx, a, updates, tc.name != "denied")
+			require.NoError(t, err)
+			require.Equal(t, !tc.discard, saved)
+			var recovered, otherLimits, notified, stored bool
+			require.NoError(t, liteDB.QueryRowContext(ctx, `SELECT rate_limited_at IS NULL AND rate_limit_reset_at IS NULL,
+ NOT schedulable AND overload_until=$2,EXISTS (SELECT FROM scheduler_outbox WHERE account_id=$1 AND event_type='account_changed'),
+ extra ? 'codex_usage_updated_at' FROM accounts WHERE id=$1`, a.ID, deadline).Scan(&recovered, &otherLimits, &notified, &stored))
+			require.Equal(t, tc.recover, recovered)
+			require.True(t, otherLimits)
+			require.Equal(t, tc.recover, notified)
+			require.Equal(t, !tc.discard, stored)
+		})
+	}
+}
+
+func TestLiteWorkspaceAndUsageAccountNames(t *testing.T) {
+	ctx := t.Context()
+	var indexes, triggers int
+	require.NoError(t, liteDB.QueryRowContext(ctx, "SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexname IN ('lite_one_group','lite_one_key','lite_one_proxy') AND indexdef LIKE 'CREATE UNIQUE INDEX%'").Scan(&indexes))
+	require.Equal(t, 3, indexes)
+	require.NoError(t, liteDB.QueryRowContext(ctx, "SELECT count(*) FROM pg_trigger WHERE tgname='lite_account_proxy' AND tgenabled='O'").Scan(&triggers))
+	require.Equal(t, 1, triggers)
+	a := liteRecoveryAccount(t)
+	b := liteRecoveryAccount(t)
+	repo := newUsageLogRepositoryWithSQL(liteEntClient, liteDB)
+	_, err := liteDB.ExecContext(ctx, "UPDATE accounts SET name='renamed' WHERE id=$1", a.ID)
+	require.NoError(t, err)
+	_, err = liteDB.ExecContext(ctx, "UPDATE accounts SET name='retired',deleted_at=now() WHERE id=$1", b.ID)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = liteDB.Exec("DELETE FROM lite_removed WHERE account_id=$1", b.ID) })
+	logs := []service.UsageLog{{AccountID: a.ID}, {AccountID: b.ID}, {AccountID: a.ID}}
+	require.NoError(t, repo.hydrateUsageLogAssociations(ctx, logs))
+	for i, want := range []string{"renamed", "retired", "renamed"} {
+		require.NotNil(t, logs[i].Account)
+		require.Equal(t, want, logs[i].Account.Name)
+		require.Empty(t, logs[i].Account.Credentials)
+	}
+}

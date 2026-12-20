@@ -14,6 +14,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/imroc/req/v3"
+	"github.com/tidwall/gjson"
 )
 
 // ErrSparkShadowResetNotSupported is returned when ResetCredit is called on a
@@ -106,6 +107,7 @@ type OpenAIQuotaUsage struct {
 	Credits               *OpenAICredits               `json:"credits,omitempty"`
 	FetchedAt             int64                        `json:"fetched_at"`
 	autoResetCandidates   []openAIAutoResetCreditCandidate
+	quotaAvailable        bool
 }
 
 // OpenAIQuotaResetCredit captures the redeemed credit metadata returned by the
@@ -300,6 +302,10 @@ func (s *OpenAIQuotaService) queryUsage(ctx context.Context, accountID int64, in
 			slog.Warn("openai_quota_query_failed", "account_id", accountID, "status", status, "body", body)
 			return nil, infraerrors.Newf(mapUpstreamStatus(status), "OPENAI_QUOTA_UPSTREAM_ERROR", "upstream returned %d: %s", status, body)
 		}
+		// Missing upstream booleans must not be treated as explicit permission.
+		payload.quotaAvailable = owner.ID == accountID && !agentIdentity &&
+			accessToken != "" && accessToken == owner.GetOpenAIAccessToken() &&
+			openAIQuotaAvailable(resp.Bytes())
 		break
 	}
 
@@ -332,6 +338,27 @@ func (s *OpenAIQuotaService) queryUsage(ctx context.Context, accountID int64, in
 		}
 	}
 	return &payload, nil
+}
+
+// A successful HTTP request alone says nothing about model availability.
+func openAIQuotaAvailable(body []byte) bool {
+	limit := gjson.GetBytes(body, "rate_limit")
+	if limit.Get("allowed").Type != gjson.True || limit.Get("limit_reached").Type != gjson.False {
+		return false
+	}
+	observed := false
+	for _, key := range []string{"primary_window", "secondary_window"} {
+		window := limit.Get(key)
+		if window.Type == gjson.Null {
+			continue
+		}
+		observed = true
+		used := window.Get("used_percent")
+		if used.Type != gjson.Number || used.Num < 0 || used.Num >= 100 {
+			return false
+		}
+	}
+	return observed
 }
 
 // CacheResetCreditsSnapshot persists a complete reset-credit snapshot after an
