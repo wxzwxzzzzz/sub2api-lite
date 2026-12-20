@@ -1,4 +1,5 @@
 import type { UsageLog } from '@/types'
+import { BILLING_MODE_IMAGE, BILLING_MODE_VIDEO } from './billingMode'
 
 /**
  * 请求延迟健康度分档（用于用量明细"延迟"列的纵向健康扫视）。
@@ -46,40 +47,36 @@ export const LATENCY_TEXT_CLASSES: Record<LatencySeverity, string> = {
   critical: 'text-red-600 dark:text-red-400',
 }
 
-/** 无首字数据时的纯色色条（仅按总耗时档着色）。 */
-export const LATENCY_BAR_CLASSES: Record<LatencySeverity, string> = {
-  good: 'bg-emerald-500',
-  warn: 'bg-amber-400',
-  slow: 'bg-orange-500',
-  critical: 'bg-red-500',
+export const LATENCY_BAR_COLORS: Record<LatencySeverity, string> = {
+  good: '#10b981',
+  warn: '#fbbf24',
+  slow: '#f97316',
+  critical: '#ef4444',
 }
 
-/** 渐变色条上端（首字档）；与 LATENCY_BAR_TO_CLASSES 组合成上下渐变，避免两段硬切割裂感。 */
-export const LATENCY_BAR_FROM_CLASSES: Record<LatencySeverity, string> = {
-  good: 'from-emerald-500',
-  warn: 'from-amber-400',
-  slow: 'from-orange-500',
-  critical: 'from-red-500',
-}
-
-/** 渐变色条下端（总耗时档）。 */
-export const LATENCY_BAR_TO_CLASSES: Record<LatencySeverity, string> = {
-  good: 'to-emerald-500',
-  warn: 'to-amber-400',
-  slow: 'to-orange-500',
-  critical: 'to-red-500',
+export function tpsSeverity(rate: number): LatencySeverity {
+  if (rate < 10) return 'critical'
+  if (rate < 20) return 'warn'
+  return 'good'
 }
 
 // 与运维 Token 请求统计一致：使用完整耗时，输出可能包含推理 Token。
-export const formatUsageOutputRate = (row: Pick<UsageLog,
+export const usageOutputRate = (row: Pick<UsageLog,
   'output_tokens' | 'duration_ms' | 'image_count' | 'image_output_tokens' | 'billing_mode' | 'request_type'
->): string => {
+>): number | null => {
   const { output_tokens: outputTokens, duration_ms: durationMs } = row
-  if (row.image_count > 0 || row.image_output_tokens > 0 || row.billing_mode === 'image'
+  if (row.image_count > 0 || row.image_output_tokens > 0
+    || row.billing_mode === BILLING_MODE_IMAGE || row.billing_mode === BILLING_MODE_VIDEO
     || (row.request_type && !['sync', 'stream', 'ws_v2', 'cyber'].includes(row.request_type))
-    || !Number.isFinite(outputTokens) || outputTokens <= 0
+    || !Number.isFinite(outputTokens) || outputTokens < 2
     || durationMs == null || !Number.isFinite(durationMs) || durationMs <= 0) {
-    return '—'
+    return null
   }
-  return `${(outputTokens * 1000 / durationMs).toFixed(1)} tok/s`
+  const rate = outputTokens / (durationMs / 1000)
+  return Number.isFinite(rate) ? rate : null
+}
+
+export function formatUsageOutputRate(rate: number | null): string {
+  if (rate == null) return '-'
+  return `${rate.toFixed(rate >= 100 ? 0 : 1)} t/s`
 }

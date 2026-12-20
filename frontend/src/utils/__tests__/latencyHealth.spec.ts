@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { durationSeverity, firstTokenSeverity, formatUsageOutputRate } from '../latencyHealth'
+import { durationSeverity, firstTokenSeverity, formatUsageOutputRate, tpsSeverity, usageOutputRate } from '../latencyHealth'
 
 describe('latencyHealth', () => {
   it('classifies first-token latency at 10s/30s/60s boundaries', () => {
@@ -22,6 +22,13 @@ describe('latencyHealth', () => {
     expect(durationSeverity(299_999)).toBe('slow')
     expect(durationSeverity(300_000)).toBe('critical')
   })
+
+  it('classifies average throughput at 10 and 20 tokens per second', () => {
+    expect(tpsSeverity(9.99)).toBe('critical')
+    expect(tpsSeverity(10)).toBe('warn')
+    expect(tpsSeverity(19.99)).toBe('warn')
+    expect(tpsSeverity(20)).toBe('good')
+  })
 })
 
 describe('formatUsageOutputRate', () => {
@@ -35,29 +42,32 @@ describe('formatUsageOutputRate', () => {
 
   it.each(['sync', 'stream', 'ws_v2', 'cyber', undefined] as const)(
     'uses total duration for %s requests', (request_type) => {
-      expect(formatUsageOutputRate({ ...row, request_type })).toBe('50.0 tok/s')
+      expect(formatUsageOutputRate(usageOutputRate({ ...row, request_type }))).toBe('50.0 t/s')
     }
   )
 
-  it('rounds to one decimal place', () => {
-    expect(formatUsageOutputRate({ ...row, output_tokens: 101, duration_ms: 3000 })).toBe('33.7 tok/s')
+  it('uses one decimal below 100 t/s and rounds higher rates to whole tokens', () => {
+    expect(formatUsageOutputRate(usageOutputRate({ ...row, output_tokens: 101, duration_ms: 3000 }))).toBe('33.7 t/s')
+    expect(formatUsageOutputRate(117.6)).toBe('118 t/s')
+    expect(formatUsageOutputRate(null)).toBe('-')
   })
 
   it.each([null, 0, -1, NaN, Infinity])('does not invent a rate for duration %s', (duration_ms) => {
-    expect(formatUsageOutputRate({ ...row, duration_ms })).toBe('—')
+    expect(usageOutputRate({ ...row, duration_ms })).toBeNull()
   })
 
-  it.each([0, -1, NaN, Infinity])('does not invent a rate for output %s', (output_tokens) => {
-    expect(formatUsageOutputRate({ ...row, output_tokens })).toBe('—')
+  it.each([1, 0, -1, NaN, Infinity])('does not invent a rate for output %s', (output_tokens) => {
+    expect(usageOutputRate({ ...row, output_tokens })).toBeNull()
   })
 
   it.each([
     { image_count: 1 },
     { image_output_tokens: 100 },
     { billing_mode: 'image' },
+    { billing_mode: 'video' },
     { request_type: 'live' as const },
     { request_type: 'unknown' as const },
   ])('omits non-text or unknown request rates: %j', (fields) => {
-    expect(formatUsageOutputRate({ ...row, ...fields })).toBe('—')
+    expect(usageOutputRate({ ...row, ...fields })).toBeNull()
   })
 })

@@ -466,16 +466,16 @@ describe('user UsageView', () => {
     expect(getDashboardSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({ native_compaction_v2: null }))
   })
 
-  it('keeps the two request lists without the extra tab, endpoint chart, IP or endpoint columns', async () => {
+  it('shows the original usage columns and keeps the error list independent', async () => {
     const wrapper = mountUsageView()
     await flushPromises()
     expect(wrapper.text()).not.toContain('Usage records')
     expect(wrapper.findComponent({ name: 'EndpointDistributionChart' }).exists()).toBe(false)
     const columns = (wrapper.vm as any).visibleColumns.map((c: { key: string }) => c.key)
-    expect(columns).toContain('account')
-    expect(columns).toContain('reasoning_effort')
-    expect(columns).not.toContain('endpoint')
-    expect(columns).not.toContain('ip_address')
+    expect(columns).toEqual([
+      'api_key', 'account', 'model', 'reasoning_effort', 'endpoint', 'ip_address', 'group',
+      'stream', 'billing_mode', 'tokens', 'cost', 'latency', 'created_at', 'request_id',
+    ])
     await wrapper.get('[data-testid="toggle-error-requests"]').trigger('click')
     const table = wrapper.getComponent({ name: 'UserErrorRequestsTable' })
     expect(table.props('visibleColumnKeys')).not.toContain('endpoint')
@@ -519,8 +519,8 @@ describe('user UsageView', () => {
     expect(showSuccess).toHaveBeenCalled()
     expect(csvContent.startsWith('\uFEFF')).toBe(true)
     expect(csvContent.slice(1)).toBe([
-      'Time,Account Name,Model,Reasoning Effort,Type,Billing Mode,Input Tokens,Output Tokens,Cache Read Tokens,Cache Creation Tokens,Rate Multiplier,Billed Cost,Original Cost,First Token (ms),Duration (ms)',
-      '2026-03-08T00:00:00Z,工作账号,gpt-5.4,-,Sync,Token,4057,101,278272,4,1,0.09288300,0.09288300,12,345',
+      'Time,Account Name,Model,Reasoning Effort,Type,Billing Mode,Input Tokens,Output Tokens,Cache Read Tokens,Cache Creation Tokens,Cache Rate,Rate Multiplier,Billed Cost,Original Cost,First Token (ms),Duration (ms)',
+      '2026-03-08T00:00:00Z,工作账号,gpt-5.4,-,Sync,Token,4057,101,278272,4,98.6%,1,0.09288300,0.09288300,12,345',
     ].join('\n'))
     expect(csvContent).not.toContain('IP Address')
     expect(csvContent).not.toContain('Inbound Endpoint')

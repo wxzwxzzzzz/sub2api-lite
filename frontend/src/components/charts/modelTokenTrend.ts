@@ -1,4 +1,5 @@
 import type { TrendDataPoint, UsageStatsResponse } from '@/types'
+import { promptCacheRate } from '@/utils/usageCacheRate'
 
 export interface TrendRange {
   preset?: string | null
@@ -51,8 +52,7 @@ export function trendLabels(props: ModelTrendProps): string[] {
 }
 
 export function cacheHitRate(input = 0, read = 0, created = 0) {
-  const prompt = input + read + created
-  return prompt ? read / prompt : 0
+  return promptCacheRate(input, read, created) ?? 0
 }
 
 export const percent = (value: number) => (value * 100).toFixed(1) + '%'
