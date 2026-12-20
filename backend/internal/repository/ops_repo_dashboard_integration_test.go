@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -204,4 +205,56 @@ func TestOpsDiagnosticsWindow(t *testing.T) {
 	require.Equal(t, 25.0, *trend.Points[1].AvgOutputTPS)
 	require.EqualValues(t, 1, trend.Points[2].SwitchCount)
 	require.Equal(t, 200.0, *trend.Points[2].AvgFirstTokenMs)
+}
+
+// A delayed hourly job must not make a populated hour look empty. Even after
+// it catches up, the maximum hourly P95 is not the P95 of the whole window.
+func TestOpsLiteOverviewWindow(t *testing.T) {
+	ctx := context.Background()
+	client := testEntClient(t)
+	user := mustCreateUser(t, client, &service.User{})
+	key := mustCreateApiKey(t, client, &service.APIKey{UserID: user.ID})
+	account := mustCreateAccount(t, client, &service.Account{Name: "lite-window", Platform: service.PlatformOpenAI})
+	group := mustCreateGroup(t, client, &service.Group{Name: "lite-window", Platform: service.PlatformOpenAI})
+	start := time.Date(2021, 1, 19, 0, 0, 0, 0, time.UTC)
+	middle := start.Add(time.Hour)
+	end := middle.Add(time.Hour)
+	t.Cleanup(func() {
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM ops_metrics_hourly WHERE bucket_start >= $1 AND bucket_start < $2", start, end)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM usage_logs WHERE user_id = $1", user.ID)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM ops_error_logs WHERE account_id = $1", account.ID)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM api_keys WHERE id = $1", key.ID)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM accounts WHERE id = $1", account.ID)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM groups WHERE id = $1", group.ID)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM users WHERE id = $1", user.ID)
+	})
+	_, err := integrationDB.ExecContext(ctx, `INSERT INTO usage_logs
+    (user_id,api_key_id,account_id,group_id,request_id,model,input_tokens,output_tokens,duration_ms,first_token_ms,request_type,created_at)
+    VALUES ($1,$2,$3,$4,'lite-first','gpt-test',100,5,1000,100,$5,$6),
+           ($1,$2,$3,$4,'lite-second','gpt-test',100,25,9000,900,$5,$7)`,
+		user.ID, key.ID, account.ID, group.ID, service.RequestTypeStream, start, middle)
+	require.NoError(t, err)
+	_, err = integrationDB.ExecContext(ctx, `INSERT INTO ops_error_logs
+    (account_id,group_id,platform,status_code,is_count_tokens,error_phase,error_type,error_owner,created_at)
+    VALUES ($1,$2,'openai',502,false,'upstream','test','provider',$3)`, account.ID, group.ID, middle.Add(time.Minute))
+	require.NoError(t, err)
+
+	repo := NewOpsRepository(integrationDB)
+	cfg := &config.Config{RunMode: config.RunModeSimple}
+	cfg.Ops.Enabled, cfg.Ops.UsePreaggregatedTables = true, true
+	ops := service.NewOpsService(repo, nil, cfg, nil, nil, nil, nil, nil, nil, nil, nil)
+	filter := service.OpsDashboardFilter{StartTime: start, EndTime: end, Platform: service.PlatformOpenAI, GroupID: &group.ID}
+	for _, bucket := range []time.Time{start, middle} {
+		require.NoError(t, repo.UpsertHourlyMetrics(ctx, bucket, bucket.Add(time.Hour)))
+		for _, mode := range []service.OpsQueryMode{"", service.OpsQueryModeAuto, service.OpsQueryModePreagg} {
+			filter.QueryMode = mode
+			overview, err := ops.GetDashboardOverview(ctx, &filter)
+			require.NoError(t, err)
+			require.EqualValues(t, 3, overview.RequestCountTotal)
+			require.EqualValues(t, 1, overview.ErrorCountTotal)
+			require.EqualValues(t, 230, overview.TokenConsumed)
+			require.Equal(t, 8600, *overview.Duration.P95)
+			require.Equal(t, 860, *overview.TTFT.P95)
+		}
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
@@ -27,8 +28,13 @@ func (s *OpsService) GetDashboardOverview(ctx context.Context, filter *OpsDashbo
 		return nil, infraerrors.BadRequest("OPS_TIME_RANGE_INVALID", "start_time must be <= end_time")
 	}
 
-	// Resolve query mode (requested via query param, or DB default).
-	filter.QueryMode = s.resolveOpsQueryMode(ctx, filter.QueryMode)
+	// Lite filters individual requests by the window's P95. Hourly summaries
+	// can lag behind the logs, and their percentiles cannot be merged exactly.
+	mode := OpsQueryModeRaw
+	if s.cfg == nil || s.cfg.RunMode != config.RunModeSimple {
+		mode = s.resolveOpsQueryMode(ctx, filter.QueryMode)
+	}
+	filter = cloneOpsFilterWithMode(filter, mode)
 
 	overview, err := s.opsRepo.GetDashboardOverview(ctx, filter)
 	if err != nil && shouldFallbackOpsPreagg(filter, err) {
