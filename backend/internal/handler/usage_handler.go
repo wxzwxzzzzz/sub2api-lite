@@ -73,6 +73,9 @@ func (h *UsageHandler) userUsageLogs(c *gin.Context, records []service.UsageLog)
 	for i := range records {
 		item := dto.UsageLogFromService(&records[i]).Localized(acceptLanguage)
 		item.ApplyResponseModel(&records[i])
+		if account := records[i].Account; account != nil {
+			item.AccountName = strings.TrimSpace(account.Name)
+		}
 		out = append(out, *item)
 	}
 	return out

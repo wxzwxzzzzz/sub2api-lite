@@ -501,6 +501,7 @@ const exportToCSV = async () => {
     }
     const headers = [
       'Time',
+      'Account Name',
       'Model',
       'Reasoning Effort',
       'Type',
@@ -517,6 +518,7 @@ const exportToCSV = async () => {
     ]
     const rows = allLogs.map((log) => [
       log.created_at,
+      log.account_name || (log.account_id ? '#' + log.account_id : '-'),
       log.model,
       formatReasoningEffort(log.reasoning_effort),
       getRequestTypeExportText(log),
@@ -556,6 +558,7 @@ const DEFAULT_HIDDEN_COLUMNS = ['user_agent']
 const HIDDEN_COLUMNS_KEY = 'user-usage-hidden-columns'
 
 const allColumns = computed<Column[]>(() => [
+  { key: 'account', label: t('admin.accounts.accountName'), sortable: false },
   { key: 'model', label: t('usage.model'), sortable: true },
   { key: 'reasoning_effort', label: t('usage.reasoningEffort'), sortable: false },
   { key: 'stream', label: t('usage.type'), sortable: false },

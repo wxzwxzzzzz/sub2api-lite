@@ -146,6 +146,7 @@ const usageLog = {
   first_token_ms: 12,
   duration_ms: 345,
   created_at: '2026-03-08T00:00:00Z',
+  account_name: '工作账号',
   model: 'gpt-5.4',
   reasoning_effort: null,
   ip_address: '203.0.113.10',
@@ -452,6 +453,7 @@ describe('user UsageView', () => {
     expect(wrapper.text()).not.toContain('Usage records')
     expect(wrapper.findComponent({ name: 'EndpointDistributionChart' }).exists()).toBe(false)
     const columns = (wrapper.vm as any).visibleColumns.map((c: { key: string }) => c.key)
+    expect(columns).toContain('account')
     expect(columns).toContain('reasoning_effort')
     expect(columns).not.toContain('endpoint')
     expect(columns).not.toContain('ip_address')
@@ -498,8 +500,8 @@ describe('user UsageView', () => {
     expect(showSuccess).toHaveBeenCalled()
     expect(csvContent.startsWith('\uFEFF')).toBe(true)
     expect(csvContent.slice(1)).toBe([
-      'Time,Model,Reasoning Effort,Type,Billing Mode,Input Tokens,Output Tokens,Cache Read Tokens,Cache Creation Tokens,Rate Multiplier,Billed Cost,Original Cost,First Token (ms),Duration (ms)',
-      '2026-03-08T00:00:00Z,gpt-5.4,-,Sync,Token,4057,101,278272,4,1,0.09288300,0.09288300,12,345',
+      'Time,Account Name,Model,Reasoning Effort,Type,Billing Mode,Input Tokens,Output Tokens,Cache Read Tokens,Cache Creation Tokens,Rate Multiplier,Billed Cost,Original Cost,First Token (ms),Duration (ms)',
+      '2026-03-08T00:00:00Z,工作账号,gpt-5.4,-,Sync,Token,4057,101,278272,4,1,0.09288300,0.09288300,12,345',
     ].join('\n'))
     expect(csvContent).not.toContain('IP Address')
     expect(csvContent).not.toContain('Inbound Endpoint')

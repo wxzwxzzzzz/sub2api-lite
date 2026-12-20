@@ -398,12 +398,14 @@ func (r *usageLogRepository) loadAccounts(ctx context.Context, ids []int64) (map
 	if len(ids) == 0 {
 		return out, nil
 	}
-	models, err := r.client.Account.Query().Where(dbaccount.IDIn(ids...)).All(ctx)
+	// Historical usage survives local removal. Never load credentials for a name column.
+	models, err := r.client.Account.Query().Where(dbaccount.IDIn(ids...)).
+		Select(dbaccount.FieldID, dbaccount.FieldName).All(mixins.SkipSoftDelete(ctx))
 	if err != nil {
 		return nil, err
 	}
 	for _, m := range models {
-		out[m.ID] = accountEntityToService(m)
+		out[m.ID] = &service.Account{ID: m.ID, Name: m.Name}
 	}
 	return out, nil
 }

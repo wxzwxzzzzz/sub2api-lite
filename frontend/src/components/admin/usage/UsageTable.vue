@@ -54,7 +54,9 @@
         </template>
 
         <template #cell-account="{ row }">
-          <span class="text-sm text-gray-900 dark:text-white">{{ row.account?.name || '-' }}</span>
+          <span class="block max-w-48 truncate text-sm text-gray-900 dark:text-white" :title="row.account_name || row.account?.name">
+            {{ row.account_name || row.account?.name || (row.account_id ? '#' + row.account_id : '-') }}
+          </span>
         </template>
 
         <template #cell-model="{ row }">

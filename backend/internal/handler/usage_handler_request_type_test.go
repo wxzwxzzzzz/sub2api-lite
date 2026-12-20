@@ -205,6 +205,7 @@ func TestUserUsageListKeepsUserBillingAndIPWithoutAdminCostFields(t *testing.T) 
 			UserID:                42,
 			APIKeyID:              7,
 			AccountID:             5,
+			Account:               &service.Account{ID: 5, Name: "工作账号", Credentials: map[string]any{"access_token": "not-for-usage"}},
 			RequestID:             "req_user_billing",
 			Model:                 "gpt-5",
 			NativeCompactionV2:    true,
@@ -248,6 +249,8 @@ func TestUserUsageListKeepsUserBillingAndIPWithoutAdminCostFields(t *testing.T) 
 	require.NotContains(t, body, "upstream_model_mismatch")
 	require.NotContains(t, body, "billing_tier")
 	require.NotContains(t, body, "channel_id")
+	require.Contains(t, body, `"account_name":"工作账号"`)
+	require.NotContains(t, body, "not-for-usage")
 	require.NotContains(t, body, `"account":`)
 }
 
