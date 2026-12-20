@@ -125,6 +125,7 @@ func (h *AccountHandler) AutomationSettings(c *gin.Context) {
 func (h *AccountHandler) SetAutomationSettings(c *gin.Context) {
 	var input struct {
 		PauseOnDegraded    *bool `json:"pause_on_degraded" binding:"required"`
+		ResumeOnRecovery   *bool `json:"resume_on_recovery"`
 		AutoReloginEnabled *bool `json:"auto_relogin_enabled" binding:"required"`
 	}
 	if c.ShouldBindJSON(&input) != nil {
@@ -136,9 +137,21 @@ func (h *AccountHandler) SetAutomationSettings(c *gin.Context) {
 		response.ErrorFrom(c, err)
 		return
 	}
-	settings, err := repo.SetAutomationSettings(c.Request.Context(), service.AccountAutomationSettings{
+	// A settings tab left open during an upgrade may still send the old shape.
+	settings := service.AccountAutomationSettings{
 		PauseOnDegraded: *input.PauseOnDegraded, AutoReloginEnabled: *input.AutoReloginEnabled,
-	})
+	}
+	if input.ResumeOnRecovery == nil {
+		current, err := repo.AutomationSettings(c.Request.Context())
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		settings.ResumeOnRecovery = current.ResumeOnRecovery
+	} else {
+		settings.ResumeOnRecovery = *input.ResumeOnRecovery
+	}
+	settings, err = repo.SetAutomationSettings(c.Request.Context(), settings)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -174,7 +187,16 @@ func (h *AccountHandler) AudioProbe(c *gin.Context) {
 		response.BadRequest(c, "Invalid account ID")
 		return
 	}
-	result, err := h.accountTestService.CheckAudio(c.Request.Context(), id, nil)
+	var pause *time.Time
+	if raw := c.Query("degraded_pause_at"); raw != "" {
+		at, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			response.BadRequest(c, "Invalid degradation pause time")
+			return
+		}
+		pause = &at
+	}
+	result, err := h.accountTestService.CheckAudio(c.Request.Context(), id, nil, pause)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

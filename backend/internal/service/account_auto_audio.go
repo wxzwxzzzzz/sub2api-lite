@@ -52,7 +52,7 @@ func (s *AccountTestService) runAutoAudio(parent context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				if _, err := s.CheckAudio(ctx, id, &scan); err != nil && ctx.Err() == nil {
+				if _, err := s.CheckAudio(ctx, id, &scan, nil); err != nil && ctx.Err() == nil {
 					logger.LegacyPrintf("service.audio", "account %d check skipped: %v", id, err)
 				}
 			}

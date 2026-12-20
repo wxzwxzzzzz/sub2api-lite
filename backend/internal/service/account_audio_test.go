@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
@@ -144,7 +145,7 @@ func TestLiteAudioFreshSessionAndIndependentSlot(t *testing.T) {
 	defer decoder.Close()
 	for _, scan := range []*AudioScan{nil, {IntervalMinutes: 2}} {
 		upstream.resp = &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"))}
-		result, err := svc.CheckAudio(t.Context(), repo.row.ID, scan)
+		result, err := svc.CheckAudio(t.Context(), repo.row.ID, scan, nil)
 		require.NoError(t, err)
 		require.Equal(t, AudioHealthy, result.Verdict)
 		require.Equal(t, scan != nil, result.Automatic)
@@ -174,9 +175,50 @@ func TestLiteAudioFreshSessionAndIndependentSlot(t *testing.T) {
 		require.NotEqual(t, first, second)
 	}
 	svc.audioChecks.Store(repo.row.ID, true)
-	_, err = svc.CheckAudio(t.Context(), repo.row.ID, nil)
+	_, err = svc.CheckAudio(t.Context(), repo.row.ID, nil, nil)
 	require.ErrorContains(t, err, "AUDIO_BUSY")
 	require.Len(t, upstream.requests, 2)
+}
+
+func TestLiteAudioRecoveryRequiresManualConfirmation(t *testing.T) {
+	at := time.Now().UTC()
+	repo := &liteAudioProbeRepo{row: &Account{
+		ID: 20, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive,
+		Credentials: map[string]any{"access_token": "test-only"},
+	}}
+	upstream := &httpUpstreamRecorder{}
+	svc := &AccountTestService{accountRepo: repo, httpUpstream: upstream, openaiGatewayService: &OpenAIGatewayService{}}
+	for _, tc := range []struct {
+		name                       string
+		active, automatic, healthy bool
+		requested, want            *time.Time
+	}{
+		{"degraded view", false, false, true, &at, &at},
+		{"other view", false, false, true, nil, nil},
+		{"inconclusive", false, false, false, &at, nil},
+		{"already active", true, false, true, &at, nil},
+		{"scheduled", true, true, true, &at, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo.row.Schedulable = tc.active
+			var scan *AudioScan
+			if tc.automatic {
+				scan = &AudioScan{IntervalMinutes: 2}
+			}
+			body := "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
+			if !tc.healthy {
+				body = "data: [DONE]\n\n"
+			}
+			upstream.resp = &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}
+			result, err := svc.CheckAudio(t.Context(), repo.row.ID, scan, tc.requested)
+			require.NoError(t, err)
+			require.Equal(t, tc.healthy, result.Verdict == AudioHealthy)
+			require.Equal(t, tc.want, result.DegradedPauseAt)
+			encoded, err := json.Marshal(result)
+			require.NoError(t, err)
+			require.NotContains(t, string(encoded), at.Format(time.RFC3339Nano))
+		})
+	}
 }
 
 func TestLiteAudioZstdRejectionDoesNotRetryOrDegrade(t *testing.T) {
@@ -192,7 +234,7 @@ func TestLiteAudioZstdRejectionDoesNotRetryOrDegrade(t *testing.T) {
 		svc := &AccountTestService{
 			accountRepo: repo, httpUpstream: upstream, openaiGatewayService: &OpenAIGatewayService{},
 		}
-		result, err := svc.CheckAudio(t.Context(), repo.row.ID, nil)
+		result, err := svc.CheckAudio(t.Context(), repo.row.ID, nil, nil)
 		require.NoError(t, err)
 		require.Len(t, upstream.requests, 1)
 		require.Equal(t, "zstd", upstream.lastReq.Header.Get("Content-Encoding"))

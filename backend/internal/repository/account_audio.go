@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
@@ -71,7 +72,7 @@ func (r *accountRepository) ClaimAudioScan(ctx context.Context) (scan service.Au
 	if err != nil {
 		return scan, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var id int64
 		var recent bool
@@ -113,7 +114,7 @@ func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Acco
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	if scan != nil {
 		var revision int64
 		err = tx.QueryRowContext(ctx, `SELECT revision FROM account_audio_config WHERE id=1 AND enabled AND revision=$1 AND last_scan_at=$2 FOR SHARE`, scan.Revision, scan.At).Scan(&revision)
@@ -131,23 +132,33 @@ func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Acco
 	fingerprint := sha256.Sum256([]byte(token))
 	// Manual checks (including batches) and automatic scans share the same pause policy.
 	pause := result.Verdict == service.AudioDegraded && result.Reason == "audio_unsupported"
+	var resumeAt *time.Time
 	if pause {
 		// Read at commit time so disabling the setting also covers in-flight checks.
 		if err := tx.QueryRowContext(ctx, `SELECT pause_on_degraded FROM account_automation_config WHERE id=1 FOR SHARE`).Scan(&pause); err != nil {
 			return false, err
 		}
+	} else if scan == nil && !result.Automatic && result.Verdict == service.AudioHealthy && result.DegradedPauseAt != nil {
+		var enabled bool
+		if err := tx.QueryRowContext(ctx, `SELECT resume_on_recovery FROM account_automation_config WHERE id=1 FOR SHARE`).Scan(&enabled); err != nil {
+			return false, err
+		}
+		if enabled {
+			resumeAt = result.DegradedPauseAt
+		}
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE accounts SET audio_check=$2::jsonb,
- schedulable=CASE WHEN $3 THEN false ELSE schedulable END,
- updated_at=CASE WHEN $3 THEN now() ELSE updated_at END
+ schedulable=CASE WHEN $3 THEN false WHEN $9::timestamptz IS NOT NULL THEN true ELSE schedulable END,
+ updated_at=CASE WHEN $3 OR $9::timestamptz IS NOT NULL THEN now() ELSE updated_at END
  FROM (SELECT set_config('lite.check_ms',$8::bigint::text,true)) AS timing
  WHERE id=$1 AND deleted_at IS NULL AND platform='openai'
  AND NOT EXISTS (SELECT FROM lite_current_access c WHERE c.account_id=accounts.id)
  AND COALESCE(credentials->>'chatgpt_account_id','')=$4
  AND (NOT $5 OR (status='active' AND schedulable))
+ AND ($9::timestamptz IS NULL OR (status='active' AND NOT schedulable AND disable_reason='degraded' AND disabled_at=$9))
  AND sha256(convert_to(COALESCE(credentials->>'access_token',''),'UTF8'))=$7
  AND (audio_check IS NULL OR (audio_check->>'checked_at')::timestamptz < $6)`,
-		a.ID, string(raw), pause, a.GetCredential("chatgpt_account_id"), scan != nil, result.CheckedAt, fingerprint[:], result.DurationMS)
+		a.ID, string(raw), pause, a.GetCredential("chatgpt_account_id"), scan != nil, result.CheckedAt, fingerprint[:], result.DurationMS, resumeAt)
 	if err != nil {
 		return false, err
 	}
@@ -162,7 +173,7 @@ func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Acco
 			return false, err
 		}
 	}
-	if pause {
+	if pause || resumeAt != nil {
 		if err := enqueueSchedulerOutbox(ctx, tx, service.SchedulerOutboxEventAccountChanged, &a.ID, nil, nil); err != nil {
 			return false, err
 		}
@@ -170,7 +181,7 @@ func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Acco
 	if err = tx.Commit(); err != nil {
 		return false, err
 	}
-	if pause || authChanged {
+	if pause || resumeAt != nil || authChanged {
 		r.syncSchedulerAccountSnapshotDetached(ctx, a.ID)
 	}
 	return true, nil

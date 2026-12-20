@@ -398,7 +398,7 @@ describe('Lite account cards', () => {
 
   it('moves a confirmed manual result into Degraded and allows a filtered retest', async () => {
     const audio = { checked_at: '2026-12-18T10:09:08Z', verdict: 'degraded', reason: 'audio_unsupported', automatic: false }
-    const degraded = { category: 'degraded', schedulable: false, disable_reason: 'degraded', testable: true, audio }
+    const degraded = { category: 'degraded', schedulable: false, disable_reason: 'degraded', disabled_at: '2026-12-18T10:09:08.112345Z', testable: true, audio }
     const paused = { category: 'paused', schedulable: false, testable: true }
     audioApi.overview.mockResolvedValue({ 42: { category: 'available', schedulable: true, testable: true }, 43: paused })
     audioApi.check.mockResolvedValue(audio)
@@ -418,6 +418,15 @@ describe('Lite account cards', () => {
     await view.get('[data-testid="audio-batch"]').trigger('click')
     await flushPromises()
     expect(audioApi.check.mock.calls.map(call => call[0])).toEqual([42, 42])
+    expect(audioApi.check.mock.calls.map(call => call[2])).toEqual([undefined, degraded.disabled_at])
+    await view.get('[data-testid="audio-check"] button').trigger('click')
+    await flushPromises()
+    expect(audioApi.check.mock.lastCall?.[2]).toBe(degraded.disabled_at)
+    await view.get('[data-testid="category-all"]').trigger('click')
+    await flushPromises()
+    await view.get('[data-testid="audio-check"] button').trigger('click')
+    await flushPromises()
+    expect(audioApi.check.mock.lastCall?.[2]).toBeUndefined()
   })
 
   it('keeps the server scheduling state when a degraded result does not pause the account', async () => {

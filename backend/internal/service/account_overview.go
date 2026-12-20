@@ -24,19 +24,22 @@ type AudioSettings struct {
 
 type AccountAutomationSettings struct {
 	PauseOnDegraded    bool `json:"pause_on_degraded"`
+	ResumeOnRecovery   bool `json:"resume_on_recovery"`
 	AutoReloginEnabled bool `json:"auto_relogin_enabled"`
 }
 
 type AudioResult struct {
-	DurationMS      int64     `json:"-"`
-	CheckedAt       time.Time `json:"checked_at"`
-	Verdict         string    `json:"verdict"`
-	Reason          string    `json:"reason"`
-	HTTPStatus      int       `json:"http_status,omitempty"`
-	Automatic       bool      `json:"automatic"`
-	Model           string    `json:"model,omitempty"`
-	Version         int       `json:"version,omitempty"`
-	IntervalMinutes int       `json:"interval_minutes,omitempty"`
+	// Only a manual check from Degraded may resume this particular pause.
+	DegradedPauseAt *time.Time `json:"-"`
+	DurationMS      int64      `json:"-"`
+	CheckedAt       time.Time  `json:"checked_at"`
+	Verdict         string     `json:"verdict"`
+	Reason          string     `json:"reason"`
+	HTTPStatus      int        `json:"http_status,omitempty"`
+	Automatic       bool       `json:"automatic"`
+	Model           string     `json:"model,omitempty"`
+	Version         int        `json:"version,omitempty"`
+	IntervalMinutes int        `json:"interval_minutes,omitempty"`
 }
 
 type AccountOverview struct {

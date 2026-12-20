@@ -196,7 +196,7 @@ func (s *AccountTestService) sendAudio(ctx context.Context, a *Account) (AudioRe
 	req.Header.Set("Content-Encoding", codexRequestContentEncoding)
 	resp, err := s.doOpenAIAccountTestUpstream(req, proxy, a, true)
 	if resp != nil && resp.Body != nil {
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 	}
 	if err != nil || resp == nil || resp.Body == nil {
 		return audioUnknown("transport", 0), ""
@@ -218,7 +218,7 @@ func (s *AccountTestService) AudioRepository() (AccountAudioRepository, error) {
 	return nil, errors.New("audio checks unavailable")
 }
 
-func (s *AccountTestService) CheckAudio(ctx context.Context, id int64, scan *AudioScan) (AudioResult, error) {
+func (s *AccountTestService) CheckAudio(ctx context.Context, id int64, scan *AudioScan, degradedPauseAt *time.Time) (AudioResult, error) {
 	start := time.Now()
 	skipped := "storage"
 	defer func() {
@@ -281,6 +281,8 @@ func (s *AccountTestService) CheckAudio(ctx context.Context, id int64, scan *Aud
 	result.Model, result.Version = AudioModel, 1
 	if scan != nil {
 		result.IntervalMinutes = scan.IntervalMinutes
+	} else if !a.Schedulable && result.Verdict == AudioHealthy {
+		result.DegradedPauseAt = degradedPauseAt
 	}
 	saved, err := repo.SaveAudioResult(ctx, a, result, scan, token)
 	if err != nil {

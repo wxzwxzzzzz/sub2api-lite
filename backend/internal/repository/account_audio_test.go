@@ -25,7 +25,7 @@ func TestLiteAudioPauseScheduling(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
 			require.NoError(t, err)
-			defer db.Close()
+			defer func() { _ = db.Close() }()
 			repo := newAccountRepositoryWithSQL(nil, db, nil)
 			account := &service.Account{ID: 7, Schedulable: true}
 			result := service.AudioResult{CheckedAt: time.Now(), Verdict: tc.verdict, Reason: tc.reason, Automatic: tc.automatic}
@@ -41,7 +41,7 @@ func TestLiteAudioPauseScheduling(t *testing.T) {
 					WillReturnRows(sqlmock.NewRows([]string{"pause_on_degraded"}).AddRow(tc.enabled))
 			}
 			mock.ExpectExec("UPDATE accounts SET audio_check").
-				WithArgs(account.ID, sqlmock.AnyArg(), tc.pause, "", tc.automatic, result.CheckedAt, sqlmock.AnyArg(), result.DurationMS).
+				WithArgs(account.ID, sqlmock.AnyArg(), tc.pause, "", tc.automatic, result.CheckedAt, sqlmock.AnyArg(), result.DurationMS, nil).
 				WillReturnResult(sqlmock.NewResult(0, 1))
 			if tc.verdict != service.AudioUnknown {
 				mock.ExpectExec("WITH target AS").WillReturnResult(sqlmock.NewResult(0, 0))

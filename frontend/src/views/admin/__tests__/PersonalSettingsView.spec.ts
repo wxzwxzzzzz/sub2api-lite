@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   settings: vi.fn(),
   saveSettings: vi.fn(),
   saveAudio: vi.fn(),
-  saved: { pause_on_degraded: true, auto_relogin_enabled: true }
+  saved: { pause_on_degraded: true, resume_on_recovery: false, auto_relogin_enabled: true }
 }))
 
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
@@ -45,6 +45,7 @@ describe('Automatic account actions', () => {
     mocks.training.mockReset().mockResolvedValue({ enabled: true, pending: 0, confirmed: 0, failed: 0 })
     mocks.saveTraining.mockReset().mockImplementation(async enabled => ({ enabled, pending: 4, confirmed: 2, failed: 0 }))
     mocks.saved.pause_on_degraded = true
+    mocks.saved.resume_on_recovery = false
     mocks.saved.auto_relogin_enabled = true
     mocks.settings.mockReset().mockImplementation(async () => ({ ...mocks.saved }))
     mocks.saveSettings.mockReset().mockImplementation(async (settings) => {
@@ -85,25 +86,28 @@ describe('Automatic account actions', () => {
     expect((view.get('[data-testid="pause-on-degraded"]').element as HTMLInputElement).checked).toBe(true)
     expect((view.get('[data-testid="auto-relogin-enabled"]').element as HTMLInputElement).checked).toBe(true)
     await view.get('[data-testid="pause-on-degraded"]').setValue(false)
+    expect((view.get('[data-testid="resume-on-recovery"]').element as HTMLInputElement).checked).toBe(false)
+    await view.get('[data-testid="resume-on-recovery"]').setValue(true)
     await view.get('[data-testid="auto-relogin-enabled"]').setValue(false)
     await view.get('form').trigger('submit')
     await flushPromises()
-    expect(mocks.saveSettings).toHaveBeenLastCalledWith({ pause_on_degraded: true, auto_relogin_enabled: false })
+    expect(mocks.saveSettings).toHaveBeenLastCalledWith({ pause_on_degraded: true, resume_on_recovery: false, auto_relogin_enabled: false })
     expect(mocks.saveAudio).not.toHaveBeenCalled()
     expect((view.get('[data-testid="pause-on-degraded"]').element as HTMLInputElement).checked).toBe(false)
     await view.findAll('form')[1]!.trigger('submit')
     await flushPromises()
-    expect(mocks.saveSettings).toHaveBeenLastCalledWith({ pause_on_degraded: false, auto_relogin_enabled: false })
+    expect(mocks.saveSettings).toHaveBeenLastCalledWith({ pause_on_degraded: false, resume_on_recovery: true, auto_relogin_enabled: false })
     expect(mocks.saveAudio).toHaveBeenLastCalledWith(false, 2)
     view.unmount()
     const reopened = mount(PersonalSettingsView)
     await flushPromises()
     expect((reopened.get('[data-testid="pause-on-degraded"]').element as HTMLInputElement).checked).toBe(false)
+    expect((reopened.get('[data-testid="resume-on-recovery"]').element as HTMLInputElement).checked).toBe(true)
     expect((reopened.get('[data-testid="auto-relogin-enabled"]').element as HTMLInputElement).checked).toBe(false)
     expect((reopened.get('[data-testid="audio-enabled"]').element as HTMLInputElement).checked).toBe(false)
     await reopened.get('[data-testid="auto-relogin-enabled"]').setValue(true)
     await reopened.get('form').trigger('submit')
     await flushPromises()
-    expect(mocks.saveSettings).toHaveBeenLastCalledWith({ pause_on_degraded: false, auto_relogin_enabled: true })
+    expect(mocks.saveSettings).toHaveBeenLastCalledWith({ pause_on_degraded: false, resume_on_recovery: true, auto_relogin_enabled: true })
   })
 })

@@ -11,6 +11,7 @@ export interface AudioSettings extends RefreshSettings {
 
 export interface AccountAutomationSettings {
   pause_on_degraded: boolean
+  resume_on_recovery: boolean
   auto_relogin_enabled: boolean
 }
 
@@ -112,7 +113,10 @@ export const accountAudio = {
   async overview(filters: { search?: string }) {
     return (await apiClient.get<OverviewRows>(base + '/overview', { params: filters })).data
   },
-  async check(id: number, signal: AbortSignal) {
-    return (await apiClient.post<AudioCheck>(base + '/' + id + '/audio-probe', {}, { signal, timeout: 30000 })).data
+  async check(id: number, signal: AbortSignal, degradedPauseAt?: string) {
+    return (await apiClient.post<AudioCheck>(base + '/' + id + '/audio-probe', {}, {
+      params: degradedPauseAt ? { degraded_pause_at: degradedPauseAt } : undefined,
+      signal, timeout: 30000
+    })).data
   }
 }

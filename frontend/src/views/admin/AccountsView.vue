@@ -917,11 +917,13 @@ useIntervalFn(() => {
   void refreshOverview(true)
 }, 10000)
 
-async function testOne(id: number, batch = false) {
+async function testOne(id: number, batch?: { status: string; rows: OverviewRows }) {
   if (audioBusy.has(id) || audioController.signal.aborted) return false
   audioBusy.add(id)
   try {
-    const result = await accountAudio.check(id, audioController.signal)
+    const { status, rows } = batch ?? { status: params.status, rows: overview.value }
+    const pause = status === 'degraded' && rows[id]?.category === 'degraded' ? rows[id].disabled_at : undefined
+    const result = await accountAudio.check(id, audioController.signal, pause)
     const info = overview.value[id]
     if (info) {
       info.audio = result
@@ -956,7 +958,8 @@ async function runAudioBatch() {
     const worker = async () => {
       for (const id of queue) {
         if (audioController.signal.aborted) return
-        if (!await testOne(id, true)) failed++
+        // Batch actions keep the filter that was active when the check started.
+        if (!await testOne(id, { status: filters.status, rows })) failed++
         audioProgress.value = ++done + '/' + eligible.length
       }
     }

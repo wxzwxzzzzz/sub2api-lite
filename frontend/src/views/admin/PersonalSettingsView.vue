@@ -45,7 +45,14 @@
             <input v-model="automation.pause_on_degraded" data-testid="pause-on-degraded" type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-primary-600" :disabled="savingAudio || savingAutomation" />
             <span>
               <span class="font-medium">{{ zh ? '降智自动停止调度' : 'Automatically pause degraded accounts' }}</span>
-              <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">{{ zh ? '手动、批量或自动检测明确降智时，移入「降智」并停止调度。关闭后仅记录检测结果，已停调的账号仍需手动恢复。' : 'A confirmed manual, batch or automatic check moves the account to Degraded and pauses scheduling. When disabled, checks only save results. Existing pauses need a manual resume.' }}</span>
+              <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">{{ zh ? '手动、批量或自动检测明确降智时，移入「降智」并停止调度。关闭后不会因检测结果暂停正在调度的账号。' : 'Pause active accounts when a manual, batch or automatic check confirms degradation. Turning this off leaves active accounts running.' }}</span>
+            </span>
+          </label>
+          <label class="flex cursor-pointer items-start gap-2">
+            <input v-model="automation.resume_on_recovery" data-testid="resume-on-recovery" type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-primary-600" :disabled="savingAudio || savingAutomation" />
+            <span>
+              <span class="font-medium">{{ zh ? '降智恢复后自动启用调度' : 'Resume scheduling after recovery' }}</span>
+              <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">{{ zh ? '仅在「降智」分类手动发起单个或批量检测时，自动为检测正常的账号恢复调度。定时检测和其他分类下的检测不会触发。' : 'Resume scheduling only when a manual check in Degraded confirms recovery. This applies to individual and batch checks. Scheduled checks and checks in other views never resume scheduling.' }}</span>
             </span>
           </label>
           <div class="flex justify-end">
@@ -218,18 +225,20 @@ async function loadAutomation() {
   }
 }
 
-async function saveAutomationSetting(key: keyof AccountAutomationSettings) {
+async function saveAutomationSettings(...keys: (keyof AccountAutomationSettings)[]) {
   if (!automation.value) return
-  const settings = await accountAudio.saveAutomationSettings({ ...savedAutomation, [key]: automation.value[key] })
+  const changes = { ...savedAutomation }
+  for (const key of keys) changes[key] = automation.value[key]
+  const settings = await accountAudio.saveAutomationSettings(changes)
   savedAutomation = { ...settings }
-  automation.value[key] = settings[key]
+  for (const key of keys) automation.value[key] = settings[key]
 }
 
 async function saveAutomation() {
   if (!automation.value || savingAutomation.value) return
   savingAutomation.value = true
   try {
-    await saveAutomationSetting('auto_relogin_enabled')
+    await saveAutomationSettings('auto_relogin_enabled')
     app.showSuccess(zh.value ? '自动补登设置已保存' : 'Automatic sign-in settings saved')
   } catch {
     app.showError(zh.value ? '未能保存自动补登设置' : 'Could not save automatic sign-in settings')
@@ -259,7 +268,7 @@ async function saveAudio() {
   savingAutomation.value = true
   try {
     audio.value = await accountAudio.save(audio.value.enabled, audio.value.interval_minutes)
-    await saveAutomationSetting('pause_on_degraded')
+    await saveAutomationSettings('pause_on_degraded', 'resume_on_recovery')
     app.showSuccess(zh.value ? '降智检测设置已保存' : 'Degradation check settings saved')
   } catch {
     app.showError(zh.value ? '未能保存降智检测设置' : 'Could not save degradation check settings')
