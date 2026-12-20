@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 import { Bar } from 'vue-chartjs'
 import type { OpsDashboardOverview, OpsErrorTrendResponse, OpsThroughputTrendResponse } from '@/api/admin/ops'
+import OpsRecentErrors from '../OpsRecentErrors.vue'
 import OpsPersonalOverview from '../OpsPersonalOverview.vue'
 
 const { listRequestErrors } = vi.hoisted(() => ({ listRequestErrors: vi.fn() }))
@@ -12,6 +13,7 @@ vi.mock('vue-i18n', async (importOriginal) => ({
   useI18n: () => ({ locale: ref('en'), t: (key: string) => key })
 }))
 vi.mock('vue-chartjs', () => ({
+  Line: { name: 'Line', props: ['data', 'options'], template: '<div />' },
   Bar: { name: 'Bar', props: ['data', 'options'], template: '<div />' }
 }))
 
@@ -26,7 +28,7 @@ const overview = {
 function render(changes: Partial<OpsDashboardOverview> = {}) {
   return mount(OpsPersonalOverview, {
     props: {
-      overview: { ...overview, ...changes }, loading: false,
+      overview: { ...overview, ...changes },
       traffic: {
         bucket: '1m',
         points: [5, 4, 3].map((request_count, i) => ({
@@ -62,7 +64,9 @@ describe('OpsPersonalOverview', () => {
     expect(wrapper.emitted('openRequestDetails')).toEqual([
       [expect.objectContaining({ kind: 'all' })],
       [expect.objectContaining({ kind: 'success', sort: 'ttft_desc' })],
-      [expect.objectContaining({ kind: 'success', sort: 'duration_desc' })]
+      [expect.objectContaining({ kind: 'success', sort: 'duration_desc' })],
+      [expect.objectContaining({ kind: 'success', sort: 'output_tps_asc' })],
+      [expect.objectContaining({ kind: 'error' })]
     ])
     wrapper.unmount()
   })
@@ -71,7 +75,7 @@ describe('OpsPersonalOverview', () => {
     listRequestErrors.mockResolvedValueOnce({ items: [
       { id: 41, created_at: overview.start_time, requested_model: 'client-model', status_code: 503, message: 'Unavailable' }
     ] })
-    const wrapper = render()
+    const wrapper = mount(OpsRecentErrors, { props: { overview } })
     await flushPromises()
     expect(listRequestErrors).toHaveBeenCalledTimes(1)
     expect(listRequestErrors).toHaveBeenCalledWith({
@@ -91,10 +95,10 @@ describe('OpsPersonalOverview', () => {
   it('skips the error list when all requests succeed and leaves idle metrics blank', async () => {
     const wrapper = render({ success_count: 12, error_count_total: 0 })
     expect(wrapper.text()).toContain('100.00%')
-    expect(wrapper.text()).toContain('admin.ops.personal.noFailures')
+    expect(wrapper.get('[data-metric="error"] strong').text()).toBe('0')
     await wrapper.setProps({ overview: { ...overview, request_count_total: 0, success_count: 0, error_count_total: 0 } })
     expect(wrapper.get('strong').text()).toBe('—')
-    expect(wrapper.text()).toContain('admin.ops.personal.idle')
+    expect(wrapper.text()).toContain('所选时段没有请求')
     expect(wrapper.findComponent(Bar).exists()).toBe(false)
     expect(listRequestErrors).not.toHaveBeenCalled()
     wrapper.unmount()
@@ -103,7 +107,7 @@ describe('OpsPersonalOverview', () => {
   it('ignores old error results after a time range change', async () => {
     let resolve!: (value: unknown) => void
     listRequestErrors.mockReturnValueOnce(new Promise(done => { resolve = done }))
-    const wrapper = render()
+    const wrapper = mount(OpsRecentErrors, { props: { overview } })
     await wrapper.setProps({ overview: { ...overview, success_count: 12, error_count_total: 0 } })
     resolve({ items: [{ id: 99, message: 'stale error' }] })
     await flushPromises()

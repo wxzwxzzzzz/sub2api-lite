@@ -41,7 +41,7 @@ export function sourceCounts(b: Books, units: Stock[], { jobs, owners } = source
     if (history?.degraded_at) degraded.add(id)
     if (history?.removed_at) removed.add(id)
   }
-  const dead = new Set([...degraded, ...verification, ...banned]).size
+  const dead = new Set([...verification, ...banned]).size
   return { degraded: degraded.size, removed: removed.size, banned: banned.size, verification: verification.size, dead }
 }
 

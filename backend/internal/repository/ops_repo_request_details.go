@@ -79,6 +79,23 @@ func (r *opsRepository) ListRequestDetails(ctx context.Context, filter *service.
 		}
 	}
 
+	sort := "ORDER BY created_at DESC"
+	if filter != nil {
+		switch strings.TrimSpace(strings.ToLower(filter.Sort)) {
+		case "", "created_at_desc":
+			// default
+		case "duration_desc":
+			sort = "ORDER BY duration_ms DESC NULLS LAST, created_at DESC"
+		case "ttft_desc":
+			sort = "ORDER BY first_token_ms DESC NULLS LAST, created_at DESC"
+		case "output_tps_asc":
+			addCondition("output_tps IS NOT NULL")
+			sort = "ORDER BY output_tps ASC NULLS LAST, created_at DESC"
+		default:
+			return nil, 0, fmt.Errorf("invalid sort")
+		}
+	}
+
 	where := ""
 	if len(conditions) > 0 {
 		where = "WHERE " + strings.Join(conditions, " AND ")
@@ -103,7 +120,9 @@ WITH combined AS (
     ul.api_key_id AS api_key_id,
     ul.account_id AS account_id,
     ul.group_id AS group_id,
-    ul.stream AS stream
+    ul.stream AS stream,
+    ` + opsOutputRateSQL + ` AS output_tps,
+    ul.id AS log_id
   FROM usage_logs ul
   LEFT JOIN groups g ON g.id = ul.group_id
   LEFT JOIN accounts a ON a.id = ul.account_id
@@ -115,7 +134,7 @@ WITH combined AS (
     'error'::TEXT AS kind,
     o.created_at AS created_at,
     COALESCE(NULLIF(o.request_id,''), NULLIF(o.client_request_id,''), '') AS request_id,
-    COALESCE(NULLIF(o.platform, ''), NULLIF(g.platform, ''), NULLIF(a.platform, ''), '') AS platform,
+    o.platform AS platform,
     o.model AS model,
     o.duration_ms AS duration_ms,
     o.time_to_first_token_ms AS first_token_ms,
@@ -128,12 +147,12 @@ WITH combined AS (
     o.api_key_id AS api_key_id,
     o.account_id AS account_id,
     o.group_id AS group_id,
-    o.stream AS stream
+    o.stream AS stream,
+    NULL::NUMERIC AS output_tps,
+    o.id AS log_id
   FROM ops_error_logs o
-  LEFT JOIN groups g ON g.id = o.group_id
-  LEFT JOIN accounts a ON a.id = o.account_id
   WHERE o.created_at >= $1 AND o.created_at < $2
-    AND COALESCE(o.status_code, 0) >= 400
+    AND o.is_count_tokens = FALSE AND o.status_code >= 400
 )
 `
 
@@ -144,20 +163,6 @@ WITH combined AS (
 			total = 0
 		} else {
 			return nil, 0, err
-		}
-	}
-
-	sort := "ORDER BY created_at DESC"
-	if filter != nil {
-		switch strings.TrimSpace(strings.ToLower(filter.Sort)) {
-		case "", "created_at_desc":
-			// default
-		case "duration_desc":
-			sort = "ORDER BY duration_ms DESC NULLS LAST, created_at DESC"
-		case "ttft_desc":
-			sort = "ORDER BY first_token_ms DESC NULLS LAST, created_at DESC"
-		default:
-			return nil, 0, fmt.Errorf("invalid sort")
 		}
 	}
 
@@ -180,10 +185,12 @@ SELECT
   api_key_id,
   account_id,
   group_id,
-  stream
+  stream,
+  output_tps,
+  COALESCE((SELECT name FROM lite_account_names WHERE id = combined.account_id), '')
 FROM combined
 %s
-%s
+%s, kind, log_id DESC
 LIMIT $%d OFFSET $%d
 `, cte, where, sort, len(args)+1, len(args)+2)
 
@@ -232,7 +239,9 @@ LIMIT $%d OFFSET $%d
 			accountID sql.NullInt64
 			groupID   sql.NullInt64
 
-			stream bool
+			stream      bool
+			outputTPS   *float64
+			accountName string
 		)
 
 		if err := rows.Scan(
@@ -253,6 +262,7 @@ LIMIT $%d OFFSET $%d
 			&accountID,
 			&groupID,
 			&stream,
+			&outputTPS, &accountName,
 		); err != nil {
 			return nil, 0, err
 		}
@@ -277,7 +287,8 @@ LIMIT $%d OFFSET $%d
 			AccountID: toInt64Ptr(accountID),
 			GroupID:   toInt64Ptr(groupID),
 
-			Stream: stream,
+			Stream:    stream,
+			OutputTPS: outputTPS, AccountName: accountName,
 		}
 
 		if item.Platform == "" {

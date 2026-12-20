@@ -5,7 +5,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import LogRetentionSelect from './LogRetentionSelect.vue'
-import { opsAPI, type OpsRuntimeLogConfig, type OpsSystemLog, type OpsSystemLogSinkHealth } from '@/api/admin/ops'
+import { opsAPI, type OpsBounds, type OpsRuntimeLogConfig, type OpsSystemLog, type OpsSystemLogSinkHealth } from '@/api/admin/ops'
 import Pagination from '@/components/common/Pagination.vue'
 import Select from '@/components/common/Select.vue'
 import { useAppStore } from '@/stores'
@@ -20,6 +20,7 @@ const isDesktopViewport = useMediaQuery('(min-width: 768px)')
 const props = withDefaults(defineProps<{
   platformFilter?: string
   refreshToken?: number
+  bounds?: OpsBounds
 }>(), {
   platformFilter: '',
   refreshToken: 0
@@ -158,7 +159,7 @@ const buildQuery = () => {
   const query: Record<string, any> = {
     page: page.value,
     page_size: pageSize.value,
-    ...opsTimeParams(period.value)
+    ...(props.bounds ?? opsTimeParams(period.value))
   }
   if (filters.host.trim()) query.host = filters.host.trim()
   if (filters.level.trim()) query.level = filters.level.trim()
@@ -179,17 +180,23 @@ const buildQuery = () => {
   return query
 }
 
+let requestId = 0
 const fetchLogs = async () => {
+  const id = ++requestId
   loading.value = true
   try {
     const res = await opsAPI.listSystemLogs(buildQuery())
+    if (id !== requestId) return
     logs.value = res.items || []
     total.value = res.total || 0
   } catch (err: any) {
+    if (id !== requestId) return
+    logs.value = []
+    total.value = 0
     console.error('[OpsSystemLogTable] Failed to fetch logs', err)
     appStore.showError(err?.response?.data?.detail || t('admin.ops.systemLogs.loadFailed'))
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
 
@@ -279,11 +286,14 @@ const resetRuntimeConfig = async () => {
 }
 
 const cleanupCurrentFilter = async () => {
-  const ok = window.confirm(t('admin.ops.systemLogs.cleanupConfirm'))
+  const scope = props.bounds
+    ? '\n' + new Date(props.bounds.start_time).toLocaleString() + ' — ' + new Date(props.bounds.end_time).toLocaleString()
+    : ''
+  const ok = window.confirm(t('admin.ops.systemLogs.cleanupConfirm') + scope)
   if (!ok) return
   try {
     const payload = {
-      ...opsTimeParams(period.value),
+      ...(props.bounds ?? opsTimeParams(period.value)),
       host: filters.host.trim() || undefined,
       level: filters.level.trim() || undefined,
       component: filters.component.trim() || undefined,
@@ -333,7 +343,7 @@ watch(() => props.platformFilter, (v) => {
   }
 })
 
-watch(() => props.refreshToken, () => {
+watch([() => props.bounds, () => props.refreshToken], () => {
   fetchLogs()
   fetchHealth()
 })
@@ -443,7 +453,7 @@ onMounted(async () => {
     </div>
 
     <div class="mb-4 grid grid-cols-1 gap-3 md:grid-cols-5">
-      <div class="text-xs text-gray-600 dark:text-gray-300 md:col-span-2">
+      <div v-if="!bounds" class="text-xs text-gray-600 dark:text-gray-300 md:col-span-2">
         {{ t('admin.ops.systemLogs.timeRange') }}
         <DateRangePicker v-bind="period" class="mt-1 w-fit" :quick="shortPresets" precise :max-days="31" @change="period = $event; applyFilters()" />
       </div>

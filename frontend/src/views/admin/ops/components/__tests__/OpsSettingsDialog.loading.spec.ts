@@ -44,6 +44,12 @@ describe('ops settings load guard', () => {
     opsAPI.getMetricThresholds.mockResolvedValue({ sla_percent_min: 98 })
   })
   afterEach(() => { vi.restoreAllMocks() })
+  it('loads saved settings when the dialog is mounted already open', async () => {
+    shallowMount(OpsSettingsDialog, { props: { show: true } })
+    await flushPromises()
+    expect(opsAPI.getAdvancedSettings).toHaveBeenCalledTimes(1)
+    expect(opsAPI.getMetricThresholds).toHaveBeenCalledTimes(1)
+  })
   it('blocks saving while any settings request is still loading', async () => {
     const pending = deferred<object>()
     opsAPI.getMetricThresholds.mockReturnValueOnce(pending.promise)

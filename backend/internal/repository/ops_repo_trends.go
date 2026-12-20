@@ -42,6 +42,9 @@ func (r *opsRepository) GetThroughputTrend(ctx context.Context, filter *service.
 WITH usage_buckets AS (
   SELECT ` + usageBucketExpr + ` AS bucket,
          COUNT(*) AS success_count,
+         AVG(ul.duration_ms) AS avg_duration,
+         AVG(ul.first_token_ms) AS avg_first_token,
+         AVG(` + opsOutputRateSQL + `) AS avg_output_tps,
          COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0) AS token_consumed
   FROM usage_logs ul
   ` + usageJoin + `
@@ -90,12 +93,13 @@ combined AS (
   GROUP BY bucket
 )
 SELECT
-  bucket,
-  (success_count + error_count) AS request_count,
-  token_consumed,
-  switch_count
-FROM combined
-ORDER BY bucket ASC`
+  c.bucket,
+  (c.success_count + c.error_count) AS request_count,
+  c.token_consumed,
+  c.switch_count,
+  u.avg_duration, u.avg_first_token, u.avg_output_tps
+FROM combined c LEFT JOIN usage_buckets u USING (bucket)
+ORDER BY c.bucket ASC`
 
 	args := append(usageArgs, errorArgs...)
 
@@ -111,7 +115,8 @@ ORDER BY bucket ASC`
 		var requests int64
 		var tokens sql.NullInt64
 		var switches sql.NullInt64
-		if err := rows.Scan(&bucket, &requests, &tokens, &switches); err != nil {
+		var duration, firstToken, outputTPS *float64
+		if err := rows.Scan(&bucket, &requests, &tokens, &switches, &duration, &firstToken, &outputTPS); err != nil {
 			return nil, err
 		}
 		tokenConsumed := int64(0)
@@ -135,8 +140,9 @@ ORDER BY bucket ASC`
 			RequestCount:  requests,
 			TokenConsumed: tokenConsumed,
 			SwitchCount:   switchCount,
-			QPS:           qps,
-			TPS:           tps,
+			AvgDurationMs: duration, AvgFirstTokenMs: firstToken, AvgOutputTPS: outputTPS,
+			QPS: qps,
+			TPS: tps,
 		})
 	}
 	if err := rows.Err(); err != nil {

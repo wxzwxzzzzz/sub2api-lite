@@ -32,3 +32,16 @@ func (s *OpsService) GetThroughputTrend(ctx context.Context, filter *OpsDashboar
 	}
 	return result, err
 }
+
+func (s *OpsService) GetAccountPerformance(ctx context.Context, filter *OpsDashboardFilter) ([]*OpsAccountPerformance, error) {
+	if err := s.RequireMonitoringEnabled(ctx); err != nil {
+		return nil, err
+	}
+	if s.opsRepo == nil {
+		return nil, infraerrors.ServiceUnavailable("OPS_REPO_UNAVAILABLE", "Ops repository not available")
+	}
+	if filter == nil || filter.StartTime.IsZero() || !filter.EndTime.After(filter.StartTime) {
+		return nil, infraerrors.BadRequest("OPS_TIME_RANGE_INVALID", "Invalid time range")
+	}
+	return s.opsRepo.GetAccountPerformance(ctx, filter)
+}

@@ -86,3 +86,8 @@ export function formatMemorySizeMB(value: number | null | undefined): string {
 
   return formatBytes(value * 1024 * 1024, 1)
 }
+
+export function formatOpsDuration(ms?: number | null): string {
+  if (ms == null || !Number.isFinite(ms)) return '—'
+  return ms < 1000 ? Math.round(ms) + ' ms' : (ms / 1000).toFixed(2) + ' s'
+}

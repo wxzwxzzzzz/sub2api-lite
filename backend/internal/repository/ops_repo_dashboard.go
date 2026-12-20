@@ -60,6 +60,16 @@ func (r *opsRepository) GetDashboardOverview(ctx context.Context, filter *servic
 	return overview, nil
 }
 
+// All output speed summaries use the arithmetic mean of individual text request
+// rates. Keep missing or non-text samples out of both the mean and its count.
+var opsOutputRateSQL = fmt.Sprintf(`CASE
+ WHEN ul.output_tokens > 0 AND ul.duration_ms > 0
+ AND ul.image_count = 0 AND ul.image_output_tokens = 0
+ AND COALESCE(ul.billing_mode, '') <> 'image'
+ AND ul.request_type IN (%d, %d, %d, %d)
+ THEN ul.output_tokens * 1000.0 / NULLIF(ul.duration_ms, 0) END`,
+	service.RequestTypeSync, service.RequestTypeStream, service.RequestTypeWSV2, service.RequestTypeCyberBlocked)
+
 func (r *opsRepository) queryOutputTPS(ctx context.Context, filter *service.OpsDashboardFilter) (*service.OpsOutputTPS, error) {
 	join, where, args, _ := buildUsageWhere(filter, filter.StartTime.UTC(), filter.EndTime.UTC(), 1)
 	query := `
@@ -68,17 +78,12 @@ SELECT
  percentile_cont(0.10) WITHIN GROUP (ORDER BY output_tps),
  percentile_cont(0.50) WITHIN GROUP (ORDER BY output_tps),
  AVG(output_tps),
- COUNT(*)
+ COUNT(output_tps)
 FROM (
- SELECT ul.output_tokens * 1000.0 / NULLIF(ul.duration_ms, 0) AS output_tps
+ SELECT ` + opsOutputRateSQL + ` AS output_tps
  FROM usage_logs ul
  ` + join + `
  ` + where + `
- AND ul.output_tokens > 0 AND ul.duration_ms > 0
- AND ul.image_count = 0 AND ul.image_output_tokens = 0
- AND COALESCE(ul.billing_mode, '') <> 'image'
- ` + fmt.Sprintf("AND ul.request_type IN (%d, %d, %d, %d)",
-		service.RequestTypeSync, service.RequestTypeStream, service.RequestTypeWSV2, service.RequestTypeCyberBlocked) + `
 ) rates`
 	var stats service.OpsOutputTPS
 	if err := r.db.QueryRowContext(ctx, query, args...).Scan(&stats.P5, &stats.P10, &stats.P50, &stats.Avg, &stats.SampleCount); err != nil {
@@ -95,7 +100,6 @@ FROM (
 func (r *opsRepository) getDashboardOverviewRaw(ctx context.Context, filter *service.OpsDashboardFilter) (*service.OpsDashboardOverview, error) {
 	start := filter.StartTime.UTC()
 	end := filter.EndTime.UTC()
-	degraded := false
 
 	successCount, tokenConsumed, err := r.queryUsageCounts(ctx, filter, start, end)
 	if err != nil {
@@ -107,7 +111,6 @@ func (r *opsRepository) getDashboardOverviewRaw(ctx context.Context, filter *ser
 	cancelLatency()
 	if err != nil {
 		if isQueryTimeoutErr(err) {
-			degraded = true
 			duration = service.OpsPercentiles{}
 			ttft = service.OpsPercentiles{}
 		} else {
@@ -120,11 +123,6 @@ func (r *opsRepository) getDashboardOverviewRaw(ctx context.Context, filter *ser
 		return nil, err
 	}
 
-	windowSeconds := end.Sub(start).Seconds()
-	if windowSeconds <= 0 {
-		windowSeconds = 1
-	}
-
 	requestCountTotal := successCount + errorTotal
 	requestCountSLA := successCount + errorCountSLA
 
@@ -132,41 +130,9 @@ func (r *opsRepository) getDashboardOverviewRaw(ctx context.Context, filter *ser
 	errorRate := safeDivideFloat64(float64(errorCountSLA), float64(requestCountSLA))
 	upstreamErrorRate := safeDivideFloat64(float64(upstreamExcl), float64(requestCountSLA))
 
-	qpsCurrent, tpsCurrent, err := r.queryCurrentRates(ctx, filter, end)
+	qps, tps, err := r.dashboardRates(ctx, filter, requestCountTotal, tokenConsumed)
 	if err != nil {
-		if isQueryTimeoutErr(err) {
-			degraded = true
-		} else {
-			return nil, err
-		}
-	}
-
-	peakCtx, cancelPeak := context.WithTimeout(ctx, opsRawPeakQueryTimeout)
-	qpsPeak, tpsPeak, err := r.queryPeakRates(peakCtx, filter, start, end)
-	cancelPeak()
-	if err != nil {
-		if isQueryTimeoutErr(err) {
-			degraded = true
-		} else {
-			return nil, err
-		}
-	}
-
-	qpsAvg := roundTo1DP(float64(requestCountTotal) / windowSeconds)
-	tpsAvg := roundTo1DP(float64(tokenConsumed) / windowSeconds)
-	if degraded {
-		if qpsCurrent <= 0 {
-			qpsCurrent = qpsAvg
-		}
-		if tpsCurrent <= 0 {
-			tpsCurrent = tpsAvg
-		}
-		if qpsPeak <= 0 {
-			qpsPeak = roundTo1DP(math.Max(qpsCurrent, qpsAvg))
-		}
-		if tpsPeak <= 0 {
-			tpsPeak = roundTo1DP(math.Max(tpsCurrent, tpsAvg))
-		}
+		return nil, err
 	}
 
 	return &service.OpsDashboardOverview{
@@ -190,17 +156,8 @@ func (r *opsRepository) getDashboardOverviewRaw(ctx context.Context, filter *ser
 		Upstream429Count:             upstream429,
 		Upstream529Count:             upstream529,
 
-		QPS: service.OpsRateSummary{
-			Current: qpsCurrent,
-			Peak:    qpsPeak,
-			Avg:     qpsAvg,
-		},
-		TPS: service.OpsRateSummary{
-			Current: tpsCurrent,
-			Peak:    tpsPeak,
-			Avg:     tpsAvg,
-		},
-
+		QPS:      qps,
+		TPS:      tps,
 		Duration: duration,
 		TTFT:     ttft,
 	}, nil
@@ -301,55 +258,16 @@ func (r *opsRepository) getDashboardOverviewPreaggregated(ctx context.Context, f
 		{weight: tail.ttftSampleCount, p: tail.ttft},
 	})
 
-	windowSeconds := end.Sub(start).Seconds()
-	if windowSeconds <= 0 {
-		windowSeconds = 1
-	}
-
 	requestCountTotal := successCount + errorTotal
 	requestCountSLA := successCount + errorCountSLA
 
 	sla := safeDivideFloat64(float64(successCount), float64(requestCountSLA))
 	errorRate := safeDivideFloat64(float64(errorCountSLA), float64(requestCountSLA))
 	upstreamErrorRate := safeDivideFloat64(float64(upstreamExcl), float64(requestCountSLA))
-	degraded := false
 
-	// Keep "current" rates as raw, to preserve realtime semantics.
-	qpsCurrent, tpsCurrent, err := r.queryCurrentRates(ctx, filter, end)
+	qps, tps, err := r.dashboardRates(ctx, filter, requestCountTotal, tokenConsumed)
 	if err != nil {
-		if isQueryTimeoutErr(err) {
-			degraded = true
-		} else {
-			return nil, err
-		}
-	}
-
-	peakCtx, cancelPeak := context.WithTimeout(ctx, opsRawPeakQueryTimeout)
-	qpsPeak, tpsPeak, err := r.queryPeakRates(peakCtx, filter, start, end)
-	cancelPeak()
-	if err != nil {
-		if isQueryTimeoutErr(err) {
-			degraded = true
-		} else {
-			return nil, err
-		}
-	}
-
-	qpsAvg := roundTo1DP(float64(requestCountTotal) / windowSeconds)
-	tpsAvg := roundTo1DP(float64(tokenConsumed) / windowSeconds)
-	if degraded {
-		if qpsCurrent <= 0 {
-			qpsCurrent = qpsAvg
-		}
-		if tpsCurrent <= 0 {
-			tpsCurrent = tpsAvg
-		}
-		if qpsPeak <= 0 {
-			qpsPeak = roundTo1DP(math.Max(qpsCurrent, qpsAvg))
-		}
-		if tpsPeak <= 0 {
-			tpsPeak = roundTo1DP(math.Max(tpsCurrent, tpsAvg))
-		}
+		return nil, err
 	}
 
 	return &service.OpsDashboardOverview{
@@ -373,17 +291,8 @@ func (r *opsRepository) getDashboardOverviewPreaggregated(ctx context.Context, f
 		Upstream429Count:             upstream429,
 		Upstream529Count:             upstream529,
 
-		QPS: service.OpsRateSummary{
-			Current: qpsCurrent,
-			Peak:    qpsPeak,
-			Avg:     qpsAvg,
-		},
-		TPS: service.OpsRateSummary{
-			Current: tpsCurrent,
-			Peak:    tpsPeak,
-			Avg:     tpsAvg,
-		},
-
+		QPS:      qps,
+		TPS:      tps,
 		Duration: duration,
 		TTFT:     ttft,
 	}, nil
@@ -947,70 +856,18 @@ FROM ops_error_logs
 	return errorTotal, businessLimited, errorCountSLA, upstreamExcl429529, upstream429, upstream529, nil
 }
 
-func (r *opsRepository) queryCurrentRates(ctx context.Context, filter *service.OpsDashboardFilter, end time.Time) (qpsCurrent float64, tpsCurrent float64, err error) {
-	windowStart := end.Add(-1 * time.Minute)
-
-	successCount1m, token1m, err := r.queryUsageCounts(ctx, filter, windowStart, end)
-	if err != nil {
-		return 0, 0, err
+func (r *opsRepository) dashboardRates(ctx context.Context, filter *service.OpsDashboardFilter, requests, tokens int64) (service.OpsRateSummary, service.OpsRateSummary, error) {
+	rateCtx, cancel := context.WithTimeout(ctx, opsRawPeakQueryTimeout)
+	defer cancel()
+	qps, tps, err := r.queryTrafficRates(rateCtx, filter)
+	if isQueryTimeoutErr(err) && ctx.Err() == nil {
+		// Counts are still available. Don't substitute an average for a missing peak.
+		seconds := filter.EndTime.Sub(filter.StartTime).Seconds()
+		qps = service.OpsRateSummary{Avg: roundTo1DP(safeDivideFloat64(float64(requests), seconds)), Partial: true}
+		tps = service.OpsRateSummary{Avg: roundTo1DP(safeDivideFloat64(float64(tokens), seconds)), Partial: true}
+		return qps, tps, nil
 	}
-	errorCount1m, _, _, _, _, _, err := r.queryErrorCounts(ctx, filter, windowStart, end)
-	if err != nil {
-		return 0, 0, err
-	}
-
-	qpsCurrent = roundTo1DP(float64(successCount1m+errorCount1m) / 60.0)
-	tpsCurrent = roundTo1DP(float64(token1m) / 60.0)
-	return qpsCurrent, tpsCurrent, nil
-}
-
-func (r *opsRepository) queryPeakRates(ctx context.Context, filter *service.OpsDashboardFilter, start, end time.Time) (qpsPeak float64, tpsPeak float64, err error) {
-	usageJoin, usageWhere, usageArgs, next := buildUsageWhere(filter, start, end, 1)
-	errorWhere, errorArgs, _ := buildErrorWhere(filter, start, end, next)
-
-	q := `
-WITH usage_buckets AS (
-  SELECT
-    date_trunc('minute', ul.created_at) AS bucket,
-    COUNT(*) AS req_cnt,
-    COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0) AS token_cnt
-  FROM usage_logs ul
-  ` + usageJoin + `
-  ` + usageWhere + `
-  GROUP BY 1
-),
-error_buckets AS (
-  SELECT date_trunc('minute', created_at) AS bucket, COUNT(*) AS err_cnt
-  FROM ops_error_logs
-  ` + errorWhere + `
-    AND COALESCE(status_code, 0) >= 400
-  GROUP BY 1
-),
-combined AS (
-  SELECT COALESCE(u.bucket, e.bucket) AS bucket,
-         COALESCE(u.req_cnt, 0) + COALESCE(e.err_cnt, 0) AS total_req,
-         COALESCE(u.token_cnt, 0) AS total_tokens
-  FROM usage_buckets u
-  FULL OUTER JOIN error_buckets e ON u.bucket = e.bucket
-)
-SELECT
-  COALESCE(MAX(total_req), 0) AS max_req_per_min,
-  COALESCE(MAX(total_tokens), 0) AS max_tokens_per_min
-FROM combined`
-
-	args := append(usageArgs, errorArgs...)
-
-	var maxReqPerMinute, maxTokensPerMinute sql.NullInt64
-	if err := r.db.QueryRowContext(ctx, q, args...).Scan(&maxReqPerMinute, &maxTokensPerMinute); err != nil {
-		return 0, 0, err
-	}
-	if maxReqPerMinute.Valid && maxReqPerMinute.Int64 > 0 {
-		qpsPeak = roundTo1DP(float64(maxReqPerMinute.Int64) / 60.0)
-	}
-	if maxTokensPerMinute.Valid && maxTokensPerMinute.Int64 > 0 {
-		tpsPeak = roundTo1DP(float64(maxTokensPerMinute.Int64) / 60.0)
-	}
-	return qpsPeak, tpsPeak, nil
+	return qps, tps, err
 }
 
 func isQueryTimeoutErr(err error) bool {

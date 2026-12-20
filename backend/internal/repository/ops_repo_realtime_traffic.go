@@ -34,96 +34,56 @@ func (r *opsRepository) GetRealtimeTrafficSummary(ctx context.Context, filter *s
 		return nil, fmt.Errorf("window too large")
 	}
 
-	usageJoin, usageWhere, usageArgs, next := buildUsageWhere(filter, start, end, 1)
-	errorWhere, errorArgs, _ := buildErrorWhere(filter, start, end, next)
-
-	q := `
-WITH usage_buckets AS (
-  SELECT
-    date_trunc('minute', ul.created_at) AS bucket,
-    COALESCE(COUNT(*), 0) AS success_count,
-    COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0) AS token_sum
-  FROM usage_logs ul
-  ` + usageJoin + `
-  ` + usageWhere + `
-  GROUP BY 1
-),
-error_buckets AS (
-  SELECT
-    date_trunc('minute', created_at) AS bucket,
-    COALESCE(COUNT(*), 0) AS error_count
-  FROM ops_error_logs
-  ` + errorWhere + `
-    AND COALESCE(status_code, 0) >= 400
-  GROUP BY 1
-),
-combined AS (
-  SELECT
-    COALESCE(u.bucket, e.bucket) AS bucket,
-    COALESCE(u.success_count, 0) AS success_count,
-    COALESCE(u.token_sum, 0) AS token_sum,
-    COALESCE(e.error_count, 0) AS error_count,
-    COALESCE(u.success_count, 0) + COALESCE(e.error_count, 0) AS request_total
-  FROM usage_buckets u
-  FULL OUTER JOIN error_buckets e ON u.bucket = e.bucket
-)
-SELECT
-  COALESCE(SUM(success_count), 0) AS success_total,
-  COALESCE(SUM(error_count), 0) AS error_total,
-  COALESCE(SUM(token_sum), 0) AS token_total,
-  COALESCE(MAX(request_total), 0) AS peak_requests_per_min,
-  COALESCE(MAX(token_sum), 0) AS peak_tokens_per_min
-FROM combined`
-
-	args := append(usageArgs, errorArgs...)
-	var successCount int64
-	var errorTotal int64
-	var tokenConsumed int64
-	var peakRequestsPerMin int64
-	var peakTokensPerMin int64
-	if err := r.db.QueryRowContext(ctx, q, args...).Scan(
-		&successCount,
-		&errorTotal,
-		&tokenConsumed,
-		&peakRequestsPerMin,
-		&peakTokensPerMin,
-	); err != nil {
-		return nil, err
-	}
-
-	windowSeconds := window.Seconds()
-	if windowSeconds <= 0 {
-		windowSeconds = 1
-	}
-
-	requestCountTotal := successCount + errorTotal
-	qpsAvg := roundTo1DP(float64(requestCountTotal) / windowSeconds)
-	tpsAvg := roundTo1DP(float64(tokenConsumed) / windowSeconds)
-
-	// Keep "current" consistent with the dashboard overview semantics: last 1 minute.
-	// This remains "within the selected window" since end=start+window.
-	qpsCurrent, tpsCurrent, err := r.queryCurrentRates(ctx, filter, end)
+	qps, tps, err := r.queryTrafficRates(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
-
-	qpsPeak := roundTo1DP(float64(peakRequestsPerMin) / 60.0)
-	tpsPeak := roundTo1DP(float64(peakTokensPerMin) / 60.0)
-
 	return &service.OpsRealtimeTrafficSummary{
-		StartTime: start,
-		EndTime:   end,
-		Platform:  strings.TrimSpace(filter.Platform),
-		GroupID:   filter.GroupID,
-		QPS: service.OpsRateSummary{
-			Current: qpsCurrent,
-			Peak:    qpsPeak,
-			Avg:     qpsAvg,
-		},
-		TPS: service.OpsRateSummary{
-			Current: tpsCurrent,
-			Peak:    tpsPeak,
-			Avg:     tpsAvg,
-		},
+		StartTime: start, EndTime: end, Platform: strings.TrimSpace(filter.Platform), GroupID: filter.GroupID,
+		QPS: qps, TPS: tps,
 	}, nil
+}
+
+// The current and peak rates must use identical rolling windows and the same
+// database snapshot. PostgreSQL timestamps have microsecond precision, so
+// (t-60s, t] excludes a request exactly one minute before the current one.
+func (r *opsRepository) queryTrafficRates(ctx context.Context, filter *service.OpsDashboardFilter) (qps, tps service.OpsRateSummary, err error) {
+	start, end := filter.StartTime.UTC(), filter.EndTime.UTC()
+	usageJoin, usageWhere, usageArgs, next := buildUsageWhere(filter, start, end, 1)
+	errorWhere, errorArgs, _ := buildErrorWhere(filter, start, end, next)
+	q := `
+WITH events AS (
+ SELECT ul.created_at AS ts, ul.input_tokens + ul.output_tokens + ul.cache_creation_tokens + ul.cache_read_tokens AS tokens
+ FROM usage_logs ul ` + usageJoin + ` ` + usageWhere + `
+ UNION ALL
+ SELECT created_at, 0 FROM ops_error_logs ` + errorWhere + ` AND status_code >= 400
+), rates AS (
+ SELECT ts, tokens, count(*) OVER w AS requests, sum(tokens) OVER w AS consumed
+ FROM events
+ WINDOW w AS (ORDER BY ts RANGE BETWEEN interval '59.999999 seconds' PRECEDING AND CURRENT ROW)
+)
+SELECT count(*), COALESCE(sum(tokens),0),
+ count(*) FILTER(WHERE ts >= $2::timestamptz - interval '1 minute'),
+ COALESCE(sum(tokens) FILTER(WHERE ts >= $2::timestamptz - interval '1 minute'),0),
+ COALESCE(max(requests),0),COALESCE(max(consumed),0)
+FROM rates`
+	var requests, tokens, currentRequests, currentTokens, peakRequests, peakTokens int64
+	err = r.db.QueryRowContext(ctx, q, append(usageArgs, errorArgs...)...).Scan(
+		&requests, &tokens, &currentRequests, &currentTokens, &peakRequests, &peakTokens)
+	if err != nil {
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return
+	}
+	seconds := end.Sub(start).Seconds()
+	window := min(seconds, 60)
+	rate := func(total, current, peak int64) service.OpsRateSummary {
+		return service.OpsRateSummary{
+			Avg:     roundTo1DP(safeDivideFloat64(float64(total), seconds)),
+			Current: roundTo1DP(safeDivideFloat64(float64(current), window)),
+			Peak:    roundTo1DP(safeDivideFloat64(float64(peak), window)),
+		}
+	}
+	return rate(requests, currentRequests, peakRequests), rate(tokens, currentTokens, peakTokens), nil
 }

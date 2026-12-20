@@ -1,919 +1,267 @@
-<template>
-  <component :is="isFullscreen ? 'div' : AppLayout" :class="isFullscreen ? 'flex min-h-screen flex-col justify-center bg-gray-50 dark:bg-dark-950' : ''">
-    <div :class="[isFullscreen ? 'p-4 md:p-6' : '', 'space-y-6 pb-12']">
-      <div
-        v-if="errorMessage"
-        class="rounded-2xl bg-red-50 p-4 text-sm text-red-600 dark:bg-red-900/20 dark:text-red-400"
-      >
-        {{ errorMessage }}
-      </div>
-
-      <OpsDashboardSkeleton v-if="detailed && loading && !hasLoadedOnce" :fullscreen="isFullscreen" />
-
-      <OpsDashboardHeader
-        v-else-if="opsEnabled"
-        :compact="!detailed"
-        :overview="overview"
-        @toggle-detail="preferDetail = !preferDetail"
-        :platform="platform"
-        :group-id="groupId"
-        :time-range="timeRange"
-        :query-mode="queryMode"
-        :loading="loading"
-        :last-updated="lastUpdated"
-        :thresholds="metricThresholds"
-        :auto-refresh-enabled="autoRefreshEnabled"
-        :auto-refresh-countdown="autoRefreshCountdown"
-        :fullscreen="isFullscreen"
-        :custom-preset="customPreset"
-        :custom-start-time="customStartTime"
-        :custom-end-time="customEndTime"
-        @update:time-range="onTimeRangeChange"
-        @update:group="onGroupChange"
-        @update:query-mode="onQueryModeChange"
-        @update:custom-time-range="onCustomTimeRangeChange"
-        @refresh="fetchData"
-        @open-request-details="handleOpenRequestDetails"
-        @open-error-details="openErrorDetails"
-        @open-settings="showSettingsDialog = true"
-        @open-alert-rules="showAlertRulesCard = true"
-        @enter-fullscreen="enterFullscreen"
-        @exit-fullscreen="exitFullscreen"
-      />
-
-      <OpsPersonalOverview
-        v-if="opsEnabled && !detailed"
-        :overview="overview"
-        :traffic="throughputTrend"
-        :errors="errorTrend"
-        :loading="loading"
-        @open-request-details="handleOpenRequestDetails"
-        @open-error-details="openErrorDetails"
-        @open-error="openRecentError"
-        @refresh="fetchData"
-      />
-
-      <!-- Row: Concurrency + Throughput -->
-      <div v-if="showDiagnostics" class="grid grid-cols-1 gap-6 lg:grid-cols-4">
-        <div class="lg:col-span-1 min-h-[360px]">
-          <OpsConcurrencyCard :platform-filter="platform" :group-id-filter="groupId" :refresh-token="dashboardRefreshToken" />
-        </div>
-        <div class="lg:col-span-1 h-[360px]">
-          <OpsSwitchRateTrendChart
-            :points="switchTrend?.points ?? []"
-            :loading="loadingSwitchTrend"
-            :time-range="switchTrendTimeRange"
-            :fullscreen="isFullscreen"
-          />
-        </div>
-        <div class="lg:col-span-2 h-[360px]">
-          <OpsThroughputTrendChart
-            :points="throughputTrend?.points ?? []"
-            :top-groups="throughputTrend?.top_groups ?? []"
-            :loading="loadingTrend"
-            :time-range="timeRange"
-            :fullscreen="isFullscreen"
-            @select-group="handleThroughputSelectGroup"
-            @open-details="handleOpenRequestDetails"
-          />
-        </div>
-      </div>
-
-      <!-- Row: Visual Analysis (baseline 3-up grid) -->
-      <div v-if="showDiagnostics" class="grid grid-cols-1 gap-6 md:grid-cols-3">
-        <OpsLatencyChart :latency-data="latencyHistogram" :loading="loadingLatency" />
-        <OpsErrorDistributionChart
-          :data="errorDistribution"
-          :loading="loadingErrorDistribution"
-          @open-details="openErrorDetails('request')"
-        />
-        <OpsErrorTrendChart
-          :points="errorTrend?.points ?? []"
-          :loading="loadingErrorTrend"
-          :time-range="timeRange"
-          @open-request-errors="openErrorDetails('request')"
-          @open-upstream-errors="openErrorDetails('upstream')"
-        />
-      </div>
-
-      <!-- Row: Token Stats -->
-      <div v-if="showDiagnostics && showOpenAITokenStats" class="grid grid-cols-1 gap-6">
-        <OpsOpenAITokenStatsCard
-          :platform-filter="platform"
-          :group-id-filter="groupId"
-          :refresh-token="dashboardRefreshToken"
-        />
-      </div>
-
-      <!-- Alert Events -->
-      <OpsAlertEventsCard v-if="showDiagnostics && showAlertEvents" />
-
-      <!-- System Logs -->
-      <OpsSystemLogTable
-        v-if="showDiagnostics"
-        :platform-filter="platform"
-        :refresh-token="dashboardRefreshToken"
-      />
-
-      <!-- Settings Dialog (hidden in fullscreen mode) -->
-      <template v-if="!isFullscreen">
-        <OpsSettingsDialog :show="showSettingsDialog" @close="showSettingsDialog = false" @saved="onSettingsSaved" />
-
-        <BaseDialog :show="showAlertRulesCard" :title="t('admin.ops.alertRules.title')" width="extra-wide" @close="showAlertRulesCard = false">
-          <OpsAlertRulesCard />
-        </BaseDialog>
-
-        <OpsErrorDetailsModal
-          :show="showErrorDetails"
-          :time-range="timeRange"
-          :custom-start-time="customStartTime"
-          :custom-end-time="customEndTime"
-          :platform="platform"
-          :group-id="groupId"
-          :error-type="errorDetailsType"
-          :initial-view="errorDetailsType === 'request' && (!detailed || route.query.open_error_details === '1') ? 'all' : 'errors'"
-          :resume-state="resumeListState"
-          @update:show="showErrorDetails = $event"
-          @openErrorDetail="openError"
-        />
-
-        <OpsErrorDetailModal v-model:show="showErrorModal" :error-id="selectedErrorId" :error-type="errorDetailsType" :back-to-list="detailReturnTarget !== null" @back="handleBackToList" />
-
-        <OpsRequestDetailsModal
-          v-model="showRequestDetails"
-          :time-range="timeRange"
-          :preset="requestDetailsPreset"
-          :custom-start-time="customStartTime"
-          :custom-end-time="customEndTime"
-          :platform="platform"
-          :group-id="groupId"
-          :resume-state="resumeListState"
-          @openErrorDetail="openError"
-        />
-      </template>
-    </div>
-  </component>
-</template>
-
 <script setup lang="ts">
-import { calendarPresets, dateRange, rangeBounds } from '@/utils/dateRange'
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useDebounceFn, useIntervalFn } from '@vueuse/core'
-import { useI18n } from 'vue-i18n'
+import { computed, defineAsyncComponent, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
+import { useEventListener, useIntervalFn } from '@vueuse/core'
 import { useRoute, useRouter } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
+import { useAdminSettingsStore } from '@/stores'
 import {
-  opsAPI,
-  type OpsDashboardOverview,
-  type OpsErrorDistributionResponse,
-  type OpsErrorTrendResponse,
-  type OpsLatencyHistogramResponse,
-  type OpsThroughputTrendResponse,
-  type OpsMetricThresholds
+  opsAPI, type OpsAdvancedSettings, type OpsMetricThresholds,
+  type OpsQueryMode, type OpsWindow
 } from '@/api/admin/ops'
-import { useAdminSettingsStore, useAppStore } from '@/stores'
+import { readOpsPeriod, opsBounds } from './utils/opsPeriod'
+import { useOpsData } from './utils/useOpsData'
+import OpsDashboardHeader, { type OpsTab } from './components/OpsDashboardHeader.vue'
 import OpsPersonalOverview from './components/OpsPersonalOverview.vue'
-import OpsDashboardHeader from './components/OpsDashboardHeader.vue'
-import OpsDashboardSkeleton from './components/OpsDashboardSkeleton.vue'
-import OpsConcurrencyCard from './components/OpsConcurrencyCard.vue'
-import OpsErrorDetailModal from './components/OpsErrorDetailModal.vue'
-import OpsErrorDistributionChart from './components/OpsErrorDistributionChart.vue'
-import OpsErrorDetailsModal from './components/OpsErrorDetailsModal.vue'
-import OpsErrorTrendChart from './components/OpsErrorTrendChart.vue'
-import OpsLatencyChart from './components/OpsLatencyChart.vue'
-import OpsThroughputTrendChart from './components/OpsThroughputTrendChart.vue'
-import OpsSwitchRateTrendChart from './components/OpsSwitchRateTrendChart.vue'
-import OpsAlertEventsCard from './components/OpsAlertEventsCard.vue'
-import OpsOpenAITokenStatsCard from './components/OpsOpenAITokenStatsCard.vue'
-import OpsSystemLogTable from './components/OpsSystemLogTable.vue'
-import OpsRequestDetailsModal, { type OpsRequestDetailsPreset } from './components/OpsRequestDetailsModal.vue'
-import OpsSettingsDialog from './components/OpsSettingsDialog.vue'
-import OpsAlertRulesCard from './components/OpsAlertRulesCard.vue'
+import OpsDiagnosticRequests, { type RequestView } from './components/OpsDiagnosticRequests.vue'
+
+const OpsDiagnosticDetails = defineAsyncComponent(() => import('./components/OpsDiagnosticDetails.vue'))
+const OpsAccountDiagnostics = defineAsyncComponent(() => import('./components/OpsAccountDiagnostics.vue'))
+const OpsSystemStatus = defineAsyncComponent(() => import('./components/OpsSystemStatus.vue'))
+const OpsAlertEventsCard = defineAsyncComponent(() => import('./components/OpsAlertEventsCard.vue'))
+const OpsSystemLogTable = defineAsyncComponent(() => import('./components/OpsSystemLogTable.vue'))
+const OpsAlertRulesCard = defineAsyncComponent(() => import('./components/OpsAlertRulesCard.vue'))
+const OpsSettingsDialog = defineAsyncComponent(() => import('./components/OpsSettingsDialog.vue'))
+const OpsErrorDetailsModal = defineAsyncComponent(() => import('./components/OpsErrorDetailsModal.vue'))
+const OpsErrorDetailModal = defineAsyncComponent(() => import('./components/OpsErrorDetailModal.vue'))
+const OpsRequestDetailsModal = defineAsyncComponent(() => import('./components/OpsRequestDetailsModal.vue'))
 
 const route = useRoute()
 const router = useRouter()
-const appStore = useAppStore()
-const adminSettingsStore = useAdminSettingsStore()
-const { t } = useI18n()
-
-const opsEnabled = computed(() => adminSettingsStore.opsMonitoringEnabled)
-
-type TimeRange = '5m' | '30m' | '1h' | '6h' | '24h' | 'custom'
-const allowedTimeRanges = new Set<TimeRange>(['5m', '30m', '1h', '6h', '24h', 'custom'])
-
-type QueryMode = 'auto' | 'raw' | 'preagg'
-const allowedQueryModes = new Set<QueryMode>(['auto', 'raw', 'preagg'])
-
-const loading = ref(true)
-const hasLoadedOnce = ref(false)
-const errorMessage = ref('')
+const admin = useAdminSettingsStore()
+const ready = ref(false)
+const settings = shallowRef<OpsAdvancedSettings>()
+const thresholds = shallowRef<OpsMetricThresholds>()
 const lastUpdated = ref<Date | null>(null)
+const refreshToken = ref(0)
+const countdown = ref(0)
+const expanded = ref(false)
+const showLogs = ref(false)
+const showSettings = ref(false)
+const showRules = ref(false)
+const showErrors = ref(false)
+const showError = ref(false)
+const showRequests = ref(false)
+const errorType = ref<'request' | 'upstream'>('request')
+const errorStatus = ref<number>()
+const selectedError = ref<number | null>(null)
+const backTo = ref<'errors' | 'requests' | null>(null)
+const resumeState = ref(false)
+const view = ref<RequestView>({ kind: 'all', title: '全部' })
+const modalOpen = computed(() => showSettings.value || showRules.value || showErrors.value || showError.value || showRequests.value)
 
-const timeRange = ref<TimeRange>('1h')
-const platform = ref('openai')
-const groupId = ref<number | null>(null)
-const queryMode = ref<QueryMode>('auto')
-const customPreset = ref<string | null>(null)
-const customStartTime = ref<string | null>(null)
-const customEndTime = ref<string | null>(null)
-const switchTrendWindowHours = 5
-const switchTrendTimeRange = `${switchTrendWindowHours}h`
-const switchTrendWindowMs = switchTrendWindowHours * 60 * 60 * 1000
-
-const QUERY_KEYS = {
-  timeRange: 'tr',
-  from: 'from', to: 'to', preset: 'preset',
-  groupId: 'group_id',
-  queryMode: 'mode',
-  fullscreen: 'fullscreen',
-
-  // Deep links
-  openErrorDetails: 'open_error_details',
-  errorType: 'error_type',
-  alertRuleId: 'alert_rule_id',
-  openAlertRules: 'open_alert_rules'
-} as const
-
-const isApplyingRouteQuery = ref(false)
-const isSyncingRouteQuery = ref(false)
-
-// Fullscreen mode
-const isFullscreen = computed(() => {
-  const val = route.query[QUERY_KEYS.fullscreen]
-  return val === '1' || val === 'true'
-})
-
-const preferDetail = ref(true)
-const detailed = computed(() => isFullscreen.value || preferDetail.value)
-const showDiagnostics = computed(() => opsEnabled.value && detailed.value && hasLoadedOnce.value)
-
-function exitFullscreen() {
-  const nextQuery = { ...route.query }
-  delete nextQuery[QUERY_KEYS.fullscreen]
-  router.replace({ query: nextQuery })
-}
-
-function enterFullscreen() {
-  const nextQuery = { ...route.query, [QUERY_KEYS.fullscreen]: '1' }
-  router.replace({ query: nextQuery })
-}
-
-function handleKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && isFullscreen.value) {
-    exitFullscreen()
-  }
-}
-
-let dashboardFetchController: AbortController | null = null
-let dashboardFetchSeq = 0
-
-function isCanceledRequest(err: unknown): boolean {
-  return (
-    !!err &&
-    typeof err === 'object' &&
-    'code' in err &&
-    (err as Record<string, unknown>).code === 'ERR_CANCELED'
-  )
-}
-
-function abortDashboardFetch() {
-  if (dashboardFetchController) {
-    dashboardFetchController.abort()
-    dashboardFetchController = null
-  }
-}
-
-const readQueryString = (key: string): string => {
+function query(key: string) {
   const value = route.query[key]
-  if (typeof value === 'string') return value
-  if (Array.isArray(value) && typeof value[0] === 'string') return value[0]
-  return ''
+  return String(Array.isArray(value) ? value[0] ?? '' : value ?? '')
 }
-
-const readQueryNumber = (key: string): number | null => {
-  const raw = readQueryString(key)
-  if (!raw) return null
-  const n = Number.parseInt(raw, 10)
-  return Number.isFinite(n) ? n : null
+function flag(key: string) {
+  return ['1', 'true'].includes(query(key))
 }
+function replace(values: Record<string, string | undefined>) {
+  return router.replace({ query: { ...route.query, ...values } })
+}
+const fullscreen = computed(() => flag('fullscreen'))
+const tab = computed<OpsTab>(() => {
+  if (query('tab') === 'system' || flag('open_alert_rules') || Number(query('alert_rule_id')) > 0) return 'system'
+  if (query('tab') === 'accounts' || (flag('open_error_details') && query('error_type') === 'upstream')) return 'accounts'
+  return 'requests'
+})
+const group = computed(() => Number(query('group_id')) > 0 ? Number(query('group_id')) : undefined)
+const mode = computed<OpsQueryMode>(() => {
+  const value = query('mode') || admin.opsQueryModeDefault
+  return value === 'preagg' || value === 'auto' ? value : 'raw'
+})
+const period = computed(() => readOpsPeriod(query('tr'), query('preset'), query('from'), query('to')))
+const bounds = shallowRef(opsBounds(period.value))
+const invalid = computed(() => Date.parse(bounds.value.start_time) >= Date.parse(bounds.value.end_time))
+const scope = computed<OpsWindow>(() => ({ ...bounds.value, platform: 'openai', group_id: group.value, mode: mode.value }))
+const manual = ref(false)
+function refresh(force = true) {
+  manual.value = force
+  bounds.value = opsBounds(period.value)
+  refreshToken.value++
+  countdown.value = settings.value?.auto_refresh_interval_seconds || 30
+}
+function setPeriod(tr: string, from?: string, to?: string, preset?: string) {
+  void replace({ tr, from: preset ? undefined : from, to: preset ? undefined : to, preset })
+}
+function selectTab(value: OpsTab) {
+  void replace({ tab: value === 'requests' ? undefined : value })
+}
+watch([() => query('tr'), () => query('from'), () => query('to'), () => query('preset'), group, mode], () => {
+  view.value = { title: '全部', kind: 'all' }
+  lastUpdated.value = null
+  refresh(false)
+})
 
-const applyRouteQueryToState = () => {
-  const nextTimeRange = readQueryString(QUERY_KEYS.timeRange)
-  if (nextTimeRange && allowedTimeRanges.has(nextTimeRange as TimeRange)) {
-    if (nextTimeRange === 'custom') {
-      const preset = readQueryString(QUERY_KEYS.preset)
-      const from = readQueryString(QUERY_KEYS.from), to = readQueryString(QUERY_KEYS.to)
-      if (preset && calendarPresets.includes(preset)) {
-        const bounds = rangeBounds(dateRange(preset))
-        onCustomTimeRangeChange(bounds.from, bounds.to, preset)
-      } else if (from && to && Date.parse(from) < Date.parse(to)) {
-        onCustomTimeRangeChange(from, to)
-      } else {
-        customPreset.value = customStartTime.value = customEndTime.value = null
-      }
+// Keep the same snapshot when moving between requests and accounts. The
+// system tab only needs a live resource sample, regardless of the log range.
+const historical = computed(() => ready.value && !invalid.value && tab.value !== 'system' ? scope.value : null)
+const { data: snapshot, loading: loadingData, failed: failedData } = useOpsData(
+  () => historical.value, async (params, signal) => {
+    try {
+      const result = await opsAPI.getDashboardSnapshotV2(manual.value ? { ...params, refresh: 1 } : params, { signal })
+      return { ...result, scope: params }
+    } catch (error) {
+      if (signal.aborted) throw error
+      const [overview, throughput, errors] = await Promise.all([
+        opsAPI.getDashboardOverview(params, { signal }), opsAPI.getThroughputTrend(params, { signal }),
+        opsAPI.getErrorTrend(params, { signal })
+      ])
+      return { scope: params, overview, throughput_trend: throughput, error_trend: errors, generated_at: new Date().toISOString() }
     }
-    timeRange.value = nextTimeRange === 'custom' && !customStartTime.value ? '1h' : nextTimeRange as TimeRange
-  } else {
-    timeRange.value = '1h'
-  }
-
-
-  const groupIdRaw = readQueryNumber(QUERY_KEYS.groupId)
-  groupId.value = typeof groupIdRaw === 'number' && groupIdRaw > 0 ? groupIdRaw : null
-
-  const nextMode = readQueryString(QUERY_KEYS.queryMode)
-  if (nextMode && allowedQueryModes.has(nextMode as QueryMode)) {
-    queryMode.value = nextMode as QueryMode
-  } else {
-    const fallback = adminSettingsStore.opsQueryModeDefault || 'auto'
-    queryMode.value = allowedQueryModes.has(fallback as QueryMode) ? (fallback as QueryMode) : 'auto'
-  }
-
-  // Deep links
-  const openRules = readQueryString(QUERY_KEYS.openAlertRules)
-  if (openRules === '1' || openRules === 'true') {
-    showAlertRulesCard.value = true
-  }
-
-  const ruleID = readQueryNumber(QUERY_KEYS.alertRuleId)
-  if (typeof ruleID === 'number' && ruleID > 0) {
-    showAlertRulesCard.value = true
-  }
-
-  const openErr = readQueryString(QUERY_KEYS.openErrorDetails)
-  if (openErr === '1' || openErr === 'true') {
-    const typ = readQueryString(QUERY_KEYS.errorType)
-    errorDetailsType.value = typ === 'upstream' ? 'upstream' : 'request'
-    showErrorDetails.value = true
-  }
-}
-
-const buildQueryFromState = () => {
-  const next: Record<string, any> = { ...route.query }
-
-  Object.values(QUERY_KEYS).forEach((k) => {
-    delete next[k]
   })
-
-  if (timeRange.value !== '1h') next[QUERY_KEYS.timeRange] = timeRange.value
-  if (timeRange.value === 'custom') {
-    if (customPreset.value) next[QUERY_KEYS.preset] = customPreset.value
-    else {
-      next[QUERY_KEYS.from] = customStartTime.value
-      next[QUERY_KEYS.to] = customEndTime.value
-    }
+const { data: system, loading: loadingSystem, failed: failedSystem } = useOpsData(
+  () => ready.value && tab.value === 'system' ? refreshToken.value : null,
+  (_, signal) => opsAPI.getSystemStatus({ signal }))
+const loading = computed(() => !ready.value || loadingData.value || loadingSystem.value)
+const failed = computed(() => failedData.value || failedSystem.value)
+watch([snapshot, system], ([s, live]) => {
+  lastUpdated.value = s || live ? new Date() : null
+})
+const overview = computed(() => snapshot.value?.overview)
+const warning = computed(() => {
+  const o = overview.value
+  const limits = thresholds.value
+  if (!o?.request_count_sla || !limits) return ''
+  if (limits.request_error_rate_percent_max != null && o.error_rate * 100 > limits.request_error_rate_percent_max) {
+    return 'SLA 失败率 ' + (o.error_rate * 100).toFixed(2) + '%，超过设定的 ' + limits.request_error_rate_percent_max + '%'
   }
-  if (typeof groupId.value === 'number' && groupId.value > 0) next[QUERY_KEYS.groupId] = String(groupId.value)
-  if (queryMode.value !== 'auto') next[QUERY_KEYS.queryMode] = queryMode.value
-
-  return next
-}
-
-const syncQueryToRoute = useDebounceFn(async () => {
-  if (isApplyingRouteQuery.value) return
-  const nextQuery = buildQueryFromState()
-
-  const curr = route.query as Record<string, any>
-  const nextKeys = Object.keys(nextQuery)
-  const currKeys = Object.keys(curr)
-  const sameLength = nextKeys.length === currKeys.length
-  const sameValues = sameLength && nextKeys.every((k) => String(curr[k] ?? '') === String(nextQuery[k] ?? ''))
-  if (sameValues) return
-
-  try {
-    isSyncingRouteQuery.value = true
-    await router.replace({ query: nextQuery })
-  } finally {
-    isSyncingRouteQuery.value = false
+  if (limits.sla_percent_min != null && o.sla * 100 < limits.sla_percent_min) {
+    return 'SLA 成功率 ' + (o.sla * 100).toFixed(2) + '%，低于设定的 ' + limits.sla_percent_min + '%'
   }
-}, 250)
-
-const overview = ref<OpsDashboardOverview | null>(null)
-const metricThresholds = ref<OpsMetricThresholds | null>(null)
-
-const throughputTrend = ref<OpsThroughputTrendResponse | null>(null)
-const loadingTrend = ref(false)
-
-const switchTrend = ref<OpsThroughputTrendResponse | null>(null)
-const loadingSwitchTrend = ref(false)
-
-const latencyHistogram = ref<OpsLatencyHistogramResponse | null>(null)
-const loadingLatency = ref(false)
-
-const errorTrend = ref<OpsErrorTrendResponse | null>(null)
-const loadingErrorTrend = ref(false)
-
-const errorDistribution = ref<OpsErrorDistributionResponse | null>(null)
-const loadingErrorDistribution = ref(false)
-
-const selectedErrorId = ref<number | null>(null)
-const showErrorModal = ref(false)
-
-const showErrorDetails = ref(false)
-const errorDetailsType = ref<'request' | 'upstream'>('request')
-
-const showRequestDetails = ref(false)
-const requestDetailsPreset = ref<OpsRequestDetailsPreset>({
-  title: '',
-  kind: 'all',
-  sort: 'created_at_desc'
+  return ''
 })
 
-// 记录单条错误详情来自哪个列表，便于"返回列表"时重新打开对应弹窗并保留状态。
-type DetailReturnTarget = 'errorList' | 'requestList' | null
-const detailReturnTarget = ref<DetailReturnTarget>(null)
-
-// 从详情返回时，列表弹窗应保留上一次的筛选/分页状态而非重置。
-const resumeListState = ref(false)
-
-const showSettingsDialog = ref(false)
-const showAlertRulesCard = ref(false)
-
-applyRouteQueryToState()
-
-// Auto refresh settings
-const showAlertEvents = ref(true)
-const showOpenAITokenStats = ref(false)
-const autoRefreshEnabled = ref(false)
-const autoRefreshIntervalMs = ref(30000) // default 30 seconds
-const autoRefreshCountdown = ref(0)
-
-// Used to trigger child component refreshes in a single shared cadence.
-const dashboardRefreshToken = ref(0)
-
-// Countdown timer (drives auto refresh; updates every second)
-const { pause: pauseCountdown, resume: resumeCountdown } = useIntervalFn(
-  () => {
-    if (!autoRefreshEnabled.value) return
-    if (!opsEnabled.value) return
-    if (loading.value) return
-
-    if (autoRefreshCountdown.value <= 0) {
-      // Fetch immediately when the countdown reaches 0.
-      // fetchData() will reset the countdown to the full interval.
-      fetchData()
-      return
-    }
-
-    autoRefreshCountdown.value -= 1
-  },
-  1000,
-  { immediate: false }
-)
-
-// Load ops dashboard presentation settings from backend.
-async function loadDashboardAdvancedSettings() {
-  try {
-    const settings = await opsAPI.getAdvancedSettings()
-    showAlertEvents.value = settings.display_alert_events
-    showOpenAITokenStats.value = settings.display_openai_token_stats
-    autoRefreshEnabled.value = settings.auto_refresh_enabled
-    autoRefreshIntervalMs.value = settings.auto_refresh_interval_seconds * 1000
-    autoRefreshCountdown.value = settings.auto_refresh_interval_seconds
-  } catch (err) {
-    console.error('[OpsDashboard] Failed to load dashboard advanced settings', err)
-    showAlertEvents.value = true
-    showOpenAITokenStats.value = false
-    autoRefreshEnabled.value = false
-    autoRefreshIntervalMs.value = 30000
-    autoRefreshCountdown.value = 0
-  }
+function openErrors(type: 'request' | 'upstream', status?: number) {
+  errorType.value = type
+  errorStatus.value = status
+  showErrors.value = true
 }
-
-function handleThroughputSelectGroup(nextGroupId: number) {
-  const id = Number.isFinite(nextGroupId) && nextGroupId > 0 ? nextGroupId : null
-  groupId.value = id
-}
-
-function handleOpenRequestDetails(preset?: OpsRequestDetailsPreset) {
-  const basePreset: OpsRequestDetailsPreset = {
-    title: t('admin.ops.requestDetails.title'),
-    kind: 'all',
-    sort: 'created_at_desc'
-  }
-
-  requestDetailsPreset.value = { ...basePreset, ...(preset ?? {}) }
-  if (!requestDetailsPreset.value.title) requestDetailsPreset.value.title = basePreset.title
-  // Ensure only one modal visible at a time.
-  showErrorDetails.value = false
-  showErrorModal.value = false
-  showRequestDetails.value = true
-}
-
-function openErrorDetails(kind: 'request' | 'upstream') {
-  errorDetailsType.value = kind
-  // Ensure only one modal visible at a time.
-  showRequestDetails.value = false
-  showErrorModal.value = false
-  showErrorDetails.value = true
-}
-
-function onTimeRangeChange(v: string | number | boolean | null) {
-  if (typeof v !== 'string') return
-  if (!allowedTimeRanges.has(v as TimeRange)) return
-  timeRange.value = v as TimeRange
-}
-
-function onCustomTimeRangeChange(startTime: string, endTime: string, preset?: string) {
-  customPreset.value = preset ?? null
-  customStartTime.value = startTime
-  customEndTime.value = endTime
-}
-
-async function onSettingsSaved() {
-  await loadDashboardAdvancedSettings()
-  if (detailed.value) void loadThresholds()
-  fetchData()
-}
-
-function onGroupChange(v: string | number | boolean | null) {
-  if (v === null) {
-    groupId.value = null
-    return
-  }
-  if (typeof v === 'number') {
-    groupId.value = v > 0 ? v : null
-    return
-  }
-  if (typeof v === 'string') {
-    const n = Number.parseInt(v, 10)
-    groupId.value = Number.isFinite(n) && n > 0 ? n : null
-  }
-}
-
-function onQueryModeChange(v: string | number | boolean | null) {
-  if (typeof v !== 'string') return
-  if (!allowedQueryModes.has(v as QueryMode)) return
-  queryMode.value = v as QueryMode
-}
-
-function openRecentError(id: number) {
-  errorDetailsType.value = 'request'
-  openError(id)
-}
-
 function openError(id: number) {
-  selectedErrorId.value = id
-  // 记录来源列表，便于详情页"返回列表"。
-  detailReturnTarget.value = showRequestDetails.value ? 'requestList' : showErrorDetails.value ? 'errorList' : null
-  // Ensure only one modal visible at a time.
-  showErrorDetails.value = false
-  showRequestDetails.value = false
-  showErrorModal.value = true
+  if (!showErrors.value) errorType.value = 'request'
+  backTo.value = showErrors.value ? 'errors' : showRequests.value ? 'requests' : null
+  selectedError.value = id
+  showRequests.value = showErrors.value = false
+  showError.value = true
 }
-
-// 从单条错误详情返回其来源列表，重新打开关联弹窗（保留筛选/分页状态）。
-function handleBackToList() {
-  const target = detailReturnTarget.value
-  resumeListState.value = true
-  if (target === 'requestList') {
-    showErrorModal.value = false
-    showErrorDetails.value = false
-    showRequestDetails.value = true
-  } else if (target === 'errorList') {
-    showErrorModal.value = false
-    showRequestDetails.value = false
-    showErrorDetails.value = true
+async function backToList() {
+  resumeState.value = true
+  showError.value = false
+  showErrors.value = backTo.value === 'errors'
+  showRequests.value = backTo.value === 'requests'
+  backTo.value = null
+  await nextTick()
+  resumeState.value = false
+}
+watch([() => query('open_error_details'), () => query('error_type'), () => query('open_alert_rules'), () => query('alert_rule_id')], () => {
+  if (flag('open_error_details')) openErrors(query('error_type') === 'upstream' ? 'upstream' : 'request')
+  if (flag('open_alert_rules') || Number(query('alert_rule_id')) > 0) showRules.value = true
+}, { immediate: true })
+watch([showErrors, showRules], ([errors, rules]) => {
+  if ((!errors && flag('open_error_details')) || (!rules && (flag('open_alert_rules') || query('alert_rule_id')))) {
+    void replace({ tab: tab.value === 'requests' ? undefined : tab.value, open_error_details: undefined,
+      error_type: undefined, open_alert_rules: undefined, alert_rule_id: undefined })
   }
-  detailReturnTarget.value = null
-  // 子组件 watch 在本次 show 变化中消费 resumeState 后复位，保证下次手动打开仍会重置筛选。
-  window.setTimeout(() => {
-    resumeListState.value = false
-  }, 0)
-}
-
-function buildApiParams() {
-  const params: any = {
-    platform: platform.value || undefined,
-    group_id: groupId.value ?? undefined,
-    mode: queryMode.value
-  }
-
-  if (timeRange.value === 'custom') {
-    if (customStartTime.value && customEndTime.value) {
-      params.start_time = customStartTime.value
-      params.end_time = customEndTime.value
-    } else {
-      // Safety fallback: avoid sending time_range=custom (backend may not support it)
-      params.time_range = '1h'
-    }
-  } else {
-    params.time_range = timeRange.value
-  }
-
-  return params
-}
-
-function buildSwitchTrendParams() {
-  const params: any = {
-    platform: platform.value || undefined,
-    group_id: groupId.value ?? undefined,
-    mode: queryMode.value
-  }
-  const endTime = new Date()
-  const startTime = new Date(endTime.getTime() - switchTrendWindowMs)
-  params.start_time = startTime.toISOString()
-  params.end_time = endTime.toISOString()
-  return params
-}
-
-async function refreshOverviewWithCancel(fetchSeq: number, signal: AbortSignal) {
-  if (!opsEnabled.value) return
-  try {
-    const data = await opsAPI.getDashboardOverview(buildApiParams(), { signal })
-    if (fetchSeq !== dashboardFetchSeq) return
-    overview.value = data
-  } catch (err: any) {
-    if (fetchSeq !== dashboardFetchSeq || isCanceledRequest(err)) return
-    overview.value = null
-    appStore.showError(err?.message || t('admin.ops.failedToLoadOverview'))
-  }
-}
-
-async function refreshSwitchTrendWithCancel(fetchSeq: number, signal: AbortSignal) {
-  if (!opsEnabled.value) return
-  loadingSwitchTrend.value = true
-  try {
-    const data = await opsAPI.getThroughputTrend(buildSwitchTrendParams(), { signal })
-    if (fetchSeq !== dashboardFetchSeq) return
-    switchTrend.value = data
-  } catch (err: any) {
-    if (fetchSeq !== dashboardFetchSeq || isCanceledRequest(err)) return
-    switchTrend.value = null
-    appStore.showError(err?.message || t('admin.ops.failedToLoadSwitchTrend'))
-  } finally {
-    if (fetchSeq === dashboardFetchSeq) {
-      loadingSwitchTrend.value = false
-    }
-  }
-}
-
-async function refreshThroughputTrendWithCancel(fetchSeq: number, signal: AbortSignal) {
-  if (!opsEnabled.value) return
-  loadingTrend.value = true
-  try {
-    const data = await opsAPI.getThroughputTrend(buildApiParams(), { signal })
-    if (fetchSeq !== dashboardFetchSeq) return
-    throughputTrend.value = data
-  } catch (err: any) {
-    if (fetchSeq !== dashboardFetchSeq || isCanceledRequest(err)) return
-    throughputTrend.value = null
-    appStore.showError(err?.message || t('admin.ops.failedToLoadThroughputTrend'))
-  } finally {
-    if (fetchSeq === dashboardFetchSeq) {
-      loadingTrend.value = false
-    }
-  }
-}
-
-async function refreshCoreSnapshotWithCancel(fetchSeq: number, signal: AbortSignal) {
-  if (!opsEnabled.value) return
-  loadingTrend.value = true
-  loadingErrorTrend.value = true
-  try {
-    const data = await opsAPI.getDashboardSnapshotV2(buildApiParams(), { signal })
-    if (fetchSeq !== dashboardFetchSeq) return
-    overview.value = data.overview
-    throughputTrend.value = data.throughput_trend
-    errorTrend.value = data.error_trend
-  } catch (err: any) {
-    if (fetchSeq !== dashboardFetchSeq || isCanceledRequest(err)) return
-    // Fallback to legacy split endpoints when snapshot endpoint is unavailable.
-    await Promise.all([
-      refreshOverviewWithCancel(fetchSeq, signal),
-      refreshThroughputTrendWithCancel(fetchSeq, signal),
-      refreshErrorTrendWithCancel(fetchSeq, signal)
-    ])
-  } finally {
-    if (fetchSeq === dashboardFetchSeq) {
-      loadingTrend.value = false
-      loadingErrorTrend.value = false
-    }
-  }
-}
-
-async function refreshLatencyHistogramWithCancel(fetchSeq: number, signal: AbortSignal) {
-  if (!opsEnabled.value) return
-  loadingLatency.value = true
-  try {
-    const data = await opsAPI.getLatencyHistogram(buildApiParams(), { signal })
-    if (fetchSeq !== dashboardFetchSeq) return
-    latencyHistogram.value = data
-  } catch (err: any) {
-    if (fetchSeq !== dashboardFetchSeq || isCanceledRequest(err)) return
-    latencyHistogram.value = null
-    appStore.showError(err?.message || t('admin.ops.failedToLoadLatencyHistogram'))
-  } finally {
-    if (fetchSeq === dashboardFetchSeq) {
-      loadingLatency.value = false
-    }
-  }
-}
-
-async function refreshErrorTrendWithCancel(fetchSeq: number, signal: AbortSignal) {
-  if (!opsEnabled.value) return
-  loadingErrorTrend.value = true
-  try {
-    const data = await opsAPI.getErrorTrend(buildApiParams(), { signal })
-    if (fetchSeq !== dashboardFetchSeq) return
-    errorTrend.value = data
-  } catch (err: any) {
-    if (fetchSeq !== dashboardFetchSeq || isCanceledRequest(err)) return
-    errorTrend.value = null
-    appStore.showError(err?.message || t('admin.ops.failedToLoadErrorTrend'))
-  } finally {
-    if (fetchSeq === dashboardFetchSeq) {
-      loadingErrorTrend.value = false
-    }
-  }
-}
-
-async function refreshErrorDistributionWithCancel(fetchSeq: number, signal: AbortSignal) {
-  if (!opsEnabled.value) return
-  loadingErrorDistribution.value = true
-  try {
-    const data = await opsAPI.getErrorDistribution(buildApiParams(), { signal })
-    if (fetchSeq !== dashboardFetchSeq) return
-    errorDistribution.value = data
-  } catch (err: any) {
-    if (fetchSeq !== dashboardFetchSeq || isCanceledRequest(err)) return
-    errorDistribution.value = null
-    appStore.showError(err?.message || t('admin.ops.failedToLoadErrorDistribution'))
-  } finally {
-    if (fetchSeq === dashboardFetchSeq) {
-      loadingErrorDistribution.value = false
-    }
-  }
-}
-
-async function refreshDeferredPanels(fetchSeq: number, signal: AbortSignal) {
-  if (!opsEnabled.value) return
-  await Promise.all([
-    refreshLatencyHistogramWithCancel(fetchSeq, signal),
-    refreshErrorDistributionWithCancel(fetchSeq, signal)
-  ])
-}
-
-function isOpsDisabledError(err: unknown): boolean {
-  return (
-    !!err &&
-    typeof err === 'object' &&
-    'code' in err &&
-    typeof (err as Record<string, unknown>).code === 'string' &&
-    (err as Record<string, unknown>).code === 'OPS_DISABLED'
-  )
-}
-
-async function fetchData() {
-  if (!opsEnabled.value) return
-
-  if (timeRange.value === 'custom' && customPreset.value) {
-    const { from, to } = rangeBounds(dateRange(customPreset.value))
-    if (from !== customStartTime.value || to !== customEndTime.value) {
-      // The date changed while the dashboard stayed open. The watcher reloads the new range.
-      onCustomTimeRangeChange(from, to, customPreset.value)
-      return
-    }
-  }
-  abortDashboardFetch()
-  dashboardFetchSeq += 1
-  const fetchSeq = dashboardFetchSeq
-  dashboardFetchController = new AbortController()
-
-  loading.value = true
-  errorMessage.value = ''
-  try {
-    await Promise.all([
-      refreshCoreSnapshotWithCancel(fetchSeq, dashboardFetchController.signal),
-      detailed.value && refreshSwitchTrendWithCancel(fetchSeq, dashboardFetchController.signal),
-    ])
-    if (fetchSeq !== dashboardFetchSeq) return
-
-    lastUpdated.value = overview.value ? new Date() : null
-
-    // Trigger child component refreshes using the same cadence as the header.
-    dashboardRefreshToken.value += 1
-
-    // Reset auto refresh countdown after successful fetch
-    if (autoRefreshEnabled.value) {
-      autoRefreshCountdown.value = Math.floor(autoRefreshIntervalMs.value / 1000)
-    }
-
-    // Defer non-core visual panels to reduce initial blocking.
-    if (detailed.value) void refreshDeferredPanels(fetchSeq, dashboardFetchController.signal)
-  } catch (err) {
-    if (!isOpsDisabledError(err)) {
-      console.error('[ops] failed to fetch dashboard data', err)
-      errorMessage.value = t('admin.ops.failedToLoadData')
-    }
-  } finally {
-    if (fetchSeq === dashboardFetchSeq) {
-      loading.value = false
-      hasLoadedOnce.value = true
-    }
-  }
-}
-
-watch(detailed, (enabled) => {
-  // The compact view can immediately reuse the most recent dashboard snapshot.
-  if (!enabled || !opsEnabled.value) return
-  void loadThresholds()
-  if (dashboardFetchController) void fetchData()
 })
-
-watch(
-  () => [timeRange.value, platform.value, groupId.value, queryMode.value, customStartTime.value, customEndTime.value, customPreset.value] as const,
-  () => {
-    if (isApplyingRouteQuery.value) return
-    if (opsEnabled.value) {
-      overview.value = null
-      lastUpdated.value = null
-      fetchData()
-    }
-    syncQueryToRoute()
-  }
-)
-
-watch(
-  () => route.query,
-  () => {
-    if (isSyncingRouteQuery.value) return
-
-    const prevTimeRange = timeRange.value
-    const prevPlatform = platform.value
-    const prevGroupId = groupId.value
-
-    isApplyingRouteQuery.value = true
-    applyRouteQueryToState()
-    isApplyingRouteQuery.value = false
-
-    const changed =
-      prevTimeRange !== timeRange.value || prevPlatform !== platform.value || prevGroupId !== groupId.value
-    if (changed) {
-      if (opsEnabled.value) {
-        fetchData()
-      }
-    }
-  }
-)
-
+function inspect(value: RequestView) {
+  view.value = value
+  if (tab.value !== 'requests') selectTab('requests')
+  expanded.value = false
+}
+useEventListener('keydown', event => {
+  if (fullscreen.value && event.key === 'Escape' && !modalOpen.value) void replace({ fullscreen: undefined })
+})
+async function loadSettings() {
+  const [advanced, limits] = await Promise.allSettled([opsAPI.getAdvancedSettings(), opsAPI.getMetricThresholds()])
+  if (advanced.status === 'fulfilled') settings.value = advanced.value
+  if (limits.status === 'fulfilled') thresholds.value = limits.value
+  countdown.value = settings.value?.auto_refresh_interval_seconds || 30
+}
+async function onSaved() {
+  await loadSettings()
+  refresh()
+}
+useIntervalFn(() => {
+  if (!settings.value?.auto_refresh_enabled || loading.value || modalOpen.value || document.hidden) return
+  if (--countdown.value <= 0) refresh(false)
+}, 1000)
 onMounted(async () => {
-  // Fullscreen mode: listen for ESC key
-  window.addEventListener('keydown', handleKeydown)
-
-  await adminSettingsStore.fetch()
-  if (!adminSettingsStore.opsMonitoringEnabled) {
+  await admin.fetch()
+  if (!admin.opsMonitoringEnabled) {
     await router.replace('/admin/settings')
     return
   }
-
-  if (detailed.value) void loadThresholds()
-
-  // Load auto refresh settings
-  await loadDashboardAdvancedSettings()
-
-  if (opsEnabled.value) {
-    await fetchData()
-  }
-
-  // Start auto refresh if enabled
-  if (autoRefreshEnabled.value) {
-    resumeCountdown()
-  }
-})
-
-async function loadThresholds() {
-  try {
-    const thresholds = await opsAPI.getMetricThresholds()
-    metricThresholds.value = thresholds || null
-  } catch (err) {
-    console.warn('[OpsDashboard] Failed to load thresholds', err)
-    metricThresholds.value = null
-  }
-}
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', handleKeydown)
-  abortDashboardFetch()
-  pauseCountdown()
-})
-
-// Watch auto refresh settings changes
-watch(autoRefreshEnabled, (enabled) => {
-  if (enabled) {
-    autoRefreshCountdown.value = Math.floor(autoRefreshIntervalMs.value / 1000)
-    resumeCountdown()
-  } else {
-    pauseCountdown()
-    autoRefreshCountdown.value = 0
-  }
-})
-
-// Reload auto refresh settings after settings dialog is closed
-watch(showSettingsDialog, async (show) => {
-  if (!show) {
-    await loadDashboardAdvancedSettings()
-  }
+  ready.value = true
+  void loadSettings()
 })
 </script>
+
+<template>
+  <component :is="fullscreen ? 'div' : AppLayout" :class="{ 'min-h-screen bg-gray-50 p-5 dark:bg-dark-950': fullscreen }">
+    <div class="min-w-0 space-y-4 pb-6 text-gray-900 dark:text-gray-100">
+      <OpsDashboardHeader :tab="tab" :time-range="period.timeRange" :custom-preset="period.customPreset"
+        :custom-start-time="bounds.start_time" :custom-end-time="bounds.end_time"
+        :loading="loading" :last-updated="lastUpdated" :countdown="settings?.auto_refresh_enabled ? countdown : 0"
+        :fullscreen="fullscreen" @update:tab="selectTab" @update:time-range="setPeriod"
+        @update:custom-time-range="(from, to, preset) => setPeriod('custom', from, to, preset)"
+        @refresh="refresh()" @open-settings="showSettings = true" @toggle-fullscreen="replace({ fullscreen: fullscreen ? undefined : '1' })" />
+      <button v-if="group && tab !== 'system'" type="button" class="btn btn-secondary text-xs" @click="replace({ group_id: undefined })">分组 #{{ group }} ×</button>
+      <p v-if="invalid" class="card p-5 text-sm">这一时段尚未开始，请选择过去的时间。</p>
+      <p v-else-if="failed" role="alert" class="card p-5 text-sm text-rose-600">
+        {{ tab === 'system' ? '系统状态' : '运维数据' }}加载失败。<button type="button" class="underline" @click="refresh()">重试</button>
+      </p>
+      <div v-else-if="loading && !snapshot && !system" class="card h-32 animate-pulse" role="status" aria-label="正在加载运维数据" />
+      <template v-if="!invalid && snapshot && tab === 'requests'">
+        <OpsPersonalOverview :overview="snapshot.overview" :traffic="snapshot.throughput_trend" :errors="snapshot.error_trend"
+          :thresholds="thresholds" :active="view.sort ?? view.kind" @open-request-details="inspect" />
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <button type="button" class="text-gray-600 hover:text-primary-600 dark:text-gray-300" :aria-expanded="expanded"
+            data-testid="ops-advanced" @click="expanded = !expanded">
+            {{ expanded ? '⌃ 收起' : '⌄ 展开' }}分位数、吞吐量与错误分布
+          </button>
+          <button v-if="warning" type="button" class="text-rose-600 hover:underline dark:text-rose-400" @click="openErrors('request')">{{ warning }} · 查看错误 ›</button>
+        </div>
+        <OpsDiagnosticDetails v-if="expanded" :scope="snapshot.scope" :snapshot="snapshot" :time-range="period.timeRange"
+          :show-tokens="!!settings?.display_openai_token_stats" :thresholds="thresholds" :refresh-token="refreshToken"
+          @errors="openErrors" @requests="showRequests = true" @group="replace({ group_id: String($event) })" />
+        <OpsDiagnosticRequests :key="JSON.stringify(period)" v-model:view="view" :scope="snapshot.scope" :p95="snapshot.overview.duration?.p95_ms"
+          @error="openError" @errors="openErrors('request')" />
+      </template>
+      <OpsAccountDiagnostics v-if="!invalid && tab === 'accounts' && snapshot" :scope="snapshot.scope" :snapshot="snapshot"
+        :refresh-token="refreshToken" :time-range="period.timeRange" :realtime="admin.opsRealtimeMonitoringEnabled"
+        :upstream-limit="thresholds?.upstream_error_rate_percent_max" @inspect="inspect" @upstream="openErrors('upstream', $event)" />
+      <template v-if="ready && !invalid && tab === 'system'">
+        <OpsSystemStatus v-if="system" :status="system" />
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-4 text-sm">
+            <button v-for="part in [{ label: '告警事件', logs: false }, { label: '系统日志', logs: true }]" :key="part.label"
+              type="button" class="border-b-2 border-transparent py-1.5 text-gray-500 aria-pressed:border-primary-500 aria-pressed:font-semibold aria-pressed:text-primary-600 dark:aria-pressed:text-primary-400"
+              :aria-pressed="showLogs === part.logs" @click="showLogs = part.logs">{{ part.label }}</button>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" @click="showRules = true">告警规则</button>
+        </div>
+        <OpsSystemLogTable v-if="showLogs" :bounds="bounds" :refresh-token="refreshToken" />
+        <OpsAlertEventsCard v-else-if="settings?.display_alert_events !== false" :bounds="bounds" />
+        <p v-else class="card p-6 text-center text-sm text-gray-500">
+          告警事件已隐藏。<button type="button" class="text-primary-600" @click="showSettings = true">前往运维设置</button>
+        </p>
+      </template>
+    </div>
+    <OpsSettingsDialog v-if="showSettings" :show="showSettings" @close="showSettings = false" @saved="onSaved" />
+    <BaseDialog v-if="showRules" :show="showRules" title="告警规则" width="extra-wide" @close="showRules = false">
+      <OpsAlertRulesCard />
+    </BaseDialog>
+    <template v-if="ready && !invalid">
+      <OpsErrorDetailsModal v-if="showErrors || backTo === 'errors'" v-model:show="showErrors"
+        time-range="custom" :custom-start-time="bounds.start_time" :custom-end-time="bounds.end_time"
+        :platform="scope.platform" :group-id="group" :error-type="errorType" :initial-status="errorStatus"
+        :initial-view="errorType === 'request' ? 'all' : 'errors'" :resume-state="resumeState" @open-error-detail="openError" />
+      <OpsRequestDetailsModal v-if="showRequests || backTo === 'requests'" v-model="showRequests"
+        time-range="custom" :custom-start-time="bounds.start_time" :custom-end-time="bounds.end_time"
+        :platform="scope.platform" :group-id="group" :resume-state="resumeState" :preset="{ title: '请求明细', kind: 'all' }" @open-error-detail="openError" />
+      <OpsErrorDetailModal v-if="showError" v-model:show="showError" :error-id="selectedError"
+        :error-type="errorType" :back-to-list="backTo !== null" @back="backToList" />
+    </template>
+  </component>
+</template>

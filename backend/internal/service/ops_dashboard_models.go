@@ -15,6 +15,7 @@ type OpsDashboardFilter struct {
 }
 
 type OpsRateSummary struct {
+	Partial bool    `json:"partial,omitempty"`
 	Current float64 `json:"current"`
 	Peak    float64 `json:"peak"`
 	Avg     float64 `json:"avg"`

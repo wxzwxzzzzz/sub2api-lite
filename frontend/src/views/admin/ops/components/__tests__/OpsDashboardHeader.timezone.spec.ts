@@ -18,7 +18,7 @@ async function openCustomRange(now: Date) {
   vi.useFakeTimers()
   vi.setSystemTime(now)
   const wrapper = mount(OpsDashboardHeader, {
-    props: { platform: '', groupId: null, timeRange: '1h', queryMode: 'auto', loading: false, lastUpdated: null },
+    props: { tab: 'requests', timeRange: '1h', loading: false, lastUpdated: null },
     global: { stubs: {
       Select: true, HelpTooltip: true, Icon: true,
       BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /></div>' }

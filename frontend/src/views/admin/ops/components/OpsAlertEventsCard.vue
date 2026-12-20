@@ -8,10 +8,11 @@ import { useAppStore } from '@/stores/app'
 import Select from '@/components/common/Select.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
-import { opsAPI, type AlertEventsQuery } from '@/api/admin/ops'
+import { opsAPI, type AlertEventsQuery, type OpsBounds } from '@/api/admin/ops'
 import type { AlertEvent } from '../types'
 import { formatDateTime } from '../utils/opsFormatters'
 
+const props = defineProps<{ bounds?: OpsBounds }>()
 const { t } = useI18n()
 const appStore = useAppStore()
 
@@ -48,7 +49,7 @@ const timeRange = ref(dateRange('last24Hours'))
 
 const severity = ref<string>('')
 const severityOptions = computed(() => [
-  { value: '', label: t('common.all') },
+  { value: '', label: '全部级别' },
   { value: 'P0', label: 'P0' },
   { value: 'P1', label: 'P1' },
   { value: 'P2', label: 'P2' },
@@ -57,7 +58,7 @@ const severityOptions = computed(() => [
 
 const status = ref<string>('')
 const statusOptions = computed(() => [
-  { value: '', label: t('common.all') },
+  { value: '', label: '全部状态' },
   { value: 'firing', label: t('admin.ops.alertEvents.status.firing') },
   { value: 'resolved', label: t('admin.ops.alertEvents.status.resolved') },
   { value: 'manual_resolved', label: t('admin.ops.alertEvents.status.manualResolved') }
@@ -65,7 +66,7 @@ const statusOptions = computed(() => [
 
 const emailSent = ref<string>('')
 const emailSentOptions = computed(() => [
-  { value: '', label: t('common.all') },
+  { value: '', label: '邮件通知' },
   { value: 'true', label: t('admin.ops.alertEvents.table.emailSent') },
   { value: 'false', label: t('admin.ops.alertEvents.table.emailIgnored') }
 ])
@@ -73,7 +74,7 @@ const emailSentOptions = computed(() => [
 function buildQuery(overrides: Partial<AlertEventsQuery> = {}): AlertEventsQuery {
   const q: AlertEventsQuery = {
     limit: PAGE_SIZE,
-    ...opsTimeParams(timeRange.value)
+    ...(props.bounds ?? opsTimeParams(timeRange.value))
   }
   if (severity.value) q.severity = severity.value
   if (status.value) q.status = status.value
@@ -317,7 +318,7 @@ onMounted(() => {
   loadFirstPage()
 })
 
-watch([timeRange, severity, status, emailSent], () => {
+watch([timeRange, () => props.bounds, severity, status, emailSent], () => {
   events.value = []
   hasMore.value = true
   loadFirstPage()
@@ -357,7 +358,7 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
 </script>
 
 <template>
-  <div class="rounded-3xl bg-white p-6 shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-800 dark:ring-dark-700">
+  <div class="card p-4">
     <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
       <div>
         <h3 class="text-sm font-bold text-gray-900 dark:text-white">{{ t('admin.ops.alertEvents.title') }}</h3>
@@ -365,11 +366,11 @@ const empty = computed(() => events.value.length === 0 && !loading.value)
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <DateRangePicker v-bind="timeRange" :quick="shortPresets" :max-days="31" @change="timeRange = $event" />
-        <Select :model-value="severity" :options="severityOptions" class="w-[88px]" @change="severity = String($event || '')" />
-        <Select :model-value="status" :options="statusOptions" class="w-[110px]" @change="status = String($event || '')" />
-        <Select :model-value="emailSent" :options="emailSentOptions" class="w-[110px]" @change="emailSent = String($event || '')" />
-        <button
+        <DateRangePicker v-if="!bounds" v-bind="timeRange" :quick="shortPresets" :max-days="31" @change="timeRange = $event" />
+        <Select :model-value="severity" :options="severityOptions" aria-label="告警级别" class="w-32" @change="severity = String($event || '')" />
+        <Select :model-value="status" :options="statusOptions" aria-label="告警状态" class="w-32" @change="status = String($event || '')" />
+        <Select :model-value="emailSent" :options="emailSentOptions" aria-label="邮件通知" class="w-32" @change="emailSent = String($event || '')" />
+        <button v-if="!bounds"
           class="flex items-center gap-1.5 rounded-lg bg-gray-100 px-3 py-1.5 text-xs font-bold text-gray-700 transition-colors hover:bg-gray-200 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-dark-700 dark:text-gray-300 dark:hover:bg-dark-600"
           :disabled="loading"
           @click="loadFirstPage"

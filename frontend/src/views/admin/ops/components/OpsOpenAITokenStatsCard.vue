@@ -6,13 +6,15 @@ import { useMediaQuery } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'
 import Select from '@/components/common/Select.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
-import { opsAPI, type OpsOpenAITokenStatsResponse } from '@/api/admin/ops'
+import { opsAPI, type OpsBounds, type OpsOpenAITokenStatsResponse } from '@/api/admin/ops'
+import { formatOpsDuration } from '../utils/opsFormatters'
 import { formatNumber } from '@/utils/format'
 
 interface Props {
   platformFilter?: string
   groupIdFilter?: number | null
   refreshToken: number
+  bounds?: OpsBounds
 }
 
 type ViewMode = 'topn' | 'pagination'
@@ -76,7 +78,7 @@ function formatInt(v?: number | null): string {
 
 function buildParams() {
   const params: Record<string, any> = {
-    ...opsTimeParams(timeRange.value),
+    ...(props.bounds ?? opsTimeParams(timeRange.value)),
     platform: props.platformFilter || undefined,
     group_id: typeof props.groupIdFilter === 'number' && props.groupIdFilter > 0 ? props.groupIdFilter : undefined
   }
@@ -90,28 +92,33 @@ function buildParams() {
   return params
 }
 
+let requestId = 0
 async function loadData() {
+  const id = ++requestId
   loading.value = true
   errorMessage.value = ''
   try {
-    response.value = await opsAPI.getOpenAITokenStats(buildParams())
+    const result = await opsAPI.getOpenAITokenStats(buildParams())
+    if (id !== requestId) return
+    response.value = result
     // 防御：若 total 变化导致当前页超出最大页，则回退到末页并重新拉取一次。
     if (viewMode.value === 'pagination' && page.value > totalPages.value) {
       page.value = totalPages.value
-      response.value = await opsAPI.getOpenAITokenStats(buildParams())
+      // The page watcher will load the corrected page.
     }
   } catch (err: any) {
+    if (id !== requestId) return
     console.error('[OpsOpenAITokenStatsCard] Failed to load data', err)
     response.value = null
     errorMessage.value = err?.message || t('admin.ops.openaiTokenStats.failedToLoad')
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
 
 watch(
   () => ({
-    timeRange: timeRange.value,
+    timeRange: props.bounds ?? timeRange.value,
     viewMode: viewMode.value,
     topN: topN.value,
     page: page.value,
@@ -158,7 +165,7 @@ function onNextPage() {
         {{ t('admin.ops.openaiTokenStats.title') }}
       </h3>
       <div class="flex flex-wrap items-center gap-2">
-        <DateRangePicker v-bind="timeRange" :quick="[...shortPresets, '15days']" :max-days="31" @change="timeRange = $event" />
+        <DateRangePicker v-if="!bounds" v-bind="timeRange" :quick="[...shortPresets, '15days']" :max-days="31" @change="timeRange = $event" />
         <div class="w-36">
           <Select v-model="viewMode" :options="viewModeOptions" />
         </div>
@@ -221,7 +228,7 @@ function onNextPage() {
                 </div>
                 <div class="flex items-baseline justify-between gap-2">
                   <span class="text-gray-500 dark:text-gray-400">{{ t('admin.ops.openaiTokenStats.table.avgFirstTokenMs') }}</span>
-                  <span class="text-gray-700 dark:text-gray-200">{{ formatRate(row.avg_first_token_ms) }}</span>
+                  <span class="text-gray-700 dark:text-gray-200">{{ formatOpsDuration(row.avg_first_token_ms) }}</span>
                 </div>
                 <div class="flex items-baseline justify-between gap-2">
                   <span class="text-gray-500 dark:text-gray-400">{{ t('admin.ops.openaiTokenStats.table.totalOutputTokens') }}</span>
@@ -229,7 +236,7 @@ function onNextPage() {
                 </div>
                 <div class="flex items-baseline justify-between gap-2">
                   <span class="text-gray-500 dark:text-gray-400">{{ t('admin.ops.openaiTokenStats.table.avgDurationMs') }}</span>
-                  <span class="text-gray-700 dark:text-gray-200">{{ formatInt(row.avg_duration_ms) }}</span>
+                  <span class="text-gray-700 dark:text-gray-200">{{ formatOpsDuration(row.avg_duration_ms) }}</span>
                 </div>
                 <div class="flex items-baseline justify-between gap-2">
                   <span class="text-gray-500 dark:text-gray-400">{{ t('admin.ops.openaiTokenStats.table.requestsWithFirstToken') }}</span>
@@ -259,9 +266,9 @@ function onNextPage() {
                 <td class="px-2 py-2 font-medium">{{ row.model }}</td>
                 <td class="px-2 py-2">{{ formatInt(row.request_count) }}</td>
                 <td class="px-2 py-2">{{ formatRate(row.avg_tokens_per_sec) }}</td>
-                <td class="px-2 py-2">{{ formatRate(row.avg_first_token_ms) }}</td>
+                <td class="px-2 py-2">{{ formatOpsDuration(row.avg_first_token_ms) }}</td>
                 <td class="px-2 py-2">{{ formatInt(row.total_output_tokens) }}</td>
-                <td class="px-2 py-2">{{ formatInt(row.avg_duration_ms) }}</td>
+                <td class="px-2 py-2">{{ formatOpsDuration(row.avg_duration_ms) }}</td>
                 <td class="px-2 py-2">{{ formatInt(row.requests_with_first_token) }}</td>
               </tr>
             </tbody>

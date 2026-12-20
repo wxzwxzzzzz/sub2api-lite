@@ -41,6 +41,17 @@ describe('商家表现', () => {
     expect(w.find('details').exists()).toBe(false)
   })
 
+  it('只有降智时保留曾降智数量，死号率显示 0%', async () => {
+    vi.spyOn(accountAudio, 'overview').mockResolvedValue({})
+    const data = { ...books, source_history: { 9: { degraded_at: '2025-01-03' } } }
+    const w = mount(MerchantQuality, { props: { books: data, search: '' }, global: { stubs: { RouterLink: true } } })
+    await flushPromises()
+    expect(w.get('div.merchant-line [title]').attributes('title')).toContain('仅降智不计入')
+    expect(w.findAll('summary.merchant-line > span').slice(4, 8).map(c => c.text())).toEqual(['1', '-', '-', '0%'])
+    expect(w.get('summary [title*="去重"]').attributes('title')).toContain('去重后 0 个 / 共购入 1 个')
+    w.unmount()
+  })
+
   it('没有购号总数时无法计算死号率，与已购账号零死号区分', async () => {
     vi.spyOn(accountAudio, 'overview').mockResolvedValue({})
     const empty = { ...books, orders: [{ ...books.orders[0], quantity: 0 }], stock: [] }

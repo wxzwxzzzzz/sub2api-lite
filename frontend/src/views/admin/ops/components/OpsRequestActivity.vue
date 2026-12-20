@@ -1,5 +1,5 @@
 <template>
-  <div class="relative h-56 min-w-0">
+  <div class="relative h-44 min-w-0">
     <Bar :data="data" :options="options" :aria-label="t('admin.ops.personal.activity')" />
   </div>
 </template>

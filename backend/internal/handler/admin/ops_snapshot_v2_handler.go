@@ -67,8 +67,8 @@ func (h *OpsHandler) GetDashboardSnapshotV2(c *gin.Context) {
 	bucketSeconds := pickThroughputBucketSeconds(endTime.Sub(startTime))
 
 	keyRaw, _ := json.Marshal(opsDashboardSnapshotV2CacheKey{
-		StartTime:    startTime.UTC().Format(time.RFC3339),
-		EndTime:      endTime.UTC().Format(time.RFC3339),
+		StartTime:    startTime.UTC().Format(time.RFC3339Nano),
+		EndTime:      endTime.UTC().Format(time.RFC3339Nano),
 		Platform:     filter.Platform,
 		GroupID:      filter.GroupID,
 		QueryMode:    filter.QueryMode,
@@ -76,7 +76,7 @@ func (h *OpsHandler) GetDashboardSnapshotV2(c *gin.Context) {
 	})
 	cacheKey := string(keyRaw)
 
-	if cached, ok := opsDashboardSnapshotV2Cache.Get(cacheKey); ok {
+	if cached, ok := opsDashboardSnapshotV2Cache.Get(cacheKey); ok && c.Query("refresh") != "1" {
 		if cached.ETag != "" {
 			c.Header("ETag", cached.ETag)
 			c.Header("Vary", "If-None-Match")
@@ -129,7 +129,7 @@ func (h *OpsHandler) GetDashboardSnapshotV2(c *gin.Context) {
 	}
 
 	resp := &opsDashboardSnapshotV2Response{
-		GeneratedAt:     time.Now().UTC().Format(time.RFC3339),
+		GeneratedAt:     time.Now().UTC().Format(time.RFC3339Nano),
 		Overview:        overview,
 		ThroughputTrend: trend,
 		ErrorTrend:      errTrend,

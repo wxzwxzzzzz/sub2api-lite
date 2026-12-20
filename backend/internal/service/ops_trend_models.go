@@ -3,12 +3,15 @@ package service
 import "time"
 
 type OpsThroughputTrendPoint struct {
-	BucketStart   time.Time `json:"bucket_start"`
-	RequestCount  int64     `json:"request_count"`
-	TokenConsumed int64     `json:"token_consumed"`
-	SwitchCount   int64     `json:"switch_count"`
-	QPS           float64   `json:"qps"`
-	TPS           float64   `json:"tps"`
+	BucketStart     time.Time `json:"bucket_start"`
+	RequestCount    int64     `json:"request_count"`
+	TokenConsumed   int64     `json:"token_consumed"`
+	SwitchCount     int64     `json:"switch_count"`
+	AvgDurationMs   *float64  `json:"avg_duration_ms"`
+	AvgFirstTokenMs *float64  `json:"avg_first_token_ms"`
+	AvgOutputTPS    *float64  `json:"avg_output_tps"`
+	QPS             float64   `json:"qps"`
+	TPS             float64   `json:"tps"`
 }
 
 type OpsThroughputPlatformBreakdownItem struct {
@@ -63,4 +66,15 @@ type OpsErrorDistributionItem struct {
 type OpsErrorDistributionResponse struct {
 	Total int64                       `json:"total"`
 	Items []*OpsErrorDistributionItem `json:"items"`
+}
+
+type OpsAccountPerformance struct {
+	AccountID         int64    `json:"account_id"`
+	Name              string   `json:"name"`
+	Requests          int64    `json:"requests"`
+	Failures          int64    `json:"failures"`
+	DurationSamples   int64    `json:"duration_samples"`
+	FirstTokenSamples int64    `json:"first_token_samples"`
+	AvgFirstTokenMs   *float64 `json:"avg_first_token_ms"`
+	AvgDurationMs     *float64 `json:"avg_duration_ms"`
 }

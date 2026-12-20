@@ -42,8 +42,34 @@ func (s *OpsService) GetDashboardOverview(ctx context.Context, filter *OpsDashbo
 		return nil, err
 	}
 
+	status := s.latestSystemStatus(ctx)
+	overview.SystemMetrics = status.SystemMetrics
+	overview.JobHeartbeats = status.JobHeartbeats
+	overview.HealthScore = computeDashboardHealthScore(time.Now().UTC(), overview)
+
+	return overview, nil
+}
+
+type OpsSystemStatus struct {
+	SystemMetrics *OpsSystemMetricsSnapshot `json:"system_metrics"`
+	JobHeartbeats []*OpsJobHeartbeat        `json:"job_heartbeats"`
+}
+
+// Live status doesn't require scanning request history or aggregating latency.
+func (s *OpsService) GetSystemStatus(ctx context.Context) (*OpsSystemStatus, error) {
+	if err := s.RequireMonitoringEnabled(ctx); err != nil {
+		return nil, err
+	}
+	if s.opsRepo == nil {
+		return nil, infraerrors.ServiceUnavailable("OPS_REPO_UNAVAILABLE", "Ops repository not available")
+	}
+	return s.latestSystemStatus(ctx), nil
+}
+
+func (s *OpsService) latestSystemStatus(ctx context.Context) *OpsSystemStatus {
+	status := &OpsSystemStatus{}
 	// Best-effort system health + jobs; dashboard metrics should still render if these are missing.
-	if metrics, err := s.opsRepo.GetLatestSystemMetrics(ctx, 1); err == nil {
+	if metrics, err := s.opsRepo.GetLatestSystemMetrics(ctx, 1); err == nil && metrics != nil {
 		// Attach config-derived limits so the UI can show "current / max" for connection pools.
 		// These are best-effort and should never block the dashboard rendering.
 		if s != nil && s.cfg != nil {
@@ -54,20 +80,18 @@ func (s *OpsService) GetDashboardOverview(ctx context.Context, filter *OpsDashbo
 				metrics.RedisPoolSize = intPtr(s.cfg.Redis.PoolSize)
 			}
 		}
-		overview.SystemMetrics = metrics
+		status.SystemMetrics = metrics
 	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		log.Printf("[Ops] GetLatestSystemMetrics failed: %v", err)
 	}
 
 	if heartbeats, err := s.opsRepo.ListJobHeartbeats(ctx); err == nil {
-		overview.JobHeartbeats = heartbeats
+		status.JobHeartbeats = heartbeats
 	} else {
 		log.Printf("[Ops] ListJobHeartbeats failed: %v", err)
 	}
 
-	overview.HealthScore = computeDashboardHealthScore(time.Now().UTC(), overview)
-
-	return overview, nil
+	return status
 }
 
 func (s *OpsService) resolveOpsQueryMode(ctx context.Context, requested OpsQueryMode) OpsQueryMode {

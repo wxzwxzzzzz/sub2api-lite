@@ -3,7 +3,7 @@
     <div class="merchant-line border-b text-xs text-gray-500 dark:border-dark-700 dark:text-gray-400">
       <span>商家</span><span>订单</span><span>账号</span><span>购号实付</span>
       <span>当前可用</span><span>曾降智</span><span>需二验</span><span>已封禁</span>
-      <span title="曾降智、需二验或已封禁的账号去重后，除以购号总数">死号率</span><span></span>
+      <span title="需二验或已封禁的账号去重后，除以购号总数。仅降智不计入。">死号率</span><span></span>
     </div>
     <details v-for="r in rows" :key="r.key" class="group border-b last:border-0 dark:border-dark-700">
       <summary class="merchant-line cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-700"
@@ -23,7 +23,7 @@
         <Metric :value="r.paid" :currency="r.currency" />
         <Metric :value="r.available || '-'" :title="r.available === '—' ? '暂时无法读取' : undefined" />
         <span v-for="key in riskCounts" :key="key" :class="{ 'risk-value font-bold': r[key] }">{{ r[key] || '-' }}</span>
-        <span :class="{ 'risk-value font-bold': r.deadRate }" :title="r.accountUnits ? `去重后 ${r.dead} 个 / 共购入 ${r.accountUnits} 个` : '暂无购号记录'">
+        <span :class="{ 'risk-value font-bold': r.deadRate }" :title="r.accountUnits ? `需二验或已封禁，去重后 ${r.dead} 个 / 共购入 ${r.accountUnits} 个` : '暂无购号记录'">
           {{ r.accountUnits ? formatRate(r.deadRate) : '-' }}
         </span>
         <span class="text-center text-gray-400 transition-transform group-open:rotate-90">›</span>

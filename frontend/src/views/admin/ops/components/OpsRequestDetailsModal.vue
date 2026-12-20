@@ -7,7 +7,7 @@ import Pagination from '@/components/common/Pagination.vue'
 import { useClipboard } from '@/composables/useClipboard'
 import { useAppStore } from '@/stores'
 import { opsAPI, type OpsRequestDetailsParams, type OpsRequestDetail } from '@/api/admin/ops'
-import { parseTimeRangeMinutes, formatDateTime } from '../utils/opsFormatters'
+import { parseTimeRangeMinutes, formatDateTime, formatOpsDuration } from '../utils/opsFormatters'
 import { getAccountNameMap } from '../utils/accountNameMap'
 
 export interface OpsRequestDetailsPreset {
@@ -56,7 +56,7 @@ const latencyLabel = computed(() => t(showTTFT.value ? 'admin.ops.ttftLabel' : '
 
 function formatLatency(row: OpsRequestDetail): string {
   const value = showTTFT.value ? row.first_token_ms : row.duration_ms
-  return typeof value === 'number' ? `${value} ms` : '-'
+  return typeof value === 'number' ? formatOpsDuration(value) : '-'
 }
 
 const customRange = computed(() =>
@@ -165,9 +165,10 @@ const kindBadgeClass = (kind: string) => {
   return 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300'
 }
 
-// 明细行只带 account_id；账号名来自 lite 账号列表映射，缺项时强制刷新一次缓存（新建账号场景）。
+// 旧记录缺少账号名称时才查本地账号缓存。
 async function refreshAccountNames() {
   const ids = items.value
+    .filter(row => !row.account_name)
     .map(row => row.account_id)
     .filter((id): id is number => typeof id === 'number' && id > 0)
   if (ids.length === 0) return
@@ -181,6 +182,7 @@ async function refreshAccountNames() {
 }
 
 function accountLabel(row: OpsRequestDetail): string {
+  if (row.account_name) return row.account_name
   const id = row.account_id
   if (typeof id !== 'number' || id <= 0) return '-'
   return accountNameById.value.get(id) || `#${id}`

@@ -51,7 +51,19 @@ describe('商家七日表现', () => {
     b.jobs = [{ unit_id: 3, status: 'failed', reason: 'email_verification_required' }] as Books['jobs']
     expect(counts()).toMatchObject({ verification: 1, dead: 2, deadRate: 0.2 })
     b.source_history![2] = { degraded_at: day(6) }
-    expect(counts()).toMatchObject({ degraded: 2, verification: 1, banned: 1, dead: 3, deadRate: 0.3 })
+    expect(counts()).toMatchObject({ degraded: 2, verification: 1, banned: 1, dead: 2, deadRate: 0.2 })
+  })
+  it('单独降智不算死号，降智后需二验或封禁才计入，同一账号只计一次', () => {
+    const { b, order } = sample()
+    order.quantity = 10
+    b.source_history = { 2: { degraded_at: day(3) } }
+    const counts = () => merchantQuality(b, '', undefined, now)[0]
+    expect(counts()).toMatchObject({ degraded: 1, dead: 0, deadRate: 0 })
+    b.jobs = [{ unit_id: 2, status: 'failed', reason: 'email_verification_required' }] as Books['jobs']
+    expect(counts()).toMatchObject({ degraded: 1, verification: 1, dead: 1, deadRate: 0.1 })
+    b.stock.push({ ...b.stock[1], id: 4, ordinal: 4 })
+    b.source_history[4] = { upstream_at: day(4) }
+    expect(counts()).toMatchObject({ degraded: 1, verification: 1, banned: 1, dead: 1, deadRate: 0.1 })
   })
   it('首次登录封禁和需二验分别统计，普通超时不计入，验证通过后退出分类', () => {
     const { b } = sample()

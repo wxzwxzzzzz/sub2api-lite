@@ -195,9 +195,9 @@ export default {
           model: 'Model',
           requestCount: 'Requests',
           avgTokensPerSec: 'Avg Tokens/sec',
-          avgFirstTokenMs: 'Avg First Token Latency (ms)',
+          avgFirstTokenMs: 'Avg First Token Latency',
           totalOutputTokens: 'Total Output Tokens',
-          avgDurationMs: 'Avg Duration (ms)',
+          avgDurationMs: 'Avg Duration',
           requestsWithFirstToken: 'Requests With First Token'
         }
       },

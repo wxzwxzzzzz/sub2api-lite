@@ -47,17 +47,12 @@ const chartData = computed(() => {
     labels: props.points.map((p) => formatHistoryLabel(p.bucket_start, props.timeRange)),
     datasets: [
       {
-        label: t('admin.ops.switchRate'),
-        data: props.points.map((p) => {
-          const requests = p.request_count ?? 0
-          const switches = p.switch_count ?? 0
-          if (requests <= 0) return 0
-          return switches / requests
-        }),
+        label: '切换次数',
+        data: props.points.map(p => p.switch_count ?? 0),
         borderColor: colors.value.teal,
         backgroundColor: colors.value.tealAlpha,
         fill: true,
-        tension: 0.35,
+        tension: 0,
         pointRadius: 0,
         pointHitRadius: 10
       }
@@ -94,7 +89,7 @@ const options = computed(() => {
         callbacks: {
           label: (context: any) => {
             const value = typeof context?.parsed?.y === 'number' ? context.parsed.y : 0
-            return `${t('admin.ops.switchRate')}: ${value.toFixed(3)}`
+            return `切换 ${value} 次`
           }
         }
       }
@@ -114,12 +109,13 @@ const options = computed(() => {
       y: {
         type: 'linear' as const,
         display: true,
+        beginAtZero: true,
         position: 'left' as const,
         grid: { color: c.grid, borderDash: [4, 4] },
         ticks: {
           color: c.text,
           font: { size: 10 },
-          callback: (value: any) => Number(value).toFixed(3)
+          precision: 0
         }
       }
     }
@@ -128,14 +124,14 @@ const options = computed(() => {
 </script>
 
 <template>
-  <div class="flex h-full flex-col rounded-3xl bg-white p-6 shadow-sm ring-1 ring-gray-900/5 dark:bg-dark-800 dark:ring-dark-700">
+  <div class="card flex h-full min-w-0 flex-col p-4">
     <div class="mb-4 flex shrink-0 items-center justify-between">
       <h3 class="flex items-center gap-2 text-sm font-bold text-gray-900 dark:text-white">
         <svg class="h-4 w-4 text-teal-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h10M7 12h6m-6 5h3" />
         </svg>
-        {{ t('admin.ops.switchRateTrend') }}
-        <HelpTooltip v-if="!props.fullscreen" :content="t('admin.ops.tooltips.switchRateTrend')" />
+        账号切换趋势
+        <HelpTooltip v-if="!props.fullscreen" content="每个时间段内发生的账号切换次数，一次请求可能切换多次。" />
       </h3>
     </div>
 

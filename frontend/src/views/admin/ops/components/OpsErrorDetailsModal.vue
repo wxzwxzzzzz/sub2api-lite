@@ -16,6 +16,7 @@ interface Props {
   groupId?: number | null
   errorType: 'request' | 'upstream'
   resumeState?: boolean
+  initialStatus?: number
   initialView?: 'errors' | 'all'
 }
 
@@ -148,7 +149,7 @@ async function fetchErrorLogs() {
 function resetFilters() {
   searchInput.value = ''
   q.value = ''
-  statusCode.value = null
+  statusCode.value = props.initialStatus ?? null
   phase.value = props.errorType === 'upstream' ? 'upstream' : ''
   errorOwner.value = ''
   viewMode.value = props.initialView ?? 'errors'

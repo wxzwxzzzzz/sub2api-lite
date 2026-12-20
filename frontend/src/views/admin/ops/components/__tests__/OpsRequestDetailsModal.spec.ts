@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import type { OpsDashboardOverview } from '@/api/admin/ops'
 import { flushPromises, mount, shallowMount } from '@vue/test-utils'
-import OpsDashboardHeader from '../OpsDashboardHeader.vue'
+import OpsOverviewMetrics from '../OpsOverviewMetrics.vue'
 import OpsRequestDetailsModal from '../OpsRequestDetailsModal.vue'
 import { resetAccountNameCacheForTests } from '../../utils/accountNameMap'
 
@@ -23,7 +23,7 @@ vi.mock('@/stores', () => ({
 vi.mock('@/composables/useClipboard', () => ({ useClipboard: () => ({ copyToClipboard: vi.fn() }) }))
 vi.mock('vue-i18n', async (importOriginal) => ({
   ...await importOriginal<typeof import('vue-i18n')>(),
-  useI18n: () => ({ t: (key: string) => key }),
+  useI18n: () => ({ locale: ref('zh-CN'), t: (key: string) => key }),
 }))
 
 async function openDetails(sort: 'duration_desc' | 'ttft_desc') {
@@ -59,16 +59,10 @@ describe('Ops request latency details', () => {
   })
 
   it('opens the TTFT card with first-token sorting and successful requests', async () => {
-    const wrapper = shallowMount(OpsDashboardHeader, {
-      props: { overview: {} as OpsDashboardOverview, platform: '', groupId: null, timeRange: '1h', queryMode: 'auto', loading: false, lastUpdated: null },
+    const wrapper = shallowMount(OpsOverviewMetrics, {
+      props: { overview: { request_count_total: 0, success_count: 0, error_count_total: 0 } as OpsDashboardOverview, interactive: true },
     })
-    await flushPromises()
-    const button = wrapper.findAll('button').find((item) =>
-      item.text() === 'admin.ops.requestDetails.details' &&
-      item.element.parentElement?.textContent?.includes('TTFT'),
-    )
-    expect(button).toBeDefined()
-    await button!.trigger('click')
+    await wrapper.get('[data-metric="ttft_desc"]').trigger('click')
     expect(wrapper.emitted('openRequestDetails')).toEqual([[
       { title: 'admin.ops.ttftLabel', kind: 'success', sort: 'ttft_desc' },
     ]])
@@ -104,7 +98,7 @@ describe('Ops request latency details', () => {
     const wrapper = await openDetails('duration_desc')
     expect(listRequestDetails).toHaveBeenCalledWith(expect.objectContaining({ sort: 'duration_desc' }))
     expect(wrapper.text()).toContain('admin.ops.requestDetails.table.duration')
-    expect(wrapper.text()).toContain('12000 ms')
+    expect(wrapper.text()).toContain('12.00 s')
     expect(wrapper.text()).not.toContain('800 ms')
     wrapper.unmount()
   })

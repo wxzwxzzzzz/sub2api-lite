@@ -122,3 +122,86 @@ func TestOpsOutputTPSQueryDeadline(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Nil(t, stats)
 }
+
+func TestOpsDiagnosticsWindow(t *testing.T) {
+	ctx := context.Background()
+	client := testEntClient(t)
+	user := mustCreateUser(t, client, &service.User{})
+	key := mustCreateApiKey(t, client, &service.APIKey{UserID: user.ID})
+	account := mustCreateAccount(t, client, &service.Account{Name: "diagnostic-test", Platform: service.PlatformOpenAI})
+	group := mustCreateGroup(t, client, &service.Group{Name: "diagnostic-test", Platform: service.PlatformOpenAI})
+	end := time.Date(2021, 1, 18, 0, 2, 30, 0, time.UTC)
+	start := end.Add(-2 * time.Minute)
+	t.Cleanup(func() {
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM usage_logs WHERE user_id = $1", user.ID)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM ops_error_logs WHERE account_id = $1", account.ID)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM api_keys WHERE id = $1", key.ID)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM accounts WHERE id = $1", account.ID)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM groups WHERE id = $1", group.ID)
+		_, _ = integrationDB.ExecContext(ctx, "DELETE FROM users WHERE id = $1", user.ID)
+	})
+	// 12 successes straddle a minute boundary. Neither calendar minute contains
+	// all samples. A large request at the exclusive right boundary is ignored.
+	_, err := integrationDB.ExecContext(ctx, `INSERT INTO usage_logs
+    (user_id,api_key_id,account_id,group_id,request_id,model,input_tokens,output_tokens,duration_ms,first_token_ms,request_type,created_at)
+    SELECT $1,$2,$3,$4,'diagnostic-'||i,'gpt-test',100,CASE WHEN i=0 THEN 10000 ELSE 50 END,
+    CASE WHEN i<=6 THEN 1000 ELSE 2000 END,CASE WHEN i<=6 THEN 200 END,$5,$6::timestamptz - i*interval '4 seconds'
+    FROM generate_series(0,12) i`, user.ID, key.ID, account.ID, group.ID, service.RequestTypeStream, end)
+	require.NoError(t, err)
+	_, err = integrationDB.ExecContext(ctx, `INSERT INTO ops_error_logs
+    (account_id,group_id,platform,status_code,is_count_tokens,error_phase,error_type,error_owner,upstream_status_code,created_at,upstream_errors)
+    VALUES ($1,$2,'openai',502,false,'upstream','test','provider',502,$3,NULL),
+    ($1,$2,'openai',503,true,'upstream','test','provider',503,$3,NULL),
+    ($1,$2,'openai',200,false,'upstream','test','provider',429,$3,'[{"kind":"failover"}]')`, account.ID, group.ID, end.Add(-time.Second))
+	require.NoError(t, err)
+	repo := NewOpsRepository(integrationDB).(*opsRepository)
+	filter := &service.OpsDashboardFilter{StartTime: start, EndTime: end, Platform: "openai", GroupID: &group.ID}
+	overview, err := repo.GetDashboardOverview(ctx, filter)
+	require.NoError(t, err)
+	require.EqualValues(t, 13, overview.RequestCountTotal)
+	require.EqualValues(t, 1, overview.ErrorCountTotal)
+	require.EqualValues(t, 1, overview.Upstream429Count)
+	require.Equal(t, service.OpsRateSummary{Current: 30, Peak: 30, Avg: 15}, overview.TPS)
+	realtime, err := repo.GetRealtimeTrafficSummary(ctx, filter)
+	require.NoError(t, err)
+	require.Equal(t, overview.QPS, realtime.QPS)
+	require.Equal(t, overview.TPS, realtime.TPS)
+	short := *filter
+	short.StartTime = end.Add(-10 * time.Second)
+	recent, err := repo.GetRealtimeTrafficSummary(ctx, &short)
+	require.NoError(t, err)
+	require.Equal(t, service.OpsRateSummary{Current: 0.3, Peak: 0.3, Avg: 0.3}, recent.QPS)
+	require.Equal(t, service.OpsRateSummary{Current: 30, Peak: 30, Avg: 30}, recent.TPS)
+	accounts, err := repo.GetAccountPerformance(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, accounts, 1)
+	a := accounts[0]
+	require.Equal(t, account.Name, a.Name)
+	require.EqualValues(t, 13, a.Requests)
+	require.EqualValues(t, 1, a.Failures)
+	require.EqualValues(t, 6, a.FirstTokenSamples)
+	require.EqualValues(t, 12, a.DurationSamples)
+	require.Equal(t, 1500.0, *a.AvgDurationMs)
+	require.Equal(t, 200.0, *a.AvgFirstTokenMs)
+	details := &service.OpsRequestDetailFilter{StartTime: &start, EndTime: &end, AccountID: &account.ID, Platform: "openai", PageSize: 2}
+	rows, total, err := repo.ListRequestDetails(ctx, details)
+	require.NoError(t, err)
+	require.EqualValues(t, 13, total)
+	require.Equal(t, account.Name, rows[0].AccountName)
+	require.Equal(t, service.OpsRequestKindError, rows[0].Kind)
+	require.Nil(t, rows[0].OutputTPS)
+	details.Sort = "output_tps_asc"
+	rows, total, err = repo.ListRequestDetails(ctx, details)
+	require.NoError(t, err)
+	require.EqualValues(t, 12, total)
+	require.Equal(t, 25.0, *rows[0].OutputTPS)
+	trend, err := repo.GetThroughputTrend(ctx, filter, 60)
+	require.NoError(t, err)
+	require.Len(t, trend.Points, 3)
+	require.Nil(t, trend.Points[0].AvgFirstTokenMs)
+	require.Nil(t, trend.Points[0].AvgDurationMs)
+	require.Nil(t, trend.Points[1].AvgFirstTokenMs)
+	require.Equal(t, 25.0, *trend.Points[1].AvgOutputTPS)
+	require.EqualValues(t, 1, trend.Points[2].SwitchCount)
+	require.Equal(t, 200.0, *trend.Points[2].AvgFirstTokenMs)
+}

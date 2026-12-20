@@ -27,16 +27,32 @@ export type OpsUpstreamErrorEvent = {
   reported_headers?: Record<string, string>
 }
 
-export interface OpsDashboardOverview {
+export type OpsBounds = { start_time: string; end_time: string }
+export type OpsWindow = OpsBounds & { platform: string; group_id?: number; mode?: OpsQueryMode }
+
+export interface OpsAccountPerformance {
+  account_id: number
+  name: string
+  requests: number
+  failures: number
+  first_token_samples: number
+  duration_samples: number
+  avg_first_token_ms: number | null
+  avg_duration_ms: number | null
+}
+
+export interface OpsSystemStatus {
+  system_metrics?: OpsSystemMetricsSnapshot | null
+  job_heartbeats?: OpsJobHeartbeat[] | null
+}
+
+export interface OpsDashboardOverview extends OpsSystemStatus {
   start_time: string
   end_time: string
   platform: string
   group_id?: number | null
 
   health_score?: number
-
-  system_metrics?: OpsSystemMetricsSnapshot | null
-  job_heartbeats?: OpsJobHeartbeat[] | null
 
   success_count: number
   error_count_total: number
@@ -55,11 +71,13 @@ export interface OpsDashboardOverview {
   upstream_529_count: number
 
   qps: {
+    partial?: boolean
     current: number
     peak: number
     avg: number
   }
   tps: {
+    partial?: boolean
     current: number
     peak: number
     avg: number
@@ -91,6 +109,9 @@ export interface OpsThroughputTrendPoint {
   request_count: number
   token_consumed: number
   switch_count?: number
+  avg_first_token_ms?: number | null
+  avg_duration_ms?: number | null
+  avg_output_tps?: number | null
   qps: number
   tps: number
 }
@@ -117,9 +138,11 @@ export interface OpsThroughputTrendResponse {
 
 export type OpsRequestKind = 'success' | 'error'
 export type OpsRequestDetailsKind = OpsRequestKind | 'all'
-export type OpsRequestDetailsSort = 'created_at_desc' | 'duration_desc' | 'ttft_desc'
+export type OpsRequestDetailsSort = 'created_at_desc' | 'duration_desc' | 'ttft_desc' | 'output_tps_asc'
 
 export interface OpsRequestDetail {
+  account_name?: string
+  output_tps?: number | null
   kind: OpsRequestKind
   created_at: string
   request_id: string
@@ -962,8 +985,21 @@ export async function getDashboardOverview(
   return data
 }
 
+export async function getAccountPerformance(params: OpsWindow, options: OpsRequestOptions = {}) {
+  const { data } = await apiClient.get<OpsAccountPerformance[]>('/admin/ops/dashboard/account-performance', {
+    params, signal: options.signal
+  })
+  return data
+}
+
+export async function getSystemStatus(options: OpsRequestOptions = {}) {
+  const { data } = await apiClient.get<OpsSystemStatus>('/admin/ops/dashboard/system-status', { signal: options.signal })
+  return data
+}
+
 export async function getDashboardSnapshotV2(
   params: {
+  refresh?: 1
   time_range?: '5m' | '30m' | '1h' | '6h' | '24h'
   start_time?: string
   end_time?: string
@@ -1151,8 +1187,8 @@ export async function listRequestErrorUpstreamErrors(
   return data
 }
 
-export async function listRequestDetails(params: OpsRequestDetailsParams): Promise<OpsRequestDetailsResponse> {
-  const { data } = await apiClient.get<OpsRequestDetailsResponse>('/admin/ops/requests', { params })
+export async function listRequestDetails(params: OpsRequestDetailsParams, options: OpsRequestOptions = {}): Promise<OpsRequestDetailsResponse> {
+  const { data } = await apiClient.get<OpsRequestDetailsResponse>('/admin/ops/requests', { params, signal: options.signal })
   return data
 }
 
@@ -1290,6 +1326,8 @@ async function updateMetricThresholds(thresholds: OpsMetricThresholds): Promise<
 }
 
 export const opsAPI = {
+  getAccountPerformance,
+  getSystemStatus,
   getDashboardSnapshotV2,
   getDashboardOverview,
   getThroughputTrend,

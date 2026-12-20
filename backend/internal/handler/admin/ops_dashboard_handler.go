@@ -54,6 +54,47 @@ func (h *OpsHandler) GetDashboardOverview(c *gin.Context) {
 	response.Success(c, data)
 }
 
+func (h *OpsHandler) GetDashboardSystemStatus(c *gin.Context) {
+	if h.opsService == nil {
+		response.Error(c, http.StatusServiceUnavailable, "Ops service not available")
+		return
+	}
+	status, err := h.opsService.GetSystemStatus(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, status)
+}
+
+// GetDashboardAccountPerformance groups the full selected period, independent of detail pagination.
+func (h *OpsHandler) GetDashboardAccountPerformance(c *gin.Context) {
+	if h.opsService == nil {
+		response.Error(c, http.StatusServiceUnavailable, "Ops service not available")
+		return
+	}
+	start, end, err := parseOpsTimeRange(c, "1h")
+	if err != nil {
+		response.BadRequest(c, err.Error())
+		return
+	}
+	filter := &service.OpsDashboardFilter{StartTime: start, EndTime: end, Platform: strings.TrimSpace(c.Query("platform"))}
+	if raw := strings.TrimSpace(c.Query("group_id")); raw != "" {
+		id, e := strconv.ParseInt(raw, 10, 64)
+		if e != nil || id <= 0 {
+			response.BadRequest(c, "Invalid group_id")
+			return
+		}
+		filter.GroupID = &id
+	}
+	data, err := h.opsService.GetAccountPerformance(c.Request.Context(), filter)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, data)
+}
+
 // GetDashboardThroughputTrend returns throughput time series (raw path).
 // GET /api/v1/admin/ops/dashboard/throughput-trend
 func (h *OpsHandler) GetDashboardThroughputTrend(c *gin.Context) {

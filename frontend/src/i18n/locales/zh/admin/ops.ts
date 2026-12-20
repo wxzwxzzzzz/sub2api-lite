@@ -126,7 +126,7 @@ export default {
       errorRate: '错误率：',
       upstreamRate: '上游错误率：',
       latencyDuration: '请求时长',
-      ttftLabel: '首 Token 延迟（毫秒）',
+      ttftLabel: '首 Token 延迟',
       p50: 'p50',
       p90: 'p90',
       p95: 'p95',
@@ -191,9 +191,9 @@ export default {
           model: '模型',
           requestCount: '请求数',
           avgTokensPerSec: '平均 Tokens/秒',
-          avgFirstTokenMs: '平均首 Token 延迟(ms)',
+          avgFirstTokenMs: '平均首 Token 延迟',
           totalOutputTokens: '输出 Token 总数',
-          avgDurationMs: '平均时长(ms)',
+          avgDurationMs: '平均时长',
           requestsWithFirstToken: '首 Token 样本数'
         }
       },
