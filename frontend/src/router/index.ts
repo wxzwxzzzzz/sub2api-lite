@@ -4,6 +4,7 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 const routes: RouteRecordRaw[] = [
   { path: '/', name: 'AdminDashboard', component: () => import('@/views/admin/DashboardView.vue'), meta: { titleKey: 'nav.dashboard' } },
   { path: '/admin/accounts', name: 'AdminAccounts', component: () => import('@/views/admin/AccountsView.vue'), meta: { titleKey: 'nav.accounts' } },
+  { path: '/admin/channels', name: 'AdminChannels', component: () => import('@/views/admin/ChannelsView.vue'), meta: { titleKey: 'nav.channels' } },
   { path: '/admin/procurement', name: 'Procurement', component: () => import('@/views/admin/ProcurementView.vue'), meta: { titleKey: 'nav.procurement' } },
   { path: '/admin/auto-login', name: 'AutoLogin', component: () => import('@/views/admin/AutoLoginView.vue'), meta: { titleKey: 'nav.autoLogin' } },
   { path: '/usage', name: 'Usage', component: () => import('@/views/user/UsageView.vue'),

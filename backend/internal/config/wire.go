@@ -9,5 +9,12 @@ var ProviderSet = wire.NewSet(
 
 // ProvideConfig 提供应用配置
 func ProvideConfig() (*Config, error) {
-	return LoadForBootstrap()
+	cfg, err := LoadForBootstrap()
+	if err != nil {
+		return nil, err
+	}
+	// Lite channels are routing boundaries, even on a pre-channel installation
+	// whose simple-mode configuration still requests a shared scheduler bucket.
+	cfg.SimpleMode.GroupIsolation = true
+	return cfg, nil
 }

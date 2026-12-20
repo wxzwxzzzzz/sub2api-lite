@@ -775,7 +775,11 @@ func (s *SchedulerSnapshotService) handleAccountEvent(ctx context.Context, accou
 			return err
 		}
 	}
-	if len(groupIDs) == 0 {
+	if s.cfg.SimpleModeGroupIsolationEnabled() {
+		// The default membership trigger may also have linked this account to
+		// channels following all imports. Include both old and current groups.
+		groupIDs = append(groupIDs, account.GroupIDs...)
+	} else if len(groupIDs) == 0 {
 		groupIDs = account.GroupIDs
 	}
 	return s.rebuildByAccount(ctx, account, groupIDs, "account_change", seen)

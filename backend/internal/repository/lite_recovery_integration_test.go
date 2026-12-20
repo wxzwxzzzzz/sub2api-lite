@@ -172,10 +172,10 @@ func TestLiteQuotaCooldown(t *testing.T) {
 func TestLiteWorkspaceAndUsageAccountNames(t *testing.T) {
 	ctx := t.Context()
 	var indexes, triggers int
-	require.NoError(t, liteDB.QueryRowContext(ctx, "SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexname IN ('lite_one_group','lite_one_key','lite_one_proxy') AND indexdef LIKE 'CREATE UNIQUE INDEX%'").Scan(&indexes))
+	require.NoError(t, liteDB.QueryRowContext(ctx, "SELECT count(*) FROM pg_indexes WHERE schemaname='public' AND indexname IN ('lite_channel_name','lite_one_key_per_group','lite_one_proxy') AND indexdef LIKE 'CREATE UNIQUE INDEX%'").Scan(&indexes))
 	require.Equal(t, 3, indexes)
-	require.NoError(t, liteDB.QueryRowContext(ctx, "SELECT count(*) FROM pg_trigger WHERE tgname='lite_account_proxy' AND tgenabled='O'").Scan(&triggers))
-	require.Equal(t, 1, triggers)
+	require.NoError(t, liteDB.QueryRowContext(ctx, "SELECT count(*) FROM pg_trigger WHERE tgname IN ('lite_account_proxy','lite_follow_openai_pool') AND tgenabled='O'").Scan(&triggers))
+	require.Equal(t, 2, triggers)
 	a := liteRecoveryAccount(t)
 	b := liteRecoveryAccount(t)
 	repo := newUsageLogRepositoryWithSQL(liteEntClient, liteDB)

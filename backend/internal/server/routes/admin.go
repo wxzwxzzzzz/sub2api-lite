@@ -25,6 +25,13 @@ func RegisterAdminRoutes(
 	// Lite exposes operations on this installation only. Account OAuth here
 	// authorizes model providers, never website users.
 	registerDashboardRoutes(admin, h)
+	channels := admin.Group("/channels")
+	channels.GET("", h.Workspace.ListChannels)
+	channels.POST("", h.Workspace.SaveChannel)
+	channels.PUT("/:id", h.Workspace.SaveChannel)
+	channels.DELETE("/:id", h.Workspace.DeleteChannel)
+	channels.POST("/:id/copy", h.Workspace.CopyChannelKey)
+	channels.POST("/:id/reset", h.Workspace.ResetChannelKey)
 	registerAccountRoutes(admin, h)
 	registerOpenAIOAuthRoutes(admin, h)
 	registerSettingsRoutes(admin, h)

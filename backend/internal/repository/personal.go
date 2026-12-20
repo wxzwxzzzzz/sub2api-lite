@@ -21,14 +21,22 @@ func NewPersonalRepository(client *dbent.Client, db *sql.DB, cache service.Sched
 
 func (r *personalRepository) Key(ctx context.Context, ownerID int64) (string, error) {
 	var key string
-	err := r.db.QueryRowContext(ctx, `SELECT key FROM api_keys WHERE user_id=$1 AND deleted_at IS NULL`, ownerID).Scan(&key)
+	err := r.db.QueryRowContext(ctx, `SELECT k.key FROM api_keys k JOIN groups g ON g.id=k.group_id
+		WHERE k.user_id=$1 AND k.deleted_at IS NULL AND g.name=$2 AND g.deleted_at IS NULL`, ownerID, service.PersonalGroupName).Scan(&key)
 	return key, err
 }
 
 // Compare and swap so overlapping resets cannot invalidate each other's result.
 func (r *personalRepository) ReplaceKey(ctx context.Context, ownerID int64, old, next string) (bool, error) {
-	res, err := r.db.ExecContext(ctx, `UPDATE api_keys SET key=$1, updated_at=now()
-		WHERE user_id=$2 AND key=$3 AND deleted_at IS NULL`, next, ownerID, old)
+	res, err := r.db.ExecContext(ctx, `WITH current_channel AS (
+		SELECT k.id, g.id AS group_id FROM api_keys k JOIN groups g ON g.id=k.group_id
+		WHERE g.name=$4 AND g.deleted_at IS NULL AND k.user_id=$2 AND k.key=$3 AND k.deleted_at IS NULL
+		FOR NO KEY UPDATE OF k,g
+	), changed AS (
+		UPDATE api_keys k SET key=$1, updated_at=now() FROM current_channel ch
+		WHERE ch.id=k.id RETURNING ch.group_id
+	) UPDATE groups SET lite_channel_revision=lite_channel_revision+1 WHERE id IN (SELECT group_id FROM changed)`,
+		next, ownerID, old, service.PersonalGroupName)
 	if err != nil {
 		return false, err
 	}

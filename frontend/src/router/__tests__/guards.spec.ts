@@ -10,7 +10,7 @@ describe('personal workspace', () => {
   })
 
   it.each(['/keys', '/admin/proxies', '/login', '/register', '/setup', '/profile', '/admin/users',
-    '/admin/channels', '/admin/channels/pricing', '/admin/channels/monitor',
+    '/admin/channels/pricing', '/admin/channels/monitor',
     '/admin/subscriptions', '/payment', '/redeem', '/affiliate', '/admin/dashboard'
   ])('sends obsolete route %s home', path => {
     const match = router.resolve(path).matched.at(-1)
@@ -30,7 +30,7 @@ describe('personal workspace', () => {
     }
   })
 
-  it.each(['/usage', '/degradation', '/operations', '/admin/auto-login', '/admin/accounts', '/admin/settings'])(
+  it.each(['/usage', '/degradation', '/operations', '/admin/auto-login', '/admin/accounts', '/admin/channels', '/admin/settings'])(
     'retains %s without an authentication guard', path => {
       const match = router.resolve(path)
       expect(match.name).toBeTruthy()

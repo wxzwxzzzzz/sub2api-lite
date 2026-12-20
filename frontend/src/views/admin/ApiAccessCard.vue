@@ -3,8 +3,11 @@
     <div class="mb-3 flex items-center justify-between">
       <h2 id="api-access" class="flex items-center gap-2 font-semibold text-gray-900 dark:text-white">
         <Icon name="key" size="sm" class="text-primary-500" />
-        {{ zh ? 'API 接入' : 'API access' }}
+        {{ zh ? '默认渠道 · OpenAI' : 'Default channel · OpenAI' }}
       </h2>
+      <router-link to="/admin/channels" class="ml-auto mr-4 text-sm text-primary-600 hover:underline dark:text-primary-400">
+        {{ t('nav.channels') }}
+      </router-link>
       <button type="button" class="text-xs font-medium text-gray-500 hover:text-red-600 disabled:opacity-50 dark:text-gray-400"
         :disabled="!masked || busy" @click="confirmReset = true">{{ zh ? '重置密钥' : 'Reset key' }}</button>
     </div>
@@ -40,7 +43,7 @@ const app = useAppStore()
 const endpoint = ref(siteConsole ? '' : window.location.origin + '/v1')
 const resetMessage = computed(() => {
   if (siteConsole) {
-    return zh.value ? '重置后旧密钥立即失效。请同步更新所有使用此号池的 New API 渠道。' : 'The old key will stop working immediately. Update every New API channel using this pool.'
+    return zh.value ? '重置后默认渠道的旧密钥立即失效。请同步更新使用这把密钥的 New API 渠道。' : 'The default channel key will expire immediately. Update the New API channels using this key.'
   }
   return zh.value ? '旧密钥将立即失效。请在所有客户端更新密钥，历史用量会保留。' : 'The old key will stop working immediately. Update all clients with the new key. Usage history will be preserved.'
 })

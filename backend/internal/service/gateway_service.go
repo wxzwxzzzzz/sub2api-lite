@@ -1792,6 +1792,20 @@ func (s *GatewayService) GetSchedulablePlatforms(ctx context.Context, groupID *i
 	return platforms
 }
 
+// RefreshLiteChannel publishes membership changes before the next request.
+// The transactional scheduler outbox retries if Redis is temporarily unavailable.
+func (s *GatewayService) RefreshLiteChannel(ctx context.Context, groupID int64) {
+	if s == nil {
+		return
+	}
+	s.InvalidateAvailableModelsCache(&groupID, "")
+	if s.schedulerSnapshot != nil && s.schedulerSnapshot.cache != nil {
+		if err := s.schedulerSnapshot.handleGroupEvent(ctx, &groupID, nil); err != nil {
+			logger.LegacyPrintf("service.gateway", "[Scheduler] channel %d refresh queued: %v", groupID, err)
+		}
+	}
+}
+
 func (s *GatewayService) InvalidateAvailableModelsCache(groupID *int64, platform string) {
 	if s == nil || s.modelsListCache == nil {
 		return

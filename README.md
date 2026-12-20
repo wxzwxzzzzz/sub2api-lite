@@ -6,6 +6,14 @@
 
 本地开发使用 Go 1.27.5、Node.js 24 和 pnpm。在仓库根目录运行 `pnpm --dir frontend install --frozen-lockfile`，然后运行 `pnpm --dir frontend run build`。如需完整的本机实例，安装 Docker Compose 后运行 `python3 lite.py up`。默认控制台位于 `http://127.0.0.1:8081/`。
 
+### 在 New API 中使用多个 Lite 账号池
+
+1. 在 Lite 的「渠道管理 → 新增渠道」填写名称，勾选要调度的账号。选择「全部账号」会自动接收后续新增账号。多个渠道可以共用账号。
+2. 在「New API 接入」复制该渠道的地址和独立密钥。在 New API 添加或编辑 `Sub2API` 类型的渠道，填写 Lite 根地址和这把密钥，选好客户分组与模型。原生 Sub2API 适配器会自动添加 `/v1`。
+3. New API 按客户分组选择渠道并计费，Lite 按请求密钥选择账号池。更换账号成员时原密钥继续生效，重置密钥后需要在 New API 更新对应渠道。
+
+首次升级自动执行数据库迁移，原密钥和历史记录归入默认 `OpenAI` 渠道。站点使用页面路径白名单时，加入 `/sub/admin/channels` 和管理接口 `/sub/api/v1/admin/channels` 及其子路径。
+
 ### 可选的站长登录模式
 
 运行 `python3 lite.py init` 生成本机的 `.env.lite.local`。在该文件中配置以下变量后，使用 Compose 重新构建应用。`LITE_CONSOLE_HOST` 会让 Compose 设置构建参数 `LITE_SITE_BUILD=1`，独立构建前端时也可手动设置此变量。

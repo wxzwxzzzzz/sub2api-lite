@@ -149,6 +149,9 @@ func ProvideHandlers(
 	_ *service.IdempotencyCleanupService,
 	_ *service.OpenAIQuotaAutoResetService,
 ) *Handlers {
+	if workspaceHandler != nil && gatewayHandler != nil {
+		workspaceHandler.gateway = gatewayHandler.gatewayService
+	}
 	return &Handlers{
 
 		Workspace: workspaceHandler,

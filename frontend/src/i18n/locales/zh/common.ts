@@ -196,6 +196,7 @@ export default {
     modelPlaza: '模型广场',
     subscriptions: '订阅管理',
     accounts: '账号管理',
+    channels: '渠道管理',
     procurement: '采购管理',
     degradation: '降智分析',
     operationLog: '操作日志',

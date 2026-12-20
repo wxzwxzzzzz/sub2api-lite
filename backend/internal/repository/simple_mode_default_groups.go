@@ -60,7 +60,7 @@ func ensurePersonalKey(ctx context.Context, client *dbent.Client, prefix string)
 	if err != nil {
 		return err
 	}
-	exists, err := client.APIKey.Query().Where(apikey.UserIDEQ(ownerID), apikey.DeletedAtIsNil()).Exist(ctx)
+	exists, err := client.APIKey.Query().Where(apikey.UserIDEQ(ownerID), apikey.GroupIDEQ(groupID), apikey.DeletedAtIsNil()).Exist(ctx)
 	if err != nil || exists {
 		return err
 	}

@@ -29,9 +29,9 @@ describe('personal navigation', () => {
   it('leads with home and shows pending verification on the login link', async () => {
     const view = mountSidebar()
     const links = view.findAll('nav a')
-    expect(view.findAll('nav > a')).toHaveLength(9)
+    expect(view.findAll('nav > a')).toHaveLength(10)
     expect(links.map(link => link.attributes('href'))).toEqual([
-      '/', '/admin/accounts', '/admin/procurement', '/admin/auto-login', '/usage', '/degradation', '/operations',
+      '/', '/admin/accounts', '/admin/channels', '/admin/procurement', '/admin/auto-login', '/usage', '/degradation', '/operations',
       '/admin/ops', '/admin/settings'
     ])
     expect(links[0].text()).toContain('nav.dashboard')
@@ -39,7 +39,7 @@ describe('personal navigation', () => {
     const handoffs = useLoginHandoffs()
     handoffs.pending = [{ id: 1 } as never, { id: 2 } as never]
     await view.vm.$nextTick()
-    expect(links[3].attributes('aria-label')).toContain('2 个账号等待验证')
-    expect(links[3].text()).toContain('2')
+    expect(links[4].attributes('aria-label')).toContain('2 个账号等待验证')
+    expect(links[4].text()).toContain('2')
   })
 })

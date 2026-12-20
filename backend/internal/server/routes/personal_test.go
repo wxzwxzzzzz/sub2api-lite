@@ -24,12 +24,14 @@ func TestPersonalRouteSurface(t *testing.T) {
 	}
 	for _, path := range []string{
 		"/access", "/proxy", "/usage", "/activity", "/procurement/analysis", "/procurement/login", "/procurement/login/:id/desktop",
-		"/admin/dashboard/stats", "/admin/accounts", "/admin/accounts/training-settings",
+		"/admin/dashboard/stats", "/admin/accounts", "/admin/accounts/training-settings", "/admin/channels",
 		"/admin/accounts/automation-settings",
 	} {
 		require.True(t, endpoints["GET /api/v1"+path], path)
 	}
 	for _, endpoint := range []string{
+		"POST /api/v1/admin/channels", "PUT /api/v1/admin/channels/:id", "DELETE /api/v1/admin/channels/:id",
+		"POST /api/v1/admin/channels/:id/copy", "POST /api/v1/admin/channels/:id/reset",
 		"POST /api/v1/admin/accounts/live-concurrency",
 		"POST /api/v1/admin/accounts/usage/batch",
 		"POST /api/v1/admin/accounts/today-stats/batch",
@@ -41,7 +43,7 @@ func TestPersonalRouteSurface(t *testing.T) {
 	for _, path := range []string{"/keys", "/admin/groups", "/admin/proxies"} {
 		require.False(t, paths["/api/v1"+path], path)
 	}
-	for _, path := range []string{"/admin/channels", "/admin/channels/model-pricing", "/channels/available", "/admin/channel-monitors", "/admin/channel-monitor-templates", "/admin/channel-monitor-v2/config", "/admin/channel-monitor-v2/snapshot", "/auth/login", "/auth/register", "/user/profile", "/user/password", "/admin/subscriptions/bulk-action", "/admin/users", "/admin/payment/orders", "/admin/redeem-codes", "/admin/ops/user-concurrency", "/admin/settings/admin-api-keys", "/admin/risk-control/users/:user_id/unban"} {
+	for _, path := range []string{"/admin/channels/model-pricing", "/channels/available", "/admin/channel-monitors", "/admin/channel-monitor-templates", "/admin/channel-monitor-v2/config", "/admin/channel-monitor-v2/snapshot", "/auth/login", "/auth/register", "/user/profile", "/user/password", "/admin/subscriptions/bulk-action", "/admin/users", "/admin/payment/orders", "/admin/redeem-codes", "/admin/ops/user-concurrency", "/admin/settings/admin-api-keys", "/admin/risk-control/users/:user_id/unban"} {
 		require.False(t, paths["/api/v1"+path], path)
 	}
 }

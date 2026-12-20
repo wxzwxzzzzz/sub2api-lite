@@ -196,6 +196,7 @@ export default {
     modelPlaza: 'Model Plaza',
     subscriptions: 'Subscriptions',
     accounts: 'Accounts',
+    channels: 'Channels',
     procurement: 'Procurement',
     degradation: 'Degradation analysis',
     operationLog: 'Operation log',

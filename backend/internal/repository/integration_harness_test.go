@@ -124,8 +124,9 @@ func TestMain(m *testing.M) {
 		log.Fatalf("apply Lite migrations: %v", err)
 	}
 	liteEntClient = dbent.NewClient(dbent.Driver(entsql.OpenDB(dialect.Postgres, liteDB)))
-	// Only the multi-tenant fixture uses caller-supplied account proxies.
-	if _, err = integrationDB.ExecContext(ctx, "DROP INDEX lite_one_group, lite_one_key, lite_one_proxy; DROP TRIGGER lite_account_proxy ON accounts"); err != nil {
+	// The multi-tenant fixture supplies its own group bindings, keys and proxies.
+	if _, err = integrationDB.ExecContext(ctx, `DROP INDEX lite_channel_name, lite_one_key_per_group, lite_one_proxy;
+		DROP TRIGGER lite_account_proxy ON accounts; DROP TRIGGER lite_follow_openai_pool ON account_groups`); err != nil {
 		log.Fatalf("prepare multi-tenant repository fixture: %v", err)
 	}
 

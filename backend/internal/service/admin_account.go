@@ -290,6 +290,16 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 	}
 	autoPauseOnExpired := source.AutoPauseOnExpired
 	groups, groupIDs := duplicateAccountGroups(source)
+	// A duplicate receives its own account ID. Only channels following new
+	// accounts should acquire it automatically, even if the source is selected.
+	if s.cfg.SimpleModeGroupIsolationEnabled() && source.Platform == PlatformOpenAI {
+		id, err := s.personalGroupID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		groups = []AccountGroup{{GroupID: id, Priority: 1}}
+		groupIDs = []int64{id}
+	}
 	if err := s.ValidateAccountGroupBindings(ctx, groupIDs); err != nil {
 		return nil, err
 	}
@@ -534,6 +544,19 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	return s.createAccount(ctx, input)
 }
 
+func (s *adminServiceImpl) personalGroupID(ctx context.Context) (int64, error) {
+	groups, err := s.groupRepo.ListActiveByPlatform(ctx, PlatformOpenAI)
+	if err != nil {
+		return 0, err
+	}
+	for _, group := range groups {
+		if group.Name == PersonalGroupName {
+			return group.ID, nil
+		}
+	}
+	return 0, fmt.Errorf("OpenAI group unavailable")
+}
+
 func (s *adminServiceImpl) createAccount(ctx context.Context, input *CreateAccountInput) (*Account, error) {
 	accountExtra, err := normalizeOpenAIIgnoreDefaultServiceTierDowngradeExtra(input.Platform, input.Type, accountSettingsExtra(input.Extra))
 	if err != nil {
@@ -553,14 +576,11 @@ func (s *adminServiceImpl) createAccount(ctx context.Context, input *CreateAccou
 
 	groupIDs := input.GroupIDs
 	if len(groupIDs) == 0 && !input.SkipDefaultGroupBind {
-		groups, err := s.groupRepo.ListActiveByPlatform(ctx, PlatformOpenAI)
+		groupID, err := s.personalGroupID(ctx)
 		if err != nil {
 			return nil, err
 		}
-		if len(groups) != 1 || groups[0].Name != PersonalGroupName {
-			return nil, fmt.Errorf("OpenAI group unavailable")
-		}
-		groupIDs = []int64{groups[0].ID}
+		groupIDs = []int64{groupID}
 	}
 
 	// 校验并规范化请求头覆写配置（header 名小写化、格式检查）
@@ -1529,6 +1549,13 @@ func (s *adminServiceImpl) CreateShadow(ctx context.Context, parentID int64, opt
 				return nil, err
 			}
 		}
+	} else if s.cfg.SimpleModeGroupIsolationEnabled() {
+		// A new shadow is a separate selectable member in Lite.
+		groupID, err := s.personalGroupID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		groupIDs = []int64{groupID}
 	} else if len(parent.GroupIDs) > 0 {
 		groupIDs = append([]int64(nil), parent.GroupIDs...)
 	} else if s.groupRepo != nil {
