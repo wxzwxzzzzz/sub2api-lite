@@ -69,7 +69,9 @@ function loginPage({ after }) {
   else if (/consent|authorize/.test(path) && [...document.querySelectorAll('button')].some(el => visible(el) && /continue|allow|accept|继续|允许|同意/i.test(el.innerText))) kind = 'consent'
   else if (/workspace|select.*account/.test(path)) kind = 'workspace'
   if (!kind) return false
-  const key = `${kind}:${path}`
+  // The MFA URL can appear before the submitted password form is removed.
+  // Wait for a different step before treating a password prompt as new.
+  const key = kind === 'password' ? kind : `${kind}:${path}`
   return key === after ? false : { kind, key }
 }
 

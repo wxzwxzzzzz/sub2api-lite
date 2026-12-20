@@ -49,8 +49,23 @@ before(async () => {
       res.writeHead(303, { Location: (['methods', 'use_password'].includes(mode) ? '/email-verification' : '/log-in/password') + query })
       return res.end()
     }
-    if (url.pathname === '/log-in/password') return res.end(form('/api/accounts/password' + query, '<input type="password" name="password">'))
+    if (url.pathname === '/log-in/password') {
+      const passwordForm = form('/api/accounts/password' + query, '<input type="password" name="password">')
+      if (mode !== 'mfa_transition') return res.end(passwordForm)
+      const mfaForm = form('/api/accounts/mfa/verify' + query, '<input autocomplete="one-time-code" name="code">')
+      // The URL changes before the outgoing password form is unmounted.
+      return res.end(`${passwordForm}<script>
+        const passwordForm = document.querySelector('form')
+        passwordForm.onsubmit = async event => {
+          event.preventDefault()
+          await fetch(passwordForm.action, { method: 'POST', body: new URLSearchParams(new FormData(passwordForm)) })
+          history.replaceState(null, '', '/mfa-challenge/demo')
+          setTimeout(() => { passwordForm.outerHTML = ${JSON.stringify(mfaForm)} }, 400)
+        }
+      </script>`)
+    }
     if (url.pathname === '/api/accounts/password') {
+      if (mode === 'mfa_transition') return res.end()
       if (['deleted', 'deactivated', 'email_code', 'phone_code', 'bad_password'].includes(mode)) {
         res.writeHead(400, { 'Content-Type': 'application/json' })
         const code = { deleted: 'account_deleted', deactivated: 'account_deactivated', email_code: 'email_verification_required', phone_code: 'phone_verification_required', bad_password: 'incorrect_password' }[mode]
@@ -148,6 +163,15 @@ test('email, password, fresh TOTP and consent finish in the background', async (
   assert.equal(received.find(e => e.mode === 'slow' && e.path === '/api/accounts/password').body.get('password'), 'sample-password')
   assert.match(received.find(e => e.mode === 'slow' && e.path === '/api/accounts/mfa/verify').body.get('code'), /^\d{6}$/)
   assert.ok(!JSON.stringify(steps).includes('sample-password'))
+})
+test('a route change before the MFA form renders does not resubmit the password', async () => {
+  const steps = []
+  const result = await completeLogin(input('mfa_transition'), e => steps.push(e.step), options)
+  assert.deepEqual(result, { code: 'sample-code', state: 'sample-state' })
+  const posts = received.filter(e => e.mode === 'mfa_transition')
+  assert.equal(posts.filter(e => e.path === '/api/accounts/password').length, 1)
+  assert.equal(posts.filter(e => e.path === '/api/accounts/mfa/verify').length, 1)
+  assert.deepEqual(steps.filter(step => step === 'login_password' || step === 'login_totp'), ['login_password', 'login_totp'])
 })
 test('chooses password login and an authenticator when alternatives are offered', async () => {
   const steps = []
