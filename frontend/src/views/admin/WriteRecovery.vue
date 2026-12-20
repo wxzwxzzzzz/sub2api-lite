@@ -16,11 +16,11 @@
       </span>
       <span v-else class="text-amber-700 dark:text-amber-400">{{ message(item) }}</span>
       <a v-if="item.action === 'delete_purchase' && results[item.trace]?.committed"
-        href="/admin/procurement?view=orders&deleted=1" class="text-primary-600 hover:underline">查看已删除</a>
-      <a v-else-if="orderID(item) && !(item.action === 'purge_purchase' && results[item.trace]?.committed)" :href="'/admin/procurement?view=orders&order=' + orderID(item)"
+        :href="consoleBase + 'admin/procurement?view=orders&amp;deleted=1'" class="text-primary-600 hover:underline">查看已删除</a>
+      <a v-else-if="orderID(item) && !(item.action === 'purge_purchase' && results[item.trace]?.committed)" :href="consoleBase + 'admin/procurement?view=orders&order=' + orderID(item)"
         class="text-primary-600 hover:underline">采购单 #{{ orderID(item) }}</a>
-      <a v-if="item.job" :href="'/operations?job=' + item.job" class="text-primary-600 hover:underline">任务 #{{ item.job }}</a>
-      <a :href="'/operations?trace=' + item.trace" target="_blank" rel="noopener"
+      <a v-if="item.job" :href="consoleBase + 'operations?job=' + item.job" class="text-primary-600 hover:underline">任务 #{{ item.job }}</a>
+      <a :href="consoleBase + 'operations?trace=' + item.trace" target="_blank" rel="noopener"
         class="text-primary-600 hover:underline">操作日志</a>
       <button class="ml-auto text-gray-500 hover:underline" title="只关闭这条提示，保留原记录和操作日志"
         @click="dismissWrite(item.trace)">已核对，关闭提示</button>
@@ -29,6 +29,7 @@
 </template>
 
 <script setup lang="ts">
+import { consoleBase } from '@/api/url'
 import { onMounted, onScopeDispose, ref } from 'vue'
 import { dateTime, names } from '@/api/purchaseBook'
 import { dismissWrite, lookupWrite, pendingWrites, writeChanged, writePrefix, type WriteMarker, type WriteResult } from '@/api/writeRecovery'

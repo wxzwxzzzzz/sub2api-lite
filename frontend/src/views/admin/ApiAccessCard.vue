@@ -14,13 +14,13 @@
         <code class="min-w-0 flex-1 break-all text-xs text-gray-900 dark:text-gray-100 sm:text-sm">{{ field.value }}</code>
         <button v-if="field.id === 'key' && failed" class="text-sm text-primary-600" @click="load">{{ zh ? '重试' : 'Retry' }}</button>
         <button v-else class="inline-flex shrink-0 items-center gap-1 rounded-md border border-gray-200 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:text-primary-600 disabled:opacity-50 dark:border-dark-600 dark:bg-dark-800 dark:text-gray-200"
-          :aria-label="t('common.copy') + field.label" :disabled="busy || (field.id === 'key' && !masked)" @click="copy(field.id)">
+          :aria-label="t('common.copy') + field.label" :disabled="busy || (field.id === 'key' ? !masked : !endpoint)" @click="copy(field.id)">
           <Icon name="copy" size="xs" />{{ t('common.copy') }}
         </button>
       </div>
     </div>
     <ConfirmDialog :show="confirmReset" :danger="true" :title="zh ? '重置 API 密钥？' : 'Reset API key?'"
-      :message="zh ? '旧密钥将立即失效。请在所有客户端更新密钥，历史用量会保留。' : 'The old key will stop working immediately. Update all clients with the new key. Usage history will be preserved.'"
+      :message="resetMessage"
       :confirm-text="zh ? '确认重置' : 'Reset key'" @cancel="confirmReset = false" @confirm="reset" />
   </section>
 </template>
@@ -30,26 +30,35 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { workspaceAPI } from '@/api/workspace'
+import { siteConsole } from '@/api/url'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 
 const { t, locale } = useI18n()
 const zh = computed(() => locale.value.startsWith('zh'))
 const app = useAppStore()
-const endpoint = window.location.origin + '/v1'
+const endpoint = ref(siteConsole ? '' : window.location.origin + '/v1')
+const resetMessage = computed(() => {
+  if (siteConsole) {
+    return zh.value ? '重置后旧密钥立即失效。请同步更新所有使用此号池的 New API 渠道。' : 'The old key will stop working immediately. Update every New API channel using this pool.'
+  }
+  return zh.value ? '旧密钥将立即失效。请在所有客户端更新密钥，历史用量会保留。' : 'The old key will stop working immediately. Update all clients with the new key. Usage history will be preserved.'
+})
 const masked = ref('')
 const busy = ref(false)
 const failed = ref(false)
 const confirmReset = ref(false)
 const fields = computed(() => [
-  { id: 'endpoint', label: zh.value ? '接口地址' : 'Base URL', value: endpoint },
+  { id: 'endpoint', label: zh.value ? (siteConsole ? '内网接口' : '接口地址') : 'Base URL', value: endpoint.value || (zh.value ? '未配置' : 'Not configured') },
   { id: 'key', label: zh.value ? '密钥' : 'API key', value: masked.value || (failed.value ? (zh.value ? '加载失败' : 'Unavailable') : '…') }
 ])
 
 async function load() {
   failed.value = false
   try {
-    masked.value = (await workspaceAPI.access()).masked_key
+    const access = await workspaceAPI.access()
+    masked.value = access.masked_key
+    if (siteConsole) endpoint.value = access.gateway_url || ''
   } catch {
     failed.value = true
   }
@@ -58,7 +67,7 @@ async function load() {
 async function copy(id: string) {
   busy.value = true
   try {
-    await navigator.clipboard.writeText(id === 'key' ? await workspaceAPI.copyKey() : endpoint)
+    await navigator.clipboard.writeText(id === 'key' ? await workspaceAPI.copyKey() : endpoint.value)
     app.showSuccess(zh.value ? '已复制到剪贴板' : 'Copied to clipboard')
   } catch {
     app.showError(zh.value ? '复制失败，请检查浏览器的剪贴板权限' : 'Could not copy. Check clipboard permissions.')

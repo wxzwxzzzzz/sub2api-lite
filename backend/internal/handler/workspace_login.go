@@ -99,7 +99,7 @@ func (h *WorkspaceHandler) LoginDesktop(c *gin.Context) {
 		return
 	}
 	scheme := "http://"
-	if c.Request.TLS != nil {
+	if c.Request.TLS != nil || middleware.IsSiteOwner(c) {
 		scheme = "https://"
 	}
 	if !strings.EqualFold(c.GetHeader("Origin"), scheme+c.Request.Host) || len(c.Request.Header.Values("Origin")) != 1 {

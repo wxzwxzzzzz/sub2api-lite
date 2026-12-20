@@ -8,6 +8,8 @@ import { useAppStore } from '@/stores/app'
 import { updateFavicon } from '@/utils/branding'
 import { isIOSDevice } from '@/utils/device'
 import { flushObservations } from './api/clientObservations'
+import { siteConsole } from './api/url'
+import { haveOwnerAccess, watchConsole } from './siteOwner'
 import './style.css'
 
 function initIOSViewportZoomFix() {
@@ -33,12 +35,22 @@ function initThemeClass() {
 }
 
 async function bootstrap() {
-  // Drop credentials left by an earlier web build on this origin.
-  for (const key of ['auth_token', 'auth_user', 'refresh_token', 'token_expires_at', 'pending_auth_session',
-    'lite.pay.operator', 'lite.pay.project', 'lite.pay.payer']) {
-    localStorage.removeItem(key)
+  if (siteConsole) {
+    if (!await haveOwnerAccess().catch(() => false)) {
+      const { default: SiteLogin } = await import('./SiteLogin.vue')
+      document.title = '号池管理登录 · Sub2API Lite'
+      createApp(SiteLogin).mount('#app')
+      return
+    }
+    watchConsole()
+  } else {
+    // Only the standalone console owns these legacy storage keys.
+    for (const key of ['auth_token', 'auth_user', 'refresh_token', 'token_expires_at', 'pending_auth_session',
+      'lite.pay.operator', 'lite.pay.project', 'lite.pay.payer']) {
+      localStorage.removeItem(key)
+    }
+    sessionStorage.removeItem('auth_expired')
   }
-  sessionStorage.removeItem('auth_expired')
   // Apply theme class globally before app mount to keep all routes consistent.
   initThemeClass()
   initIOSViewportZoomFix()

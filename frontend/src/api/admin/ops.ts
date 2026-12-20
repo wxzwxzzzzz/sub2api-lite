@@ -5,6 +5,7 @@
  */
 
 import { apiClient, buildGatewayUrl } from '../client'
+import { consoleBase } from '../url'
 import type { PaginatedResponse } from '@/types'
 
 export type OpsQueryMode = 'auto' | 'raw' | 'preagg'
@@ -606,9 +607,10 @@ export function subscribeQPS(onMessage: (data: any) => void, options: SubscribeQ
     isConnecting = true
     setStatus(hasConnectedOnce ? 'reconnecting' : 'connecting')
     const wsBaseUrl = options.wsBaseUrl || import.meta.env.VITE_WS_BASE_URL
+    const wsPath = `${consoleBase}api/v1/admin/ops/ws/qps`
     const wsURL = wsBaseUrl
-      ? new URL(`${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${wsBaseUrl}/api/v1/admin/ops/ws/qps`)
-      : new URL(buildGatewayUrl('/api/v1/admin/ops/ws/qps').replace(/^http/, 'ws'))
+      ? new URL(`${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${wsBaseUrl}${wsPath}`)
+      : new URL(buildGatewayUrl(wsPath).replace(/^http/, 'ws'))
 
     ws = new WebSocket(wsURL.toString(), [OPS_WS_BASE_PROTOCOL])
 

@@ -36,6 +36,7 @@ RUN --mount=type=cache,id=lite-pnpm-store,target=/root/.local/share/pnpm/store \
 
 # Copy frontend source and build.
 COPY frontend/ ./
+ARG LITE_SITE_BUILD
 RUN pnpm run build
 
 FROM --platform=${BUILDPLATFORM} ${NODE_IMAGE} AS login-deps

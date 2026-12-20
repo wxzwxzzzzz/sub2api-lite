@@ -72,7 +72,12 @@ func registerRoutes(
 	routes.RegisterCommonRoutes(r)
 
 	// API v1
-	v1 := r.Group("/api/v1", middleware2.LocalConsole())
+	v1 := r.Group("/api/v1", middleware2.SiteConsole())
+	// The site middleware handles session requests before the workspace routes.
+	// A standalone build has no session endpoint.
+	v1.Match([]string{"GET", "POST", "DELETE"}, "/console-session", func(c *gin.Context) {
+		c.AbortWithStatus(404)
+	})
 
 	// 面板 API 限流器：认证接口按用户 ID、公开接口按安全客户端 IP，
 	// 防止高频刷管理面接口打爆数据库（阈值可在系统设置中调整）。

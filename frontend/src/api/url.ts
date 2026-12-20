@@ -1,5 +1,7 @@
 const DEFAULT_API_BASE_URL = '/api/v1'
-const API_BASE_URL = normalizeAPIBaseURL(import.meta.env.VITE_API_BASE_URL)
+export const consoleBase = import.meta.env.BASE_URL
+export const siteConsole = consoleBase === '/sub/'
+const API_BASE_URL = siteConsole ? `${consoleBase}api/v1` : normalizeAPIBaseURL(import.meta.env.VITE_API_BASE_URL)
 
 function normalizePath(path: string): string {
   return path.startsWith('/') ? path : `/${path}`

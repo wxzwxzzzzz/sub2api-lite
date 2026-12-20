@@ -1,7 +1,10 @@
+import { consoleBase } from './url'
+
 export const ADMIN_UI_REQUEST_HEADER = 'X-Admin-UI-Request'
 export const USER_UI_REQUEST_HEADER = 'X-User-UI-Request'
 
 function isAdminPath(path: string): boolean {
+  if (path.startsWith(consoleBase)) path = path.slice(consoleBase.length - 1)
   return (
     path === '/admin' ||
     path.startsWith('/admin/') ||

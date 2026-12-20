@@ -32,7 +32,7 @@
         <div class="flex items-center gap-5 text-xs">
           <span>账号总成本 <Metric :value="r.cost" :currency="r.currency" /></span>
           <span>未启用 <Metric :value="r.storedNow" /></span>
-          <a class="ml-auto text-primary-600 hover:underline" :href="'/degradation?merchant=' + r.id" target="_blank" rel="noopener">降智分析 ↗</a>
+          <a class="ml-auto text-primary-600 hover:underline" :href="consoleBase + 'degradation?merchant=' + r.id" target="_blank" rel="noopener">降智分析 ↗</a>
         </div>
         <div class="flex flex-wrap gap-x-5 gap-y-2 border-t pt-3 text-xs dark:border-dark-700">
           <span>购入满 7 天 <Metric :value="r.mature" /> 份 · 当时已启用 <Metric :value="r.activated" /> / 在库 <Metric :value="r.stored" />
@@ -79,6 +79,7 @@
   <p v-else class="card p-12 text-center text-gray-500">暂无匹配的账号采购记录</p>
 </template>
 <script setup lang="ts">
+import { consoleBase } from '@/api/url'
 import { computed, ref, watch } from 'vue'
 import { accountAudio, type OverviewRows } from '@/api/admin/accountAudio'
 import { dateTime, type Books, type Owner } from '@/api/purchaseBook'

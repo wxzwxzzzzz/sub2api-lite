@@ -7,7 +7,12 @@
         </button>
         <h1 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t(String(route.meta.titleKey || 'nav.dashboard')) }}</h1>
       </div>
-      <LocaleSwitcher />
+      <div class="flex items-center gap-3">
+        <LocaleSwitcher />
+        <button v-if="siteConsole" class="btn-ghost px-3 py-2 text-sm" type="button" @click="leaveConsole">
+          {{ locale.startsWith('zh') ? '退出登录' : 'Sign out' }}
+        </button>
+      </div>
     </div>
   </header>
 </template>
@@ -18,8 +23,10 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
 import Icon from '@/components/icons/Icon.vue'
+import { siteConsole } from '@/api/url'
+import { leaveConsole } from '@/siteOwner'
 
 const app = useAppStore()
 const route = useRoute()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 </script>

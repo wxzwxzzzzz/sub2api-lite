@@ -193,7 +193,7 @@
           <article v-for="row in visibleAccessStock" :key="row.id" class="card space-y-2 p-3 text-sm" data-testid="access-stock">
             <div class="flex items-center justify-between gap-2">
               <strong class="truncate">{{ row.name }}</strong>
-              <a class="shrink-0 text-xs text-primary-600 hover:underline" :href="'/operations?job=' + row.job_id">操作日志 ↗</a>
+              <a class="shrink-0 text-xs text-primary-600 hover:underline" :href="consoleBase + 'operations?job=' + row.job_id">操作日志 ↗</a>
             </div>
             <p class="truncate text-xs text-gray-500">{{ row.email }}</p>
             <AccessSnapshot :snapshot="row.snapshot" />
@@ -202,7 +202,7 @@
             <div class="flex items-center justify-between gap-2 border-t pt-2 text-xs dark:border-dark-700">
               <div class="min-w-0">
                 <MerchantName :shop="row.shop" :merchant="row.merchant" />
-                · <a class="whitespace-nowrap text-primary-600 hover:underline" :href="'/admin/auto-login?order=' + row.order_id">采购 #{{ row.order_id }}</a>
+                · <a class="whitespace-nowrap text-primary-600 hover:underline" :href="consoleBase + 'admin/auto-login?order=' + row.order_id">采购 #{{ row.order_id }}</a>
               </div>
               <strong class="shrink-0" :title="'购号 ' + money(row.cost, row.currency) + ' ＋ 接码 ' + money(row.phone_cost, row.currency)">合计 {{ money(row.total_cost, row.currency) }}</strong>
             </div>
@@ -292,6 +292,7 @@
 </template>
 
 <script setup lang="ts">
+import { consoleBase } from '@/api/url'
 import { ref, reactive, computed, onMounted, onUnmounted, toRaw, watch } from 'vue'
 import { useEventListener, useIntervalFn, useStorage } from '@vueuse/core'
 import { useI18n } from 'vue-i18n'

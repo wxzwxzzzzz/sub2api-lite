@@ -1,7 +1,7 @@
 import { apiClient } from './client'
 
 type ProxyEndpoint = { host: string; port: number }
-type Access = { masked_key: string }
+type Access = { masked_key: string; gateway_url?: string }
 
 export type ProcurementProduct = 'chatgpt-plus' | 'openai-phone-verification'
 

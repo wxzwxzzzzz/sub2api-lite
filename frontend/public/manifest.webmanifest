@@ -1,4 +1,4 @@
 {
-  "scope": "/",
+  "scope": "./",
   "display": "standalone"
 }

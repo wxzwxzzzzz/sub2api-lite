@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -49,7 +50,11 @@ func maskedKey(key string) gin.H {
 
 func (h *WorkspaceHandler) Access(c *gin.Context) {
 	if _, key, ok := h.key(c); ok {
-		response.Success(c, maskedKey(key))
+		access := maskedKey(key)
+		if middleware.IsSiteOwner(c) {
+			access["gateway_url"] = os.Getenv("LITE_GATEWAY_URL")
+		}
+		response.Success(c, access)
 	}
 }
 

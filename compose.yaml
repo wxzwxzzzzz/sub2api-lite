@@ -1,7 +1,10 @@
 name: sub2api-lite-personal
 services:
   app:
-    build: .
+    build:
+      context: .
+      args:
+        LITE_SITE_BUILD: "${LITE_CONSOLE_HOST:+1}"
     # Only the default bridge gateway may forward this loopback-bound port.
     command:
       - /bin/sh
@@ -23,6 +26,9 @@ services:
       SERVER_PORT: "8080"
       SERVER_MODE: release
       RUN_MODE: simple
+      LITE_CONSOLE_HOST: "${LITE_CONSOLE_HOST:-}"
+      LITE_NEW_API_URL: "${LITE_NEW_API_URL:-}"
+      LITE_GATEWAY_URL: "${LITE_GATEWAY_URL:-}"
       LITE_PRICEAI_PROXY: "${LITE_PRICEAI_PROXY:-}"
       DATABASE_HOST: postgres
       DATABASE_PORT: "5432"

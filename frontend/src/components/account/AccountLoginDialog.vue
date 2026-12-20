@@ -8,7 +8,7 @@
         <p>{{ names[current.phase || current.status] || names[current.status] || current.status }}</p>
         <p v-if="current.reason && current.status !== 'done'" class="mt-1 text-xs text-gray-500">{{ names[current.reason] || current.reason }}</p>
         <button v-if="current.phase === 'login_manual' && current.status === 'checking'" class="btn btn-primary mt-3" @click="handoffs.open(current)">打开浏览器</button>
-        <a class="mt-2 block text-xs text-primary-600 hover:underline" :href="'/operations?job=' + current.id" target="_blank" rel="noopener">操作日志 ↗</a>
+        <a class="mt-2 block text-xs text-primary-600 hover:underline" :href="consoleBase + 'operations?job=' + current.id" target="_blank" rel="noopener">操作日志 ↗</a>
       </div>
       <template v-if="books && !running && current?.status !== 'done'">
         <label v-if="adding" class="block">
@@ -42,6 +42,7 @@
 </template>
 
 <script setup lang="ts">
+import { consoleBase } from '@/api/url'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
 import { bookAPI, cancelLoginJob, names, type Books } from '@/api/purchaseBook'

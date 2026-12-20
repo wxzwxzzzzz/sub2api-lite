@@ -91,7 +91,7 @@
                   <span v-else>{{ names[o.product] }} × {{ o.quantity }}</span>
                 </td>
                 <td class="tabular-nums">{{ o.merchant_order || '—' }}
-                  <small><a :href="'/operations?order=' + o.id" target="_blank" rel="noopener" class="hover:underline">#{{ o.id }} · 日志</a></small>
+                  <small><a :href="consoleBase + 'operations?order=' + o.id" target="_blank" rel="noopener" class="hover:underline">#{{ o.id }} · 日志</a></small>
                 </td>
                 <td class="text-right font-medium tabular-nums">{{ money(o.paid, o.currency) }}</td>
                 <td>
@@ -168,7 +168,7 @@
                     </button>
                     <button v-if="s.product === 'phone' && s.state === 'ready'" @click="edit = { action: 'consume', stock: s }">登记消耗</button>
                     <button v-if="books.delivery_units?.[s.id]" @click="viewItem(s.id)">查看卡密</button>
-                    <a v-if="job" :href="'/operations?job=' + job.id" target="_blank" rel="noopener"
+                    <a v-if="job" :href="consoleBase + 'operations?job=' + job.id" target="_blank" rel="noopener"
                       class="text-primary-600 hover:underline dark:text-primary-400">日志</a>
                     <button :aria-expanded="expanded === s.id" @click="expanded = expanded === s.id ? undefined : s.id">{{ expanded === s.id ? '收起' : '更多' }}</button>
                   </td>
@@ -186,7 +186,7 @@
                       <button v-if="canLogin(s)" @click="materialsOpen = true">补充登录资料</button>
                     </div>
                     <div v-for="j in tasks" :key="j.id" class="mt-2 flex flex-wrap items-center gap-3 text-xs">
-                      <a class="text-primary-600 hover:underline" :href="'/operations?job=' + j.id" target="_blank" rel="noopener">
+                      <a class="text-primary-600 hover:underline" :href="consoleBase + 'operations?job=' + j.id" target="_blank" rel="noopener">
                         {{ j.unit_id ? '首次登录' : '自动补登' }} #{{ j.id }}</a>
                       <span>{{ names[j.phase || ''] || names[j.status] }} · {{ dateTime(j.updated_at) }}</span>
                       <span v-if="j.status !== 'done' && j.reason && j.reason !== 'verified'">{{ names[j.reason] || j.reason }}</span>
@@ -239,7 +239,7 @@
               @click="loginUnit = undefined; loginOwner = owner(j.account_id)">重新登录</button>
             <button v-if="j.status === 'checking' && j.phase === 'login_manual'" @click="handoffs.open(j)">打开浏览器</button>
             <button v-if="['login','checking','renew','verify'].includes(j.status)" :disabled="cancellingJobs.has(j.id)" @click="cancelLogin(j)">取消登录</button>
-            <a class="ml-auto text-primary-600 hover:underline" :href="'/operations?job=' + j.id" target="_blank" rel="noopener">日志</a>
+            <a class="ml-auto text-primary-600 hover:underline" :href="consoleBase + 'operations?job=' + j.id" target="_blank" rel="noopener">日志</a>
           </div>
         </details>
       </template>
@@ -292,6 +292,7 @@
 </template>
 
 <script setup lang="ts">
+import { consoleBase } from '@/api/url'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import { dateRange, rangeBounds } from '@/utils/dateRange'
 import { computed, onMounted, ref, watch } from 'vue'
