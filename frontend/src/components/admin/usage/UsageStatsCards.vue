@@ -6,7 +6,7 @@
       <p class="stat-details">{{ t('usage.inSelectedRange') }}</p>
     </div>
     <div class="card p-4">
-      <p class="stat-label">{{ t('usage.totalTokens') }}<Icon name="bolt" size="sm" class="text-amber-500" /></p>
+      <p class="stat-label">{{ t('usage.tokenUsage') }}<Icon name="bolt" size="sm" class="text-amber-500" /></p>
       <p class="my-1 text-xl font-bold" :title="stats?.total_tokens?.toLocaleString()">{{ formatTokens(stats?.total_tokens) }}</p>
       <p class="stat-details">
         <span>{{ t('usage.in') }} {{ formatTokens(stats?.total_input_tokens) }}</span>
@@ -23,7 +23,7 @@
       </p>
     </div>
     <div class="card p-4">
-      <p class="stat-label">{{ t('usage.totalCost') }}<Icon name="dollar" size="sm" class="text-green-500" /></p>
+      <p class="stat-label">{{ t('usage.actualSpending') }}<Icon name="dollar" size="sm" class="text-green-500" /></p>
       <p class="my-1 break-all text-xl font-bold text-green-600">{{ formatUsageCost(stats?.total_actual_cost) }}</p>
       <p class="stat-details">
         <span v-if="showAccountCost && totalAccountCost != null" class="text-orange-500">
