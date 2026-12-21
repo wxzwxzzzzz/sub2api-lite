@@ -1932,6 +1932,8 @@
         </div>
       </div>
 
+      <LiteProxySelect v-if="show && !isSparkShadow" v-model="form.proxy_id" />
+
       <UpstreamRequestIdHeaderField
         v-model="upstreamRequestIdHeader"
         :platform="account.platform"
@@ -3465,6 +3467,7 @@ import type {
 } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import AccountConcurrencyFields from './AccountConcurrencyFields.vue'
+import LiteProxySelect from './LiteProxySelect.vue'
 import Select from '@/components/common/Select.vue'
 import HelpTooltip from '@/components/common/HelpTooltip.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
@@ -4688,7 +4691,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   })
   form.name = newAccount.name
   form.notes = newAccount.notes || ''
-  form.proxy_id = newAccount.proxy_id
+  form.proxy_id = newAccount.extra?.lite_proxy_choice ?? 0
   concurrencyMode.value = newAccount.extra?.concurrency_mode === 'fixed' ? 'fixed' : 'auto'
   form.concurrency = Math.max(1, newAccount.concurrency || 1)
   form.load_factor = newAccount.load_factor ?? null
@@ -5713,6 +5716,9 @@ const handleSubmit = async () => {
   }
 
   const updatePayload: Record<string, unknown> = { ...form }
+  if (isSparkShadow.value || form.proxy_id === (props.account.extra?.lite_proxy_choice ?? 0)) {
+    delete updatePayload.proxy_id
+  }
   try {
     if (form.expires_at === null) {
       updatePayload.expires_at = 0

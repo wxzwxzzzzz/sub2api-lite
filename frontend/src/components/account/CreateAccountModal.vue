@@ -964,6 +964,8 @@
         </div>
       </div>
 
+      <LiteProxySelect v-if="show" v-model="form.proxy_id" />
+
       <UpstreamRequestIdHeaderField
         v-model="upstreamRequestIdHeader"
         :platform="form.platform"
@@ -1596,6 +1598,7 @@ import type {
 } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import AccountConcurrencyFields from './AccountConcurrencyFields.vue'
+import LiteProxySelect from './LiteProxySelect.vue'
 import Select from '@/components/common/Select.vue'
 import UpstreamRequestIdHeaderField from '@/components/account/UpstreamRequestIdHeaderField.vue'
 import OpenAIImageSizeTiersField from '@/components/account/OpenAIImageSizeTiersField.vue'
@@ -1748,6 +1751,7 @@ const syncPreviewCredentials = computed(() => {
     type: form.type,
     base_url: apiKeyBaseUrl.value.trim() || undefined,
     api_key: apiKeyValue.value,
+    ...(form.proxy_id ? { proxy_id: form.proxy_id } : {}),
     ...(modelMapping ? { model_mapping: modelMapping } : {})
   }
 })
@@ -1995,7 +1999,7 @@ const form = reactive({
   platform: DEFAULT_PLATFORM,
   type: 'oauth' as AccountType,
   credentials: {} as Record<string, unknown>,
-  proxy_id: null as number | null,
+  proxy_id: 0 as number | null,
   concurrency: 10,
   load_factor: null as number | null,
   priority: 1,
@@ -2256,7 +2260,7 @@ const resetForm = () => {
   form.notes = ''
   form.type = 'oauth'
   form.credentials = {}
-  form.proxy_id = null
+  form.proxy_id = 0
   concurrencyMode.value = 'auto'
   form.concurrency = 10
   form.load_factor = null
@@ -2736,7 +2740,7 @@ const handleOpenAIImportCodexSession = async (content: string) => {
       content: trimmed,
       name: form.name,
       notes: form.notes || null,
-      proxy_id: form.proxy_id,
+      proxy_id: form.proxy_id || undefined,
       concurrency: form.concurrency,
       load_factor: form.load_factor ?? undefined,
       priority: form.priority,

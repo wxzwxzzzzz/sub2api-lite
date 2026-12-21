@@ -1645,9 +1645,10 @@ func (h *AccountHandler) ApplyOAuthCredentials(c *gin.Context) {
 			response.BadRequest(c, "此账号不支持手动验证")
 			return
 		}
-		// The server-side session already holds the original redirect URI and proxy.
+		// Reject an authorization started before the account changed its outlet.
+		choice := existing.LiteProxyChoice()
 		tokenInfo, err := h.openaiOAuthService.ExchangeCode(ctx, &service.OpenAIExchangeCodeInput{
-			SessionID: login.SessionID, Code: login.Code, State: login.State,
+			SessionID: login.SessionID, Code: login.Code, State: login.State, ProxyID: &choice,
 		})
 		if err != nil {
 			writeAuthFailure(c, err)
@@ -3137,6 +3138,7 @@ func (h *AccountHandler) SyncUpstreamModels(c *gin.Context) {
 // POST /api/v1/admin/accounts/models/sync-upstream-preview
 func (h *AccountHandler) SyncUpstreamModelsPreview(c *gin.Context) {
 	var req struct {
+		ProxyID      *int64            `json:"proxy_id"`
 		Platform     string            `json:"platform" binding:"omitempty,oneof=openai"`
 		Type         string            `json:"type" binding:"required,oneof=apikey"`
 		BaseURL      string            `json:"base_url"`
@@ -3161,6 +3163,21 @@ func (h *AccountHandler) SyncUpstreamModelsPreview(c *gin.Context) {
 			"base_url":      req.BaseURL,
 			"model_mapping": modelMapping,
 		},
+	}
+
+	if h.openaiOAuthService != nil {
+		proxy, err := h.openaiOAuthService.LiteProxy(c.Request.Context(), req.ProxyID)
+		if err != nil {
+			response.ErrorFrom(c, err)
+			return
+		}
+		if proxy != nil {
+			tempAccount.ProxyID = &proxy.ID
+			tempAccount.Proxy = proxy
+		}
+	} else if req.ProxyID != nil && *req.ProxyID > 0 {
+		response.ErrorFrom(c, service.ErrLiteProxyUnavailable)
+		return
 	}
 
 	if h.accountTestService == nil {

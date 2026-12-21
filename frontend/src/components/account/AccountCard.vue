@@ -27,6 +27,9 @@
       <button class="inline-flex shrink-0 items-center gap-1.5 font-medium" :class="status.color" :title="account.error_message || status.text" @click="emit('details')">
         <span class="h-1.5 w-1.5 rounded-full bg-current"></span>{{ status.text }}
       </button>
+      <span v-if="account.extra?.lite_proxy_choice" class="max-w-32 truncate" data-testid="account-proxy-label">
+        {{ account.extra.lite_proxy_choice === -1 ? t('admin.accounts.liteProxy.direct') : (account.proxy?.name || '#' + account.extra.lite_proxy_choice) }}
+      </span>
       <span class="min-w-0 truncate capitalize" :title="plan">{{ plan }}</span>
       <span v-if="!snapshot && !accessPending && account.status === 'active' && canSetTraining(account)" class="shrink-0 truncate text-[11px]"
         :title="t('admin.accounts.trainingSharing') + ' · ' + t(trainingStatusKey(account.extra?.privacy_mode))">

@@ -78,7 +78,9 @@ export async function completeLogin(input, report = () => {}, options = {}) {
   if (process.env.LITE_LOGIN_BROWSER) launch.executablePath = process.env.LITE_LOGIN_BROWSER
   if (input.proxy_url) {
     const proxy = new URL(input.proxy_url)
-    launch.proxy = { server: `${proxy.protocol}//${proxy.host}` }
+    const protocol = proxy.protocol === 'socks5h:' ? 'socks5:' : proxy.protocol
+    if (protocol === 'socks5:' && proxy.username) throw new Error('proxy')
+    launch.proxy = { server: `${protocol}//${proxy.host}` }
     if (proxy.username) launch.proxy.username = decodeURIComponent(proxy.username)
     if (proxy.password) launch.proxy.password = decodeURIComponent(proxy.password)
   }

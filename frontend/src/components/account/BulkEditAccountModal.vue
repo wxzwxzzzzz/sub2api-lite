@@ -745,6 +745,14 @@
         </div>
       </div>
 
+      <div class="space-y-2">
+        <label class="flex items-center gap-2 text-sm font-medium">
+          <input v-model="enableProxy" type="checkbox" class="h-4 w-4 rounded accent-primary-600" />
+          {{ t('admin.accounts.liteProxy.bulk') }}
+        </label>
+        <LiteProxySelect v-if="enableProxy" v-model="proxyChoice" />
+      </div>
+
       <!-- Concurrency & Priority -->
       <div class="grid grid-cols-2 gap-4 border-t border-gray-200 pt-4 dark:border-dark-600 lg:grid-cols-3">
         <div>
@@ -1447,6 +1455,7 @@ import type {
 } from '@/types'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import AccountConcurrencyFields from './AccountConcurrencyFields.vue'
+import LiteProxySelect from './LiteProxySelect.vue'
 import Select from '@/components/common/Select.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -1611,6 +1620,8 @@ const headerOverrideAllowVariables = computed(
     targetSelectedTypes.value.every((type) => type === 'apikey')
 )
 const enableHeaderOverride = ref(false)
+const enableProxy = ref(false)
+const proxyChoice = ref<number | null>(0)
 const enableConcurrency = ref(false)
 const enableLoadFactor = ref(false)
 const enablePriority = ref(false)
@@ -1897,6 +1908,7 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     return updates.extra as Record<string, unknown>
   }
 
+  if (enableProxy.value) updates.proxy_id = proxyChoice.value
   if (enableConcurrency.value) {
     ensureExtra().concurrency_mode = concurrencyMode.value
     if (concurrencyMode.value === 'fixed') updates.concurrency = concurrency.value
@@ -2157,6 +2169,7 @@ const handleSubmit = async () => {
     enableCustomErrorCodes.value ||
     enableInterceptWarmup.value ||
     enableHeaderOverride.value ||
+    enableProxy.value ||
     enableConcurrency.value ||
     enableLoadFactor.value ||
     enablePriority.value ||
@@ -2258,6 +2271,8 @@ watch(
       enableCustomErrorCodes.value = false
       enableInterceptWarmup.value = false
       enableHeaderOverride.value = false
+      enableProxy.value = false
+      proxyChoice.value = 0
       enableConcurrency.value = false
       enableLoadFactor.value = false
       enablePriority.value = false

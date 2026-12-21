@@ -113,7 +113,7 @@
       <div class="card p-5 sm:p-6">
         <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '全局 HTTP 代理' : 'Global HTTP proxy' }}</h2>
         <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
-          {{ zh ? '所有账号共用，长期有效。两项留空并保存即可恢复直连。' : 'Shared by all accounts with no expiry. Clear both fields and save to connect directly.' }}
+          {{ zh ? '仅对选择“继承全局”的账号生效。两项留空并保存后，这些账号将直连。' : 'Applies only to accounts inheriting the global proxy. Clear both fields and save for direct access.' }}
         </p>
         <form class="mt-4 grid grid-cols-[minmax(0,1fr)_6.5rem] items-end gap-3 sm:grid-cols-[1fr_7rem_auto]" @submit.prevent="saveProxy">
           <label class="text-sm dark:text-gray-200">{{ zh ? '主机' : 'Host' }}

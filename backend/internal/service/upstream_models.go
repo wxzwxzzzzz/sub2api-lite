@@ -1412,6 +1412,13 @@ func (s *AccountTestService) fetchAntigravityOAuthUpstreamModels(ctx context.Con
 }
 
 func (s *AccountTestService) doUpstreamModelsRequest(req *http.Request, proxyURL string, account *Account) (*http.Response, error) {
+	if account != nil && account.Platform == PlatformOpenAI && account.ID > 0 {
+		var err error
+		proxyURL, err = liteAccountProxyURL(req.Context(), s.accountRepo, account)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if s.tlsFPProfileService == nil {
 		return s.httpUpstream.DoWithTLS(req, proxyURL, account.ID, account.Concurrency, nil)
 	}

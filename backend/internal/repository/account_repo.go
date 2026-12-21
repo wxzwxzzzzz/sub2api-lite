@@ -200,6 +200,8 @@ func createAccountRecord(ctx context.Context, client *dbent.Client, account *ser
 	}
 
 	account.ID = created.ID
+	account.ProxyID = created.ProxyID
+	account.Extra = created.Extra
 	account.CreatedAt = created.CreatedAt
 	account.UpdatedAt = created.UpdatedAt
 	return nil
@@ -504,6 +506,8 @@ func (r *accountRepository) updateAccount(
 	}
 
 	account.UpdatedAt = updated.UpdatedAt
+	account.ProxyID = updated.ProxyID
+	account.Extra = updated.Extra
 	// 普通账号编辑（如 model_mapping / credentials）也需要立即刷新单账号快照，
 	// 否则网关在 outbox worker 延迟或异常时仍可能读到旧配置。
 	if contextTx == nil {
@@ -575,10 +579,13 @@ func (r *accountRepository) updateLockedAccount(
 		builder.ClearLoadFactor()
 	}
 
-	if account.ProxyID != nil {
-		builder.SetProxyID(*account.ProxyID)
-	} else {
-		builder.ClearProxyID()
+	// Do not feed a resolved (possibly stale) global proxy back as a fixed
+	// selection when a refresh or unrelated edit saves an account snapshot.
+	if choice := settings.LiteProxyChoice; choice != nil {
+		if _, err := client.ExecContext(ctx, `UPDATE accounts SET lite_proxy_choice=$2
+			WHERE id=$1 AND parent_account_id IS NULL AND deleted_at IS NULL`, account.ID, *choice); err != nil {
+			return nil, err
+		}
 	}
 	if account.LastUsedAt != nil {
 		builder.SetLastUsedAt(*account.LastUsedAt)
@@ -2890,17 +2897,11 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		idx++
 	}
 	if updates.ProxyID != nil {
-		// 0 表示清除代理（前端发送 0 而不是 null 来表达清除意图）
-		if *updates.ProxyID == 0 {
-			setClauses = append(setClauses, "proxy_id = NULL")
-			ollamaProxyIdentityChanged = "proxy_id IS NOT NULL"
-		} else {
-			proxyPlaceholder := "$" + itoa(idx)
-			setClauses = append(setClauses, "proxy_id = "+proxyPlaceholder)
-			ollamaProxyIdentityChanged = "proxy_id IS DISTINCT FROM " + proxyPlaceholder
-			args = append(args, *updates.ProxyID)
-			idx++
-		}
+		proxyPlaceholder := "$" + itoa(idx)
+		setClauses = append(setClauses, "lite_proxy_choice = "+proxyPlaceholder)
+		ollamaProxyIdentityChanged = "lite_proxy_choice IS DISTINCT FROM " + proxyPlaceholder
+		args = append(args, *updates.ProxyID)
+		idx++
 	}
 	if updates.Concurrency != nil {
 		setClauses = append(setClauses, "concurrency = $"+itoa(idx))
@@ -3146,7 +3147,7 @@ func (r *accountRepository) BulkUpdate(ctx context.Context, ids []int64, updates
 		if updates.Schedulable != nil && !*updates.Schedulable {
 			shouldSync = true
 		}
-		if shouldSync {
+		if shouldSync || updates.ProxyID != nil {
 			r.syncSchedulerAccountSnapshots(baseCtx, ids)
 		}
 	}

@@ -3,6 +3,17 @@ export default {
       title: 'Account Management',
       description: 'Manage AI platform accounts and credentials',
       createAccount: 'Create Account',
+      liteProxy: {
+        title: 'Account proxy',
+        inherit: 'Inherit global HTTP proxy',
+        direct: 'Direct connection',
+        assigned: 'Assigned node',
+        failed: 'Could not load proxies.',
+        retry: 'Retry',
+        unavailable: 'This node is unavailable. Select another route.',
+        hint: 'Applies to every channel using this account. Requests fail if its fixed proxy is unavailable.',
+        bulk: 'Change account proxy'
+      },
       schedule: {
         action: 'Hours',
         title: 'Account schedule',

@@ -211,12 +211,9 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		},
 		PreferredConnID: preferredConnID,
 		ForceNewConn:    forceNewConn,
-		ProxyURL: func() string {
-			if account.ProxyID != nil && account.Proxy != nil {
-				return account.Proxy.URL()
-			}
-			return ""
-		}(),
+		ResolveProxy: func(ctx context.Context) (string, error) {
+			return liteAccountProxyURL(ctx, s.accountRepo, account)
+		},
 	})
 	if err != nil {
 		var agentDialErr *openAIWSDialError

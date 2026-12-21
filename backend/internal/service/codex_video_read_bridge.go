@@ -1065,6 +1065,10 @@ func (s *OpenAIGatewayService) doOpenAIVideoDirectHTTP(
 			}
 		}
 	}
+	proxyURL, err := liteAccountProxyURL(reqCtx, s.accountRepo, account)
+	if err != nil {
+		return nil, err
+	}
 	resp, err := s.httpUpstream.Do(req, proxyURL, account.ID, account.ConcurrencyLimit())
 	if err != nil {
 		return nil, err

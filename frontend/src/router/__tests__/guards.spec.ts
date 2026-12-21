@@ -9,7 +9,7 @@ describe('personal workspace', () => {
     expect(home.matched[0].redirect).toBeUndefined()
   })
 
-  it.each(['/keys', '/admin/proxies', '/login', '/register', '/setup', '/profile', '/admin/users',
+  it.each(['/keys', '/login', '/register', '/setup', '/profile', '/admin/users',
     '/admin/channels/pricing', '/admin/channels/monitor',
     '/admin/subscriptions', '/payment', '/redeem', '/affiliate', '/admin/dashboard'
   ])('sends obsolete route %s home', path => {
@@ -30,7 +30,7 @@ describe('personal workspace', () => {
     }
   })
 
-  it.each(['/usage', '/degradation', '/operations', '/admin/auto-login', '/admin/accounts', '/admin/channels', '/admin/settings'])(
+  it.each(['/usage', '/degradation', '/operations', '/admin/auto-login', '/admin/accounts', '/admin/channels', '/admin/proxies', '/admin/settings'])(
     'retains %s without an authentication guard', path => {
       const match = router.resolve(path)
       expect(match.name).toBeTruthy()

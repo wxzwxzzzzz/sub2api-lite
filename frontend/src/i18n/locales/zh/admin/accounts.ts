@@ -3,6 +3,17 @@ export default {
       title: '账号管理',
       description: '管理 AI 平台账号和 Cookie',
       createAccount: '添加账号',
+      liteProxy: {
+        title: '账号代理 IP',
+        inherit: '继承全局 HTTP 代理',
+        direct: '直连',
+        assigned: '已绑定节点',
+        failed: '无法加载代理列表。',
+        retry: '重试',
+        unavailable: '该节点已不可用，请重新选择。',
+        hint: '所有使用此账号的渠道共用该出口。固定节点不可用时，该账号的请求会失败。',
+        bulk: '批量修改账号代理 IP'
+      },
       schedule: {
         action: '定时',
         title: '定时开关',

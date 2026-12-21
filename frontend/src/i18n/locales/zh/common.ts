@@ -202,7 +202,7 @@ export default {
     operationLog: '操作日志',
     autoLogin: '自动登录',
     plugins: '插件管理',
-    proxies: 'IP管理',
+    proxies: '代理管理',
     redeemCodes: '兑换码',
     ops: '运维监控',
     promoCodes: '优惠码',

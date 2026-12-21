@@ -82,12 +82,9 @@ func (s *adminServiceImpl) verifyManualAccess(ctx context.Context, a *Account, i
 		}
 		id, _ = input.Credentials["chatgpt_account_id"].(string)
 	}
-	proxy := ""
-	if a.ProxyID != nil {
-		if a.Proxy == nil || a.Proxy.URL() == "" {
-			return 0, infraerrors.Conflict("REAUTH_PROXY_UNAVAILABLE", "无法使用账号代理验证登录")
-		}
-		proxy = a.Proxy.URL()
+	proxy, proxyErr := liteAccountProxyURL(ctx, s.accountRepo, a)
+	if proxyErr != nil {
+		return 0, infraerrors.Conflict("REAUTH_PROXY_UNAVAILABLE", "无法使用账号代理验证登录")
 	}
 	unconfirmed := infraerrors.Conflict("REAUTH_UNCONFIRMED", "新登录未通过上游验证，账号仍需二验")
 	if s.privacyClientFactory == nil || strings.TrimSpace(id) == "" {

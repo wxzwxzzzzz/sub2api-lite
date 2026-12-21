@@ -137,7 +137,7 @@ func TestLockAndMergeAccountExtraKeepsLatestGrokManagedKeys(t *testing.T) {
 			require.NoError(t, err)
 			mock.ExpectQuery(`(?s)`+regexp.QuoteMeta("SELECT")+`.*`+regexp.QuoteMeta("FOR NO KEY UPDATE")).
 				WithArgs(int64(41), service.PlatformGrok, tt.accountType, string(credentials), nil).
-				WillReturnRows(sqlmock.NewRows(openCodeGoMergeMockColumns()).AddRow(false, true, nil, nil, nil, false, nil, nil, tt.databaseModels, tt.databaseMetadata, nil, nil))
+				WillReturnRows(sqlmock.NewRows(openCodeGoMergeMockColumns()).AddRow(false, true, nil, nil, nil, false, nil, nil, tt.databaseModels, tt.databaseMetadata, nil, nil, nil))
 
 			account := &service.Account{
 				ID:          41,

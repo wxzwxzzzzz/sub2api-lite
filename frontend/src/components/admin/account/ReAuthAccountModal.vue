@@ -386,7 +386,7 @@ const handleGenerateUrl = async () => {
   if (!props.account) return
 
   if (isOpenAILike.value) {
-    await openaiOAuth.generateAuthUrl(props.account.proxy_id)
+    await openaiOAuth.generateAuthUrl(props.account.extra?.lite_proxy_choice ?? 0)
   } else if (isGemini.value) {
     const creds = (props.account.credentials || {}) as Record<string, unknown>
     const tierId = typeof creds.tier_id === 'string' ? creds.tier_id : undefined
@@ -429,7 +429,7 @@ const handleExchangeCode = async () => {
           authorization: { session_id: sessionId, code: authCode.trim(), state: stateToUse }
         }, oauthClient.traceContext())
       } else {
-        const tokenInfo = await oauthClient.exchangeAuthCode(authCode.trim(), sessionId, stateToUse, props.account.proxy_id)
+        const tokenInfo = await oauthClient.exchangeAuthCode(authCode.trim(), sessionId, stateToUse, props.account.extra?.lite_proxy_choice ?? 0)
         if (!tokenInfo) return
         updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {
           type: 'oauth',
@@ -662,7 +662,7 @@ const handleValidateRefreshToken = async (refreshTokenInput: string) => {
     openaiOAuth.loading.value = true
     openaiOAuth.error.value = ''
     try {
-      const tokenInfo = await openaiOAuth.validateRefreshToken(refreshToken, props.account.proxy_id)
+      const tokenInfo = await openaiOAuth.validateRefreshToken(refreshToken, props.account.extra?.lite_proxy_choice ?? 0)
       if (!tokenInfo) return
 
       const updatedAccount = await adminAPI.accounts.applyOAuthCredentials(props.account.id, {

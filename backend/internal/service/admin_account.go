@@ -304,6 +304,10 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 		return nil, err
 	}
 	proxyID := source.ProxyID
+	if _, ok := s.accountRepo.(LiteProxyResolver); ok {
+		choice := source.LiteProxyChoice()
+		proxyID = &choice
+	}
 	if source.ProxyFallbackOriginID != nil {
 		// Proxy fallback is transient runtime state; duplicate the configured origin.
 		proxyID = source.ProxyFallbackOriginID
@@ -541,6 +545,9 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 }
 
 func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccountInput) (*Account, error) {
+	if err := s.validateLiteProxyChoice(ctx, input.ProxyID); err != nil {
+		return nil, err
+	}
 	if input.InventoryJobID != nil {
 		return s.createInventoryAccount(ctx, input)
 	}
@@ -822,6 +829,11 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if input.Extra == nil {
 		account.Extra = prepareCodexFingerprintExtraForUpdate(account, account.Extra)
 	}
+	if input.ProxyID != nil && !account.IsCredentialShadow() {
+		if err := s.validateLiteProxyChoice(ctx, input.ProxyID); err != nil {
+			return nil, err
+		}
+	}
 	// 影子代理恒继承母账号(由 propagateProxyToShadows 同步),不接受独立编辑——外审 B/P1;
 	// 否则要等母账号下次改 proxy 才被覆盖,期间影子会出现"有时继承、有时独立"的漂移。
 	if input.ProxyID != nil && !account.IsCredentialShadow() {
@@ -941,9 +953,13 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		updater, _ = s.accountRepo.(AccountEditRepository)
 	}
 	if updater != nil {
+		var proxyChoice *int64
+		if !account.IsCredentialShadow() {
+			proxyChoice = input.ProxyID
+		}
 		if err := updater.UpdateSelectedFields(
 			ctx, account, AccountEditFields{
-				SetName: input.Name != "", SetNotes: input.Notes != nil, VerifiedAccessJobID: verifiedJobID,
+				SetName: input.Name != "", SetNotes: input.Notes != nil, VerifiedAccessJobID: verifiedJobID, LiteProxyChoice: proxyChoice,
 			},
 		); err != nil {
 			return nil, err
@@ -1228,6 +1244,9 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 		repoUpdates.Name = &input.Name
 	}
 	if input.ProxyID != nil {
+		if err := s.validateLiteProxyChoice(ctx, input.ProxyID); err != nil {
+			return nil, err
+		}
 		repoUpdates.ProxyID = input.ProxyID
 	}
 	if input.Concurrency != nil {

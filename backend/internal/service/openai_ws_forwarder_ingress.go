@@ -965,12 +965,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		HeadersFactory: func(factoryCtx context.Context, headers http.Header) (http.Header, error) {
 			return s.refreshOpenAIAgentIdentityHeaders(factoryCtx, account, headers)
 		},
-		ProxyURL: func() string {
-			if account.ProxyID != nil && account.Proxy != nil {
-				return account.Proxy.URL()
-			}
-			return ""
-		}(),
+		ResolveProxy: func(ctx context.Context) (string, error) {
+			return liteAccountProxyURL(ctx, s.accountRepo, account)
+		},
 		ForceNewConn: false,
 	}
 	pool := s.getOpenAIWSConnPool()

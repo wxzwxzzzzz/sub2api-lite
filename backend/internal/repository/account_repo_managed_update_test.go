@@ -29,7 +29,7 @@ func TestLockAndMergeAccountExtraProtectsOllamaManagedFields(t *testing.T) {
 			mock.ExpectQuery(`(?s)`+regexp.QuoteMeta("SELECT")+`.*`+regexp.QuoteMeta("FOR NO KEY UPDATE")).
 				WithArgs(int64(29), service.PlatformAnthropic, service.AccountTypeAPIKey, `{"api_key":"key","base_url":"https://ollama.com"}`, nil).
 				WillReturnRows(sqlmock.NewRows(openCodeGoMergeMockColumns()).
-					AddRow(identityUnchanged, true, []byte(`"local-ciphertext"`), []byte(`true`), []byte(`{"status":"ok"}`), false, nil, nil, nil, nil, nil, nil))
+					AddRow(identityUnchanged, true, []byte(`"local-ciphertext"`), []byte(`true`), []byte(`{"status":"ok"}`), false, nil, nil, nil, nil, nil, nil, nil))
 
 			account := &service.Account{
 				ID: 29, Platform: service.PlatformAnthropic, Type: service.AccountTypeAPIKey,
@@ -88,7 +88,7 @@ func TestUpdateSelectedFieldsRollsBackWhenOutboxFails(t *testing.T) {
 	mock.ExpectQuery(`(?s)`+regexp.QuoteMeta("SELECT")+`.*`+regexp.QuoteMeta("FOR NO KEY UPDATE")).
 		WithArgs(int64(27), service.PlatformOpenAI, service.AccountTypeAPIKey, `{"api_key":"sk-test"}`, nil).
 		WillReturnRows(sqlmock.NewRows(openCodeGoMergeMockColumns()).
-			AddRow(false, true, nil, nil, nil, false, nil, nil, nil, nil, nil, nil))
+			AddRow(false, true, nil, nil, nil, false, nil, nil, nil, nil, nil, nil, nil))
 	mock.ExpectExec(`(?s)UPDATE .*accounts.*SET.*WHERE .*id.*`).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`(?s)SELECT .* FROM "accounts" WHERE "id" = \$1`).
@@ -199,7 +199,7 @@ func TestLockAndMergeAccountExtraPreservesTrainingChoice(t *testing.T) {
 	defer func() { _ = client.Close() }()
 	mock.ExpectQuery(`(?s)SELECT.*FOR NO KEY UPDATE`).
 		WillReturnRows(sqlmock.NewRows(openCodeGoMergeMockColumns()).
-			AddRow(false, true, nil, nil, nil, false, nil, nil, nil, nil, `"training_on"`, `true`))
+			AddRow(false, true, nil, nil, nil, false, nil, nil, nil, nil, `"training_on"`, `true`, nil))
 	row := &service.Account{ID: 27, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
 		Extra: map[string]any{"training_allowed": false, "privacy_mode": "training_off"}}
 	got, err := lockAndMergeAccountExtra(context.Background(), client, row)

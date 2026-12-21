@@ -57,12 +57,15 @@ func getSharedReqClient(opts reqClientOptions) (*req.Client, error) {
 		// 在同一出口 IP 下稳定通过，故改用 Firefox 指纹。
 		client = client.ImpersonateFirefox()
 	}
-	trimmed, _, err := proxyurl.Parse(opts.ProxyURL)
+	_, parsed, err := proxyurl.Parse(opts.ProxyURL)
 	if err != nil {
 		return nil, err
 	}
-	if trimmed != "" {
-		client.SetProxyURL(trimmed)
+	if parsed != nil {
+		client.SetProxy(http.ProxyURL(parsed))
+	} else {
+		// An explicitly direct account must not inherit the server's HTTPS_PROXY.
+		client.SetProxy(nil)
 	}
 	client = instrumentReqClient(client)
 

@@ -113,6 +113,7 @@ const items = [
   { path: '/', label: 'nav.dashboard', icon: 'home' },
   { path: '/admin/accounts', label: 'nav.accounts', icon: 'globe' },
   { path: '/admin/channels', label: 'nav.channels', icon: 'server' },
+  { path: '/admin/proxies', label: 'nav.proxies', icon: 'link' },
   { path: '/admin/procurement', label: 'nav.procurement', icon: 'shoppingBag' },
   { path: '/admin/auto-login', label: 'nav.autoLogin', icon: 'play' },
   { path: '/usage', label: 'nav.usage', icon: 'chart' },

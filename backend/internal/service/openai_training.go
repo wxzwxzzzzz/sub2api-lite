@@ -178,15 +178,8 @@ func syncCurrentTraining(ctx context.Context, repo AccountRepository, proxies Pr
 	}
 
 	mode := PrivacyModeFailed
-	proxyURL := ""
-	if current.ProxyID != nil {
-		if proxies != nil {
-			if proxy, lookupErr := proxies.GetByID(ctx, *current.ProxyID); lookupErr == nil && proxy != nil {
-				proxyURL = proxy.URL()
-			}
-		}
-	}
-	if current.ProxyID == nil || proxyURL != "" {
+	proxyURL, proxyErr := liteAccountProxyURL(ctx, proxies, current)
+	if proxyErr == nil {
 		mode = setOpenAITraining(ctx, factory, current.GetCredential("access_token"), proxyURL, allowed)
 	}
 	if ctx.Err() != nil && mode != trainingMode(allowed) {

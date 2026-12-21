@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -111,25 +112,21 @@ type OpenAIGenerateAuthURLRequest struct {
 	RedirectURI string `json:"redirect_uri"`
 }
 
-// OAuth exchanges happen before the account exists, so use the workspace proxy directly.
-func (h *OpenAIOAuthHandler) personalProxy(c *gin.Context) (*service.Proxy, bool) {
-	proxies, err := h.adminService.GetAllProxies(c.Request.Context())
-	if err != nil {
-		writeAuthFailure(c, err)
-		return nil, false
+// Reauthorization uses the saved account choice, even if a browser still has an
+// old account snapshot. Unsaved accounts use their selected node or the default.
+func (h *OpenAIOAuthHandler) resolveAccountChoice(c *gin.Context, choice **int64) bool {
+	event := authEvent(c)
+	if event == nil || event.AccountID <= 0 {
+		return true
 	}
-	if len(proxies) == 0 {
-		return nil, true
+	account, err := h.adminService.GetAccount(c.Request.Context(), event.AccountID)
+	if err != nil || account == nil {
+		writeAuthFailure(c, service.ErrLiteProxyUnavailable)
+		return false
 	}
-	return &proxies[0], true
-}
-
-func (h *OpenAIOAuthHandler) personalProxyID(c *gin.Context) (*int64, bool) {
-	p, ok := h.personalProxy(c)
-	if p == nil {
-		return nil, ok
-	}
-	return &p.ID, true
+	selected := account.LiteProxyChoice()
+	*choice = &selected
+	return true
 }
 
 // GenerateAuthURL generates OpenAI OAuth authorization URL
@@ -137,17 +134,18 @@ func (h *OpenAIOAuthHandler) personalProxyID(c *gin.Context) (*int64, bool) {
 func (h *OpenAIOAuthHandler) GenerateAuthURL(c *gin.Context) {
 	var req OpenAIGenerateAuthURLRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		// Allow empty body
-		req = OpenAIGenerateAuthURLRequest{}
+		if !errors.Is(err, io.EOF) {
+			response.BadRequest(c, "无效的授权选项")
+			return
+		}
 	}
 
-	proxyID, ok := h.personalProxyID(c)
-	if !ok {
+	if !h.resolveAccountChoice(c, &req.ProxyID) {
 		return
 	}
 	result, err := h.openaiOAuthService.GenerateAuthURL(
 		c.Request.Context(),
-		proxyID,
+		req.ProxyID,
 		req.RedirectURI,
 		oauthPlatformFromPath(c),
 	)
@@ -178,8 +176,7 @@ func (h *OpenAIOAuthHandler) ExchangeCode(c *gin.Context) {
 		return
 	}
 
-	proxyID, ok := h.personalProxyID(c)
-	if !ok {
+	if !h.resolveAccountChoice(c, &req.ProxyID) {
 		return
 	}
 	tokenInfo, err := h.openaiOAuthService.ExchangeCode(c.Request.Context(), &service.OpenAIExchangeCodeInput{
@@ -187,7 +184,7 @@ func (h *OpenAIOAuthHandler) ExchangeCode(c *gin.Context) {
 		Code:        req.Code,
 		State:       req.State,
 		RedirectURI: req.RedirectURI,
-		ProxyID:     proxyID,
+		ProxyID:     req.ProxyID,
 	})
 	if err != nil {
 		h.captureLoginDeletion(c, err)
@@ -247,8 +244,12 @@ func (h *OpenAIOAuthHandler) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	proxy, ok := h.personalProxy(c)
-	if !ok {
+	if !h.resolveAccountChoice(c, &req.ProxyID) {
+		return
+	}
+	proxy, err := h.openaiOAuthService.LiteProxy(c.Request.Context(), req.ProxyID)
+	if err != nil {
+		writeAuthFailure(c, err)
 		return
 	}
 	var proxyURL string
@@ -367,16 +368,12 @@ func (h *OpenAIOAuthHandler) CreateAccountFromOAuth(c *gin.Context) {
 	}
 
 	// Exchange code for tokens
-	proxyID, ok := h.personalProxyID(c)
-	if !ok {
-		return
-	}
 	tokenInfo, err := h.openaiOAuthService.ExchangeCode(c.Request.Context(), &service.OpenAIExchangeCodeInput{
 		SessionID:   req.SessionID,
 		Code:        req.Code,
 		State:       req.State,
 		RedirectURI: req.RedirectURI,
-		ProxyID:     proxyID,
+		ProxyID:     req.ProxyID,
 	})
 	if err != nil {
 		h.captureLoginDeletion(c, err)
@@ -400,6 +397,7 @@ func (h *OpenAIOAuthHandler) CreateAccountFromOAuth(c *gin.Context) {
 
 	// Create account
 	account, err := h.adminService.CreateAccount(c.Request.Context(), &service.CreateAccountInput{
+		ProxyID:     req.ProxyID,
 		Name:        name,
 		Platform:    platform,
 		Type:        "oauth",
@@ -444,8 +442,9 @@ func (h *OpenAIOAuthHandler) CreateAccountFromCodexPAT(c *gin.Context) {
 		return
 	}
 
-	proxy, ok := h.personalProxy(c)
-	if !ok {
+	proxy, err := h.openaiOAuthService.LiteProxy(c.Request.Context(), req.ProxyID)
+	if err != nil {
+		writeAuthFailure(c, err)
 		return
 	}
 	var proxyURL string
@@ -484,6 +483,7 @@ func (h *OpenAIOAuthHandler) CreateAccountFromCodexPAT(c *gin.Context) {
 	}
 
 	account, err := h.adminService.CreateAccount(c.Request.Context(), &service.CreateAccountInput{
+		ProxyID:     req.ProxyID,
 		Name:        buildOpenAICodexPATAccountName(req.Name, tokenInfo),
 		Notes:       req.Notes,
 		Platform:    service.PlatformOpenAI,

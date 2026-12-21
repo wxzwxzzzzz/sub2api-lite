@@ -137,6 +137,7 @@ type AccountDuplicateRepository interface {
 }
 
 type AccountEditFields struct {
+	LiteProxyChoice     *int64
 	VerifiedAccessJobID int64
 	SetName, SetNotes   bool
 }

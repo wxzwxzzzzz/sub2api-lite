@@ -290,14 +290,27 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context, permit *
 		input.DesktopDir, input.Deadline = dir, deadline.UnixMilli()
 	}
 	var proxyID *int64
-	proxies, err := oauth.proxyRepo.ListActive(ctx)
+	if j.AccountID > 0 {
+		account, loadErr := s.accountRepo.GetByID(ctx, j.AccountID)
+		if loadErr != nil || account == nil {
+			fail("proxy")
+			return true
+		}
+		choice := account.LiteProxyChoice()
+		proxyID = &choice
+	}
+	proxy, err := oauth.LiteProxy(ctx, proxyID)
 	if err != nil {
 		fail("proxy")
 		return true
 	}
-	if len(proxies) > 0 {
-		proxyID = &proxies[0].ID
-		input.ProxyURL = proxies[0].URL()
+	if proxy != nil {
+		// Chromium does not support username/password negotiation for SOCKS.
+		if (proxy.Protocol == "socks5" || proxy.Protocol == "socks5h") && proxy.Username != "" {
+			fail("proxy")
+			return true
+		}
+		input.ProxyURL = proxy.URL()
 	}
 	auth, err := oauth.GenerateAuthURL(ctx, proxyID, "", PlatformOpenAI)
 	if err != nil {
@@ -305,6 +318,11 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context, permit *
 		return true
 	}
 	defer oauth.sessionStore.Delete(auth.SessionID)
+	session, ok := oauth.sessionStore.Get(auth.SessionID)
+	if !ok || session.ProxyURL != input.ProxyURL {
+		fail("proxy")
+		return true
+	}
 	input.AuthorizeURL, input.RedirectURI = auth.AuthURL, openai.DefaultRedirectURI
 	callback, err := executeLiteLogin(ctx, input, record)
 	if err != nil {
@@ -314,6 +332,13 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context, permit *
 	record(liteLoginEvent{Step: "login_exchange"})
 	if ctx.Err() != nil {
 		return true
+	}
+	if j.AccountID > 0 {
+		latest, loadErr := s.accountRepo.GetByID(ctx, j.AccountID)
+		if loadErr != nil || latest == nil || latest.LiteProxyChoice() != *proxyID {
+			fail("proxy")
+			return true
+		}
 	}
 	token, err := oauth.ExchangeCode(ctx, &OpenAIExchangeCodeInput{SessionID: auth.SessionID, Code: callback.Code, State: callback.State})
 	if err != nil {

@@ -1953,9 +1953,9 @@ func (s *OpenAIGatewayService) FetchCodexModelsManifest(ctx context.Context, acc
 	}
 	headers.Set("Version", headerVersion)
 
-	proxyURL := ""
-	if account.ProxyID != nil && account.Proxy != nil {
-		proxyURL = account.Proxy.URL()
+	proxyURL, err := liteAccountProxyURL(ctx, s.accountRepo, account)
+	if err != nil {
+		return nil, err
 	}
 
 	request := openAIModelsRequest{

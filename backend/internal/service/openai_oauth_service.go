@@ -63,16 +63,17 @@ func (s *OpenAIOAuthService) GenerateAuthURL(ctx context.Context, proxyID *int64
 		return nil, infraerrors.Newf(http.StatusInternalServerError, "OPENAI_OAUTH_SESSION_FAILED", "failed to generate session ID: %v", err)
 	}
 
-	// Get proxy URL if specified
+	p, err := s.LiteProxy(ctx, proxyID)
+	if err != nil {
+		return nil, err
+	}
 	var proxyURL string
+	if p != nil {
+		proxyURL = p.URL()
+	}
+	choice := int64(0)
 	if proxyID != nil {
-		proxy, err := s.proxyRepo.GetByID(ctx, *proxyID)
-		if err != nil {
-			return nil, infraerrors.Newf(http.StatusBadRequest, "OPENAI_OAUTH_PROXY_NOT_FOUND", "proxy not found: %v", err)
-		}
-		if proxy != nil {
-			proxyURL = proxy.URL()
-		}
+		choice = *proxyID
 	}
 
 	// Use default redirect URI if not specified
@@ -89,6 +90,7 @@ func (s *OpenAIOAuthService) GenerateAuthURL(ctx context.Context, proxyID *int64
 		ClientID:     clientID,
 		RedirectURI:  redirectURI,
 		ProxyURL:     proxyURL,
+		ProxyChoice:  &choice,
 		CreatedAt:    time.Now(),
 	}
 	s.sessionStore.Set(sessionID, session)
@@ -143,16 +145,29 @@ func (s *OpenAIOAuthService) ExchangeCode(ctx context.Context, input *OpenAIExch
 		return nil, infraerrors.New(http.StatusBadRequest, "OPENAI_OAUTH_INVALID_STATE", "invalid oauth state")
 	}
 
-	// Get proxy URL: prefer input.ProxyID, fallback to session.ProxyURL
+	// Keep the entire authorization exchange on the same endpoint. A changed
+	// endpoint or credential requires a new authorization, never a direct retry.
 	proxyURL := session.ProxyURL
-	if input.ProxyID != nil {
-		proxy, err := s.proxyRepo.GetByID(ctx, *input.ProxyID)
+	if session.ProxyChoice != nil || input.ProxyID != nil {
+		choice := session.ProxyChoice
+		if input.ProxyID != nil {
+			if choice != nil && *choice != *input.ProxyID {
+				return nil, ErrLiteProxyChanged
+			}
+			choice = input.ProxyID
+		}
+		p, err := s.LiteProxy(ctx, choice)
 		if err != nil {
-			return nil, infraerrors.Newf(http.StatusBadRequest, "OPENAI_OAUTH_PROXY_NOT_FOUND", "proxy not found: %v", err)
+			return nil, err
 		}
-		if proxy != nil {
-			proxyURL = proxy.URL()
+		resolved := ""
+		if p != nil {
+			resolved = p.URL()
 		}
+		if session.ProxyChoice != nil && resolved != proxyURL {
+			return nil, ErrLiteProxyChanged
+		}
+		proxyURL = resolved
 	}
 
 	// Use redirect URI from session or input
@@ -345,12 +360,9 @@ func (s *OpenAIOAuthService) RefreshAccountToken(ctx context.Context, account *A
 		return nil, infraerrors.New(http.StatusBadRequest, "OPENAI_OAUTH_INVALID_ACCOUNT_TYPE", "account is not an OAuth account")
 	}
 
-	var proxyURL string
-	if account.ProxyID != nil && s.proxyRepo != nil {
-		proxy, err := s.proxyRepo.GetByID(ctx, *account.ProxyID)
-		if err == nil && proxy != nil {
-			proxyURL = proxy.URL()
-		}
+	proxyURL, err := liteAccountProxyURL(ctx, s.proxyRepo, account)
+	if err != nil {
+		return nil, err
 	}
 
 	accessToken := account.GetCredential("access_token")

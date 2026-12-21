@@ -1,0 +1,137 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createI18n } from 'vue-i18n'
+import type { LiteProxyNode } from '@/api/liteProxies'
+import zh from '@/i18n/locales/zh'
+import ProxiesView from '../ProxiesView.vue'
+
+const api = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() }))
+const checks = vi.hoisted(() => ({ accounts: vi.fn(), check: vi.fn() }))
+const toast = vi.hoisted(() => ({ showError: vi.fn(), showSuccess: vi.fn() }))
+const copy = vi.hoisted(() => vi.fn())
+vi.mock('@/api/liteProxies', () => ({ liteProxiesAPI: api }))
+vi.mock('@/api/liteProxyDiagnostics', () => ({ proxyDiagnostics: checks }))
+vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
+vi.mock('@/stores/app', () => ({ useAppStore: () => toast }))
+vi.mock('@/composables/useClipboard', () => ({ useClipboard: () => ({ copyToClipboard: copy }) }))
+const first: LiteProxyNode = { id: 1, name: 'First', host: 'p1.example.com', protocol: 'http', port: 8080, status: 'active', has_auth: true, account_count: 1, revision: 8 }
+const second: LiteProxyNode = { ...first, id: 2, name: 'Second', host: '2001:db8::1', protocol: 'socks5h', has_auth: false, account_count: 0 }
+async function render() {
+  const view = mount(ProxiesView, { global: { plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } })], stubs: {
+    RouterLink: { template: '<a><slot /></a>' }, BaseDialog: { template: '<section><slot /><slot name="footer" /></section>' }, Icon: true
+  } } })
+  await flushPromises()
+  const button = (label: string) => view.findAll('button').find(b => b.text() === label)!
+  return { view, button }
+}
+beforeEach(() => {
+  vi.resetAllMocks()
+  api.list.mockResolvedValue({ items: [first, second] })
+})
+
+describe('owner proxy management', () => {
+  it('does not probe on load, filters locally, inspects bindings and protects bound nodes', async () => {
+    const { view } = await render()
+    expect(view.findAll('tbody tr')).toHaveLength(2)
+    expect(checks.check).not.toHaveBeenCalled()
+    expect(view.get('button[aria-label="删除: First"]').attributes('disabled')).toBeDefined()
+    expect(view.get('button[role="switch"][aria-label$="First"]').attributes('disabled')).toBeDefined()
+    await view.get('input[type=search]').setValue('2001:db8')
+    expect(view.findAll('tbody tr')).toHaveLength(1)
+    await view.get('.address button').trigger('click')
+    expect(copy).toHaveBeenCalledWith('socks5h://[2001:db8::1]:8080')
+    await view.get('input[type=search]').setValue('first')
+    checks.accounts.mockResolvedValue([{ id: 4, name: 'Linked account', type: 'oauth' }])
+    await view.get('.bindings button').trigger('click')
+    await flushPromises()
+    expect(view.text()).toContain('Linked account')
+    expect(checks.accounts).toHaveBeenCalledWith(first, expect.anything())
+    view.unmount()
+  })
+  it('creates without probing, and keeps credentials out of the list', async () => {
+    const { view, button } = await render()
+    await button('添加代理').trigger('click')
+    await view.get('#proxy-name').setValue('Third')
+    await view.get('#proxy-protocol').setValue('https')
+    await view.get('#proxy-host').setValue('third.test')
+    await view.get('#proxy-port').setValue('443')
+    await view.get('#proxy-user').setValue('sample-user')
+    await view.get('#proxy-editor').trigger('submit')
+    expect(api.create).not.toHaveBeenCalled()
+    await view.get('#proxy-secret').setValue('secret-demo')
+    await view.get('#proxy-editor').trigger('submit')
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledWith({ name: 'Third', protocol: 'https', host: 'third.test', port: 443, status: 'active', username: 'sample-user', password: 'secret-demo' })
+    expect(checks.check).not.toHaveBeenCalled()
+    expect(view.html()).not.toContain('secret-demo')
+    view.unmount()
+  })
+  it('never forwards old credentials to a new endpoint; preserves them on rename', async () => {
+    const { view } = await render()
+    await view.get('button[aria-label="编辑: First"]').trigger('click')
+    await view.get('#proxy-host').setValue('other.test')
+    await view.get('#proxy-editor').trigger('submit')
+    expect(api.update).not.toHaveBeenCalled()
+    await view.get('#proxy-host').setValue(first.host)
+    await view.get('#proxy-name').setValue('Renamed')
+    await view.get('#proxy-editor').trigger('submit')
+    await flushPromises()
+    expect(api.update).toHaveBeenCalledWith(1, { name: 'Renamed', revision: 8, status: 'active', protocol: 'http', host: first.host, port: 8080 })
+    view.unmount()
+  })
+  it('keeps an edited proxy safe after a stale write and never shows the raw error', async () => {
+    const { view } = await render()
+    api.update.mockRejectedValueOnce({ status: 409, message: 'sensitive-upstream-error' })
+    await view.get('button[aria-label="编辑: First"]').trigger('click')
+    await view.get('#proxy-editor').trigger('submit')
+    await flushPromises()
+    expect(api.list).toHaveBeenCalledTimes(2)
+    expect(view.find('#proxy-editor').exists()).toBe(false)
+    expect(toast.showError).toHaveBeenCalledWith(expect.not.stringContaining('sensitive-upstream-error'))
+    view.unmount()
+  })
+  it('only deletes selected unbound nodes after confirmation, using revisions', async () => {
+    const { view, button } = await render()
+    await view.get('input[type=checkbox]').setValue(true)
+    await button('批量删除').trigger('click')
+    expect(api.remove).not.toHaveBeenCalled()
+    await button('确认').trigger('click')
+    await flushPromises()
+    expect(api.remove).toHaveBeenCalledTimes(1)
+    expect(api.remove).toHaveBeenCalledWith(2,8)
+    view.unmount()
+  })
+  it('reports per-line import failures without echoing secrets', async () => {
+    const { view, button } = await render()
+    api.create.mockRejectedValueOnce({ message: 'private-password' })
+    await button('导入').trigger('click')
+    await view.get('textarea').setValue('a.test:3128\nhttp://test:private-password@b.test:8181\ninvalid')
+    await button('导入 2 个代理').trigger('click')
+    await flushPromises()
+    expect(api.create).toHaveBeenCalledTimes(2)
+    expect(view.text()).toContain('已添加 1 个代理')
+    expect(view.text()).toContain('行号：1')
+    expect(view.text()).not.toContain('private-password')
+    await button('关闭').trigger('click')
+    expect(api.list).toHaveBeenCalledTimes(2)
+    view.unmount()
+  })
+  it('tests only selected active nodes and drops results when a revision changes', async () => {
+    const { view, button } = await render()
+    checks.check.mockResolvedValue({ proxy_id: second.id, checked_at: 1, score: 100, grade: 'A', exit_ip: '203.0.113.7', base_latency_ms: 39,
+      items: [{target: 'base_connectivity', status: 'pass'}, {target: 'openai', http_status: 401, status: 'pass'}] })
+    await view.get('tbody input[type=checkbox]').setValue(true)
+    await button('批量质量检测').trigger('click')
+    await flushPromises()
+    expect(checks.check).toHaveBeenCalledTimes(1)
+    expect(checks.check).toHaveBeenCalledWith(second, true, expect.anything())
+    expect(view.text()).toContain('HTTP 401')
+    await button('关闭').trigger('click')
+    expect(view.text()).toContain('203.0.113.7')
+    api.list.mockResolvedValue({ items: [{ ...second, revision: second.revision + 1 }] })
+    await view.get('button[aria-label="刷新"]').trigger('click')
+    await flushPromises()
+    expect(view.text()).not.toContain('203.0.113.7')
+    view.unmount()
+  })
+})

@@ -3,15 +3,14 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/proxyurl"
 	openaiwsv2 "github.com/Wei-Shaw/sub2api/internal/service/openai_ws_v2"
 	coderws "github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -25,6 +24,9 @@ const (
 	openAIWSProxyClientCacheMaxEntries        = 256
 	openAIWSProxyClientCacheIdleTTL           = 15 * time.Minute
 )
+
+// Keep explicitly direct WebSocket traffic independent of environment proxies.
+var openAIDirectWSClient = &http.Client{Transport: &http.Transport{TLSHandshakeTimeout: 10 * time.Second, IdleConnTimeout: openAIWSProxyTransportIdleConnTimeout}}
 
 type OpenAIWSTransportMetricsSnapshot struct {
 	ProxyClientCacheHits   int64   `json:"proxy_client_cache_hits"`
@@ -125,6 +127,7 @@ func (d *coderOpenAIWSClientDialer) Dial(
 
 	wrapped := &coderOpenAIWSClientConn{}
 	opts := &coderws.DialOptions{
+		HTTPClient:      openAIDirectWSClient,
 		HTTPHeader:      cloneHeader(headers),
 		CompressionMode: coderws.CompressionContextTakeover,
 		OnPingReceived: func(context.Context, []byte) bool {
@@ -174,9 +177,9 @@ func (d *coderOpenAIWSClientDialer) proxyHTTPClient(proxy string) (*http.Client,
 	if normalizedProxy == "" {
 		return nil, errors.New("proxy url is empty")
 	}
-	parsedProxyURL, err := url.Parse(normalizedProxy)
-	if err != nil {
-		return nil, fmt.Errorf("invalid proxy url: %w", err)
+	_, parsedProxyURL, err := proxyurl.Parse(normalizedProxy)
+	if err != nil || parsedProxyURL == nil {
+		return nil, errors.New("invalid proxy url")
 	}
 	now := time.Now().UnixNano()
 
