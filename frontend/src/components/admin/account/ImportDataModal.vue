@@ -266,6 +266,7 @@ const mergeDataPayloads = (payloads: AdminDataPayload[]): AdminDataPayload => {
 }
 
 const handleImport = async () => {
+  if (importing.value) return
   if (files.value.length === 0) {
     appStore.showError(t('admin.accounts.dataImportSelectFile'))
     return
@@ -296,20 +297,17 @@ const handleImport = async () => {
       data: dataPayload
     })
 
-    result.value = res
-
-    const msgParams: Record<string, unknown> = {
-      account_created: res.account_created,
-      account_failed: res.account_failed,
-    }
+    const counts = { ...res, account_skipped: res.account_skipped ?? 0 }
+    result.value = counts
+    const summary = t('admin.accounts.dataImportResultSummary', counts)
     if (res.account_failed > 0) {
       // 部分成功也创建了数据;弹窗关闭时通过 imported 通知父组件刷新列表
       if (res.account_created > 0) {
         hasCreatedData.value = true
       }
-      appStore.showError(t('admin.accounts.dataImportCompletedWithErrors', msgParams))
+      appStore.showError(summary)
     } else {
-      appStore.showSuccess(t('admin.accounts.dataImportSuccess', msgParams))
+      appStore.showSuccess(summary)
       emit('imported')
     }
   } catch (error: any) {

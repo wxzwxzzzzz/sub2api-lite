@@ -2,10 +2,14 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
@@ -315,4 +319,124 @@ func TestImportIgnoresProxyAndUsesPersonalGroup(t *testing.T) {
 	require.Len(t, adminSvc.createdProxies, 0)
 	require.Len(t, adminSvc.createdAccounts, 1)
 	require.False(t, adminSvc.createdAccounts[0].SkipDefaultGroupBind)
+}
+
+func TestImportDataOverlappingExports(t *testing.T) {
+	accounts := make([]DataAccount, 93)
+	for i := range accounts {
+		accounts[i] = DataAccount{Name: "same display name", Type: service.AccountTypeOAuth, Credentials: map[string]any{
+			"chatgpt_account_id": fmt.Sprintf("workspace-%d", i),
+			"chatgpt_user_id":    "member",
+		}}
+	}
+	for _, separate := range []bool{true, false} {
+		t.Run(fmt.Sprintf("separate=%t", separate), func(t *testing.T) {
+			svc := newCodexImportMemoryAdminService(nil)
+			h := &AccountHandler{adminService: svc}
+			check := func(batch []DataAccount, created, skipped int) {
+				t.Helper()
+				result, err := h.importData(t.Context(), DataImportRequest{Data: DataPayload{Accounts: batch}})
+				require.NoError(t, err)
+				require.Equal(t, DataImportResult{AccountCreated: created, AccountSkipped: skipped}, result)
+			}
+			if separate {
+				check(accounts[:50], 50, 0)
+				check(accounts, 43, 50)
+			} else {
+				check(append(accounts[:50:50], accounts...), 93, 50)
+			}
+			check(accounts, 0, 93)
+			require.Len(t, svc.accounts, 93)
+			require.Empty(t, svc.updatedAccounts)
+		})
+	}
+}
+
+func TestImportDataChecksEveryPageAndDistinguishesTeamEmails(t *testing.T) {
+	svc := newStubAdminService()
+	svc.accounts = make([]service.Account, dataPageCap+1)
+	svc.accounts[dataPageCap] = service.Account{
+		ID: dataPageCap + 1, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+		Credentials: map[string]any{"chatgpt_account_id": "team", "email": "first@example.test"},
+	}
+	h := &AccountHandler{adminService: svc}
+	batch := []DataAccount{
+		{Name: "renamed", Type: service.AccountTypeOAuth, Credentials: map[string]any{"chatgpt_account_id": "team", "email": "FIRST@example.test"}},
+		{Name: "new member", Type: service.AccountTypeOAuth, Credentials: map[string]any{"chatgpt_account_id": "team", "email": "second@example.test"}},
+	}
+	result, err := h.importData(t.Context(), DataImportRequest{Data: DataPayload{Accounts: batch}})
+	require.NoError(t, err)
+	require.Equal(t, DataImportResult{AccountCreated: 1, AccountSkipped: 1}, result)
+	require.Equal(t, 2, svc.lastListAccounts.calls)
+	require.Len(t, svc.createdAccounts, 1)
+	require.Equal(t, "new member", svc.createdAccounts[0].Name)
+}
+
+func TestImportDataIdentitiesAndExistingState(t *testing.T) {
+	parent := int64(1)
+	existing := service.Account{
+		ID: parent, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+		Name: "paused", Status: service.StatusError, Schedulable: false,
+		Credentials: map[string]any{"chatgpt_account_id": "team", "chatgpt_user_id": "a", "refresh_token": "original"},
+	}
+	svc := newCodexImportMemoryAdminService([]service.Account{existing, {
+		ID: 2, Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+		ParentAccountID: &parent, Credentials: map[string]any{"chatgpt_account_id": "shadow-only"},
+	}})
+	h := &AccountHandler{adminService: svc}
+	oauth := func(c map[string]any) DataAccount {
+		return DataAccount{Name: "renamed", Type: service.AccountTypeOAuth, Credentials: c}
+	}
+	apiKey := func(base, key string) DataAccount {
+		return DataAccount{Name: "same name", Type: service.AccountTypeAPIKey, Credentials: map[string]any{"base_url": base, "api_key": key}}
+	}
+	batch := []DataAccount{
+		oauth(map[string]any{"chatgpt_account_id": "team", "chatgpt_user_id": "a", "refresh_token": "new"}),
+		oauth(map[string]any{"chatgpt_account_id": "team", "chatgpt_user_id": "b"}),
+		oauth(map[string]any{"chatgpt_account_id": "team", "chatgpt_user_id": "b"}),
+		oauth(map[string]any{"chatgpt_account_id": "shadow-only"}),
+		oauth(map[string]any{"access_token": buildCodexAccessToken(t, "team", "a", time.Now().Add(-time.Hour))}),
+		oauth(map[string]any{"email": " User@example.test "}),
+		oauth(map[string]any{"email": "user@example.test"}),
+		oauth(map[string]any{"refresh_token": "legacy"}),
+		oauth(map[string]any{"refresh_token": "legacy"}),
+		oauth(map[string]any{"access_token": "opaque"}),
+		oauth(map[string]any{"access_token": "opaque"}),
+		apiKey("", "first"),
+		apiKey("https://api.openai.com/v1/", "first"),
+		apiKey("https://other.example.test", "first"),
+		apiKey("", "second"),
+		oauth(nil),
+	}
+	result, err := h.importData(t.Context(), DataImportRequest{Data: DataPayload{Accounts: batch}})
+	require.NoError(t, err)
+	require.Equal(t, 8, result.AccountCreated)
+	require.Equal(t, 7, result.AccountSkipped)
+	require.Equal(t, 1, result.AccountFailed)
+	require.Len(t, result.Errors, 1)
+	require.Empty(t, svc.updatedAccounts)
+	require.Equal(t, existing, svc.accounts[0])
+	require.Equal(t, "original", svc.accounts[0].Credentials["refresh_token"])
+	require.Equal(t, "b", svc.accounts[2].Credentials["chatgpt_user_id"])
+}
+
+type dataImportFailOnce struct{ *stubAdminService }
+
+func (s *dataImportFailOnce) CreateAccount(ctx context.Context, in *service.CreateAccountInput) (*service.Account, error) {
+	if in.Name == "fails" {
+		return nil, errors.New("creation failed")
+	}
+	return s.stubAdminService.CreateAccount(ctx, in)
+}
+
+func TestImportDataFailedCreateDoesNotReserveIdentity(t *testing.T) {
+	h := &AccountHandler{adminService: &dataImportFailOnce{newStubAdminService()}}
+	item := DataAccount{Name: "fails", Type: service.AccountTypeOAuth, Credentials: map[string]any{"chatgpt_account_id": "one"}}
+	batch := []DataAccount{item, item, item}
+	batch[1].Name, batch[2].Name = "retry", "duplicate"
+	result, err := h.importData(t.Context(), DataImportRequest{Data: DataPayload{Accounts: batch}})
+	require.NoError(t, err)
+	require.Equal(t, 1, result.AccountCreated)
+	require.Equal(t, 1, result.AccountSkipped)
+	require.Equal(t, 1, result.AccountFailed)
 }

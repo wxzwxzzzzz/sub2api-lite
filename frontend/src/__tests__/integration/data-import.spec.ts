@@ -22,8 +22,6 @@ vi.mock('@/api/admin', () => ({
   }
 }))
 
-vi.mock('@/messages', () => ({ t: (key: string) => key }))
-
 const mountModal = () =>
   mount(ImportDataModal, {
     props: { show: true },
@@ -62,7 +60,7 @@ describe('ImportDataModal', () => {
     const wrapper = mountModal()
 
     await wrapper.find('form').trigger('submit')
-    expect(showError).toHaveBeenCalledWith('admin.accounts.dataImportSelectFile')
+    expect(showError).toHaveBeenCalledWith('请选择数据文件')
   })
 
   it('无效 JSON 时按文件名提示解析失败', async () => {
@@ -76,7 +74,7 @@ describe('ImportDataModal', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
 
-    expect(showError).toHaveBeenCalledWith('admin.accounts.dataImportParseFailedFile')
+    expect(showError).toHaveBeenCalledWith('文件 data.json 解析失败')
     expect(adminAPI.accounts.importData).not.toHaveBeenCalled()
   })
 
@@ -91,7 +89,7 @@ describe('ImportDataModal', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
 
-    expect(showError).toHaveBeenCalledWith('admin.accounts.dataImportInvalidFile')
+    expect(showError).toHaveBeenCalledWith('文件 random.json 不是受支持的导出数据文件')
     expect(adminAPI.accounts.importData).not.toHaveBeenCalled()
   })
 
@@ -102,6 +100,7 @@ describe('ImportDataModal', () => {
       proxy_reused: 0,
       proxy_failed: 0,
       account_created: 1,
+      account_skipped: 0,
       account_failed: 0
     })
 
@@ -117,7 +116,7 @@ describe('ImportDataModal', () => {
 
     setInputFiles(input.element, [new File(['hello'], 'notes.txt', { type: 'text/plain' })])
     await input.trigger('change')
-    expect(showError).toHaveBeenCalledWith('admin.accounts.dataImportSelectFile')
+    expect(showError).toHaveBeenCalledWith('请选择数据文件')
 
     await wrapper.find('form').trigger('submit')
     await flushPromises()
@@ -136,6 +135,7 @@ describe('ImportDataModal', () => {
       proxy_reused: 0,
       proxy_failed: 0,
       account_created: 2,
+      account_skipped: 1,
       account_failed: 0
     })
 
@@ -151,7 +151,7 @@ describe('ImportDataModal', () => {
       JSON.stringify({
         exported_at: '2026-07-05T00:00:01Z',
         proxies: [{ proxy_key: 'p' }],
-        accounts: [{ name: 'b' }]
+        accounts: [{ name: 'a' }, { name: 'b' }]
       })
     )
     setInputFiles(input.element, [first, second])
@@ -163,10 +163,38 @@ describe('ImportDataModal', () => {
     expect(adminAPI.accounts.importData).toHaveBeenCalledWith({
       data: expect.objectContaining({
         proxies: [],
-        accounts: [{ name: 'a' }, { name: 'b' }]
+        accounts: [{ name: 'a' }, { name: 'a' }, { name: 'b' }]
       })
     })
-    expect(showSuccess).toHaveBeenCalledWith('admin.accounts.dataImportSuccess')
+    expect(showSuccess).toHaveBeenCalledWith('新增 2 个账号，跳过 1 个重复账号，失败 0 个')
+    expect(wrapper.emitted('imported')).toHaveLength(1)
+  })
+
+  it('重新选择后只提交本次文件，全部重复也显示成功且不重复提交', async () => {
+    const { adminAPI } = await import('@/api/admin')
+    const submit = vi.mocked(adminAPI.accounts.importData)
+    submit.mockResolvedValue({
+      proxy_created: 0,
+      proxy_reused: 0,
+      proxy_failed: 0,
+      account_created: 0,
+      account_skipped: 1,
+      account_failed: 0
+    })
+    const wrapper = mountModal()
+    const input = wrapper.find('input[type="file"]')
+    for (const name of ['first', 'second']) {
+      setInputFiles(input.element, [makeJsonFile(name + '.json', JSON.stringify({ accounts: [{ name }] }))])
+      await input.trigger('change')
+    }
+    const form = wrapper.find('form')
+    await Promise.all([form.trigger('submit'), form.trigger('submit')])
+    await flushPromises()
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(submit).toHaveBeenCalledWith({ data: { accounts: [{ name: 'second' }] } })
+    expect(showSuccess).toHaveBeenCalledWith('新增 0 个账号，跳过 1 个重复账号，失败 0 个')
+    expect(showError).not.toHaveBeenCalled()
+    expect(wrapper.emitted('imported')).toHaveLength(1)
   })
 
   it('部分成功时关闭弹窗仍通知父组件刷新', async () => {
@@ -176,6 +204,7 @@ describe('ImportDataModal', () => {
       proxy_reused: 0,
       proxy_failed: 0,
       account_created: 1,
+      account_skipped: 1,
       account_failed: 1
     })
 
@@ -187,7 +216,7 @@ describe('ImportDataModal', () => {
         JSON.stringify({
           exported_at: '2026-07-05T00:00:00Z',
           proxies: [],
-          accounts: [{ name: 'a' }, { name: 'b' }]
+          accounts: [{ name: 'a' }, { name: 'a' }, { name: 'b' }]
         })
       )
     ])
@@ -196,7 +225,9 @@ describe('ImportDataModal', () => {
     await wrapper.find('form').trigger('submit')
     await flushPromises()
 
-    expect(showError).toHaveBeenCalledWith('admin.accounts.dataImportCompletedWithErrors')
+    const summary = '新增 1 个账号，跳过 1 个重复账号，失败 1 个'
+    expect(showError).toHaveBeenCalledWith(summary)
+    expect(wrapper.text()).toContain(summary)
     expect(wrapper.emitted('imported')).toBeUndefined()
 
     // 第二个 btn-secondary 是 footer 的取消按钮(第一个是选择文件)
