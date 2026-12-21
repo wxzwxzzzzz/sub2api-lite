@@ -17,6 +17,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 	"github.com/Wei-Shaw/sub2api/internal/util/responseheaders"
 	"github.com/gin-gonic/gin"
@@ -1351,19 +1352,41 @@ func (s *OpenAIGatewayService) parseSSEUsageBytesWithType(data []byte, eventType
 		return
 	}
 	if openAIStreamEventTypeIsTerminal(effectiveOpenAISSEEventType(data, eventType)) {
-		if !openAIUsageHasTokens(&parsedUsage) && openAIUsageHasTokens(usage) {
-			return
-		}
-		*usage = parsedUsage
+		usage.applyFinalUsage(parsedUsage)
 		return
 	}
 	mergeOpenAIUsageNonZero(usage, parsedUsage)
 }
 
-// Compatible Responses upstreams may report usage before the terminal event.
-// Retain those non-zero fields as a fallback. A terminal usage with any billed
-// tokens is authoritative as a whole; an all-zero terminal does not erase a
-// non-zero progressive observation from the same turn.
+func (u OpenAIUsage) cacheWrite() openai.CacheWriteUsage {
+	return openai.CacheWriteUsage{
+		CacheCreationInputTokens:    u.CacheCreationInputTokens,
+		CacheCreation30mInputTokens: u.CacheCreation30mInputTokens,
+		CacheCreation12hInputTokens: u.CacheCreation12hInputTokens,
+		CacheCreationReported:       u.cacheCreationInputTokensPresent || u.CacheCreationInputTokens > 0,
+	}
+}
+
+func (u *OpenAIUsage) setCacheWrite(w openai.CacheWriteUsage) {
+	u.CacheCreationInputTokens = w.CacheCreationInputTokens
+	u.CacheCreation30mInputTokens = w.CacheCreation30mInputTokens
+	u.CacheCreation12hInputTokens = w.CacheCreation12hInputTokens
+	u.cacheCreationInputTokensPresent = w.CacheCreationReported
+}
+
+// Terminal usage supersedes progressive totals. Only an omitted cache write
+// may fall back to an earlier report. Never add cumulative snapshots together.
+func (u *OpenAIUsage) applyFinalUsage(final OpenAIUsage) {
+	if !openAIUsageHasTokens(&final) && openAIUsageHasTokens(u) {
+		if final.cacheCreationInputTokensPresent {
+			u.setCacheWrite(final.cacheWrite())
+		}
+		return
+	}
+	final.setCacheWrite(final.cacheWrite().WithFallback(u.cacheWrite(), final.InputTokens, final.CacheReadInputTokens))
+	*u = final
+}
+
 func mergeOpenAIUsageNonZero(dst *OpenAIUsage, src OpenAIUsage) {
 	if dst == nil {
 		return
@@ -1380,10 +1403,8 @@ func mergeOpenAIUsageNonZero(dst *OpenAIUsage, src OpenAIUsage) {
 	if src.OutputTokens > 0 {
 		dst.OutputTokens = src.OutputTokens
 	}
-	if src.CacheCreationInputTokens > 0 {
-		dst.CacheCreationInputTokens = src.CacheCreationInputTokens
-		dst.CacheCreation30mInputTokens = src.CacheCreation30mInputTokens
-		dst.CacheCreation12hInputTokens = src.CacheCreation12hInputTokens
+	if writes := src.cacheWrite(); writes.CacheCreationReported {
+		dst.setCacheWrite(writes)
 	}
 	if src.CacheReadInputTokens > 0 {
 		dst.CacheReadInputTokens = src.CacheReadInputTokens
@@ -1758,8 +1779,7 @@ func openAIUsageFromGJSON(value gjson.Result) (OpenAIUsage, bool) {
 		)
 	}
 	cacheReadTokens := openAICacheReadTokensFromUsage(value)
-	cacheCreationTokens := openAICacheCreationTokensFromUsage(value)
-	cache30m, cache12h := openAICacheCreationTTLTokensFromUsage(value, cacheCreationTokens)
+	writes := openai.ParseCacheWriteUsage(value)
 	imageOutputTokens := value.Get("output_tokens_details.image_tokens").Int()
 	if imageOutputTokens == 0 {
 		imageOutputTokens = value.Get("completion_tokens_details.image_tokens").Int()
@@ -1771,16 +1791,15 @@ func openAIUsageFromGJSON(value gjson.Result) (OpenAIUsage, bool) {
 		value.Get("input_tokens_details.image_tokens"),
 		value.Get("prompt_tokens_details.image_tokens"),
 	)
-	return OpenAIUsage{
-		InputTokens:                 int(inputTokens),
-		ImageInputTokens:            imageInputTokens,
-		OutputTokens:                int(outputTokens),
-		CacheCreationInputTokens:    cacheCreationTokens,
-		CacheCreation30mInputTokens: cache30m,
-		CacheCreation12hInputTokens: cache12h,
-		CacheReadInputTokens:        cacheReadTokens,
-		ImageOutputTokens:           int(imageOutputTokens),
-	}, true
+	usage := OpenAIUsage{
+		InputTokens:          int(inputTokens),
+		ImageInputTokens:     imageInputTokens,
+		OutputTokens:         int(outputTokens),
+		CacheReadInputTokens: cacheReadTokens,
+		ImageOutputTokens:    int(imageOutputTokens),
+	}
+	usage.setCacheWrite(writes)
+	return usage, true
 }
 
 func openAICacheReadTokensFromUsage(value gjson.Result) int {
@@ -1799,48 +1818,6 @@ func openAICacheReadTokensFromUsage(value gjson.Result) int {
 		value.Get("cached_tokens"),
 		value.Get("prompt_cache_hit_tokens"), // DeepSeek：prompt_tokens = hit + miss
 	)
-}
-
-func openAICacheCreationTokensFromUsage(value gjson.Result) int {
-	for _, nested := range []gjson.Result{
-		value.Get("input_tokens_details.cache_write_tokens"),
-		value.Get("prompt_tokens_details.cache_write_tokens"),
-		value.Get("input_tokens_details.cache_creation_tokens"),
-		value.Get("prompt_tokens_details.cache_creation_tokens"),
-	} {
-		if nested.Exists() {
-			return max(int(nested.Int()), 0)
-		}
-	}
-
-	return firstPositiveGJSONInt(
-		value.Get("cache_write_tokens"),
-		value.Get("cache_creation_input_tokens"),
-		value.Get("cache_write_input_tokens"),
-		value.Get("cache_creation_tokens"),
-	)
-}
-
-// Only reported usage determines the lifetime. Missing, partial or inconsistent
-// details keep the aggregate's legacy price; request TTLs cannot prove writes.
-func openAICacheCreationTTLTokensFromUsage(value gjson.Result, aggregate int) (int, int) {
-	for _, path := range []string{"input_tokens_details", "prompt_tokens_details"} {
-		details := value.Get(path + ".cache_write_tokens_details")
-		if !details.Exists() {
-			continue
-		}
-		short, long := details.Get("ttl_30m_tokens"), details.Get("ttl_12h_tokens")
-		if short.Type != gjson.Number || long.Type != gjson.Number {
-			return 0, 0
-		}
-		a, b := short.Int(), long.Int()
-		if a < 0 || b < 0 || float64(a) != short.Float() || float64(b) != long.Float() ||
-			a > int64(aggregate) || b != int64(aggregate)-a {
-			return 0, 0
-		}
-		return int(a), int(b)
-	}
-	return 0, 0
 }
 
 func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, originalModel, mappedModel string) (*openaiNonStreamingResult, error) {
@@ -2005,7 +1982,7 @@ func (s *OpenAIGatewayService) handleSSEToJSON(resp *http.Response, c *gin.Conte
 	usage := s.parseSSEUsageFromBody(bodyText)
 	if ok {
 		if parsedUsage, parsed := extractOpenAIUsageFromJSONBytes(finalResponse); parsed {
-			*usage = parsedUsage
+			usage.applyFinalUsage(parsedUsage)
 		}
 		// When the terminal event has an empty output array, reconstruct
 		// output from accumulated delta events so the client gets full content.

@@ -932,6 +932,10 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 	usageValue, hasFinalUsage := extractOpenAIUsageFromJSONBytes(finalPayload)
 	if !hasFinalUsage && openAIUsageHasBillableTokens(consumedUsage) {
 		usageValue = consumedUsage
+	} else if consumedUsage.cacheCreationInputTokensPresent && usageValue.InputTokens == consumedUsage.InputTokens {
+		// The synthesized JSON sums terminal frames only. Use the same write
+		// counts here as in the individual turns used for billing.
+		usageValue.setCacheWrite(consumedUsage.cacheWrite())
 	}
 	if c != nil && c.Writer != nil {
 		if lastRespHeader != nil {
@@ -1535,7 +1539,8 @@ func (s *OpenAIGatewayService) extractOpenAIVideoTurnResponseJSON(
 		terminalType, terminalPayload, terminalOK := extractOpenAISSETerminalEvent(bodyText)
 		if terminalOK && (terminalType == "response.failed" || terminalType == "error") {
 			failedUsage, hasFailedUsage := extractOpenAIUsageFromJSONBytes(terminalPayload)
-			if (!hasFailedUsage || !openAIUsageHasBillableTokens(failedUsage)) && hasSSEUsage {
+			if hasSSEUsage {
+				sseUsage.applyFinalUsage(failedUsage)
 				failedUsage = sseUsage
 				hasFailedUsage = true
 			}
@@ -1605,7 +1610,8 @@ func (s *OpenAIGatewayService) extractOpenAIVideoTurnResponseJSON(
 		}
 		corrected := s.correctToolCallsInResponseBody(finalResponse)
 		turnUsage, hasTurnUsage := extractOpenAIUsageFromJSONBytes(corrected)
-		if (!hasTurnUsage || !openAIUsageHasBillableTokens(turnUsage)) && hasSSEUsage {
+		if hasSSEUsage {
+			sseUsage.applyFinalUsage(turnUsage)
 			turnUsage = sseUsage
 			hasTurnUsage = true
 		}

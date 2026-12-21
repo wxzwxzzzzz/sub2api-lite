@@ -19,7 +19,7 @@
       <p class="my-1 text-xl font-bold">{{ percent(hitRate) }}</p>
       <p class="stat-details">
         <span>{{ t('usage.cacheReadTokensLabel') }} {{ formatTokens(stats?.total_cache_read_tokens) }}</span>
-        <span>{{ t('usage.cacheCreationTokensLabel') }} {{ formatTokens(stats?.total_cache_creation_tokens) }}</span>
+        <span :title="creation.title">{{ t('usage.cacheCreationTokensLabel') }} {{ creation.label }}</span>
       </p>
     </div>
     <div class="card p-4">
@@ -44,6 +44,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { cacheCreationSummary } from '@/utils/cacheCreation'
 import { t } from '@/messages'
 import type { AdminUsageStatsResponse } from '@/api/admin/usage'
 import type { UsageStatsResponse } from '@/types'
@@ -59,6 +60,10 @@ const props = withDefaults(defineProps<{
   showAccountCost: true,
   strikeStandardCost: false,
 })
+
+const creation = computed(() => cacheCreationSummary(
+  formatTokens(props.stats?.total_cache_creation_tokens), props.stats?.total_requests ?? 0, props.stats ?? {}
+))
 
 const hitRate = computed(() => cacheHitRate(
   props.stats?.total_input_tokens, props.stats?.total_cache_read_tokens, props.stats?.total_cache_creation_tokens

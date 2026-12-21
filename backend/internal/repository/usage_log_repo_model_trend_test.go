@@ -18,9 +18,9 @@ func TestUsageTrendByModel(t *testing.T) {
 	repo := &usageLogRepository{sql: db}
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	end := start.Add(24 * time.Hour)
-	rows := sqlmock.NewRows([]string{"date", "requests", "input", "output", "creation", "read", "total", "cost", "actual", "trend_model", "account_cost", "total_duration_ms", "duration_count"}).
-		AddRow("2026-01-01 08:00", 1, 10, 2, 0, 3, 15, 0.12, 0.1, "model-a", 0.05, 350, 1).
-		AddRow("2026-01-01 08:00", 3, 20, 8, 2, 0, 30, 0.24, 0.2, "model-b", 0.1, 600, 2)
+	rows := sqlmock.NewRows([]string{"date", "requests", "input", "output", "creation", "read", "total", "cost", "actual", "trend_model", "account_cost", "total_duration_ms", "duration_count", "unreported", "unknown"}).
+		AddRow("2026-01-01 08:00", 1, 10, 2, 0, 3, 15, 0.12, 0.1, "model-a", 0.05, 350, 1, 1, 0).
+		AddRow("2026-01-01 08:00", 3, 20, 8, 2, 0, 30, 0.24, 0.2, "model-b", 0.1, 600, 2, 0, 2)
 	mock.ExpectQuery(`TO_CHAR\(created_at AT TIME ZONE \$3, 'YYYY-MM-DD HH24:00'\).*COALESCE\(NULLIF\(TRIM\(requested_model\).*AS trend_model.*SUM\(duration_ms\).*COUNT\(duration_ms\).*FROM usage_logs.*account_id = \$4 GROUP BY date, trend_model ORDER BY date, trend_model`).
 		WithArgs(start, end, "UTC", int64(7)).WillReturnRows(rows)
 	points, err := repo.GetUsageTrendWithUsageFilters(context.Background(), start, end, "hour", UsageLogFilters{
@@ -35,5 +35,7 @@ func TestUsageTrendByModel(t *testing.T) {
 	require.Equal(t, 0.05, points[0].AccountCost)
 	require.Equal(t, int64(600), points[1].TotalDurationMs)
 	require.Equal(t, int64(2), points[1].DurationCount)
+	require.EqualValues(t, 1, points[0].CacheCreationUnreportedRequests)
+	require.EqualValues(t, 2, points[1].CacheCreationUnknownRequests)
 	require.NoError(t, mock.ExpectationsWereMet())
 }

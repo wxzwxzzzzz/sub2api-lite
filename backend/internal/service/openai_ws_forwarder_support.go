@@ -425,7 +425,7 @@ func populateOpenAIUsageFromResponseJSON(body []byte, usage *OpenAIUsage) {
 		return
 	}
 	if parsed, ok := extractOpenAIUsageFromJSONBytes(body); ok {
-		*usage = parsed
+		usage.applyFinalUsage(parsed)
 	}
 }
 

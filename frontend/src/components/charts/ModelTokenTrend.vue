@@ -53,6 +53,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { t } from '@/messages'
+import { cacheCreationSummary } from '@/utils/cacheCreation'
 import { useMutationObserver } from '@vueuse/core'
 import { Bar } from 'vue-chartjs'
 import { BarElement, CategoryScale, Chart, LinearScale, Tooltip, type ChartOptions } from 'chart.js'
@@ -150,7 +151,7 @@ const options = computed<ChartOptions<'bar'>>(() => {
             return [
               t('admin.dashboard.totalTokens') + ' ' + tokenAmount(data.tokens) + '  ·  ' + t('admin.dashboard.requests') + ' ' + number(data.requests),
               t('admin.dashboard.input') + ' ' + compact(data.input) + '  ·  ' + t('admin.dashboard.output') + ' ' + compact(data.output),
-              t('usage.cacheReadTokensLabel') + ' ' + compact(data.read) + '  ·  ' + t('usage.cacheCreationTokensLabel') + ' ' + compact(data.created),
+              t('usage.cacheReadTokensLabel') + ' ' + compact(data.read) + '  ·  ' + t('usage.cacheCreationTokensLabel') + ' ' + cacheCreationSummary(compact(data.created), data.requests, data).label,
               t('usage.cacheHitRate') + ' ' + percent(data.hitRate) + '  ·  ' + costLabel.value + ' ' + displayedCost(data)
             ]
           }

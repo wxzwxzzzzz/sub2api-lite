@@ -783,6 +783,16 @@ type openAICompatBufferedReadError struct {
 func (e *openAICompatBufferedReadError) Error() string { return e.cause.Error() }
 func (e *openAICompatBufferedReadError) Unwrap() error { return e.cause }
 
+// Prefer the response object's usage when a compatibility event has both
+// shapes. Rebuilding usage from the typed event would lose omitted vs zero
+// cache writes and the original TTL breakdown.
+func (s *OpenAIGatewayService) parseCompatStreamUsage(payload string, event *apicompat.ResponsesStreamEvent, usage *OpenAIUsage) {
+	if event.Usage != nil && event.Response != nil && event.Response.Usage != nil && isOpenAICompatResponsesTerminalEvent(event.Type) {
+		payload = gjson.Get(payload, "response").Raw
+	}
+	s.parseSSEUsageBytesWithType([]byte(payload), event.Type, usage)
+}
+
 func openAICompatTerminalResponse(event *apicompat.ResponsesStreamEvent, payload []byte) *apicompat.ResponsesResponse {
 	if event == nil {
 		return nil
@@ -952,18 +962,12 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 					outputSlots.Observe([]byte(payload))
 					var event apicompat.ResponsesStreamEvent
 					if err := json.Unmarshal([]byte(payload), &event); err == nil {
-						s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
+						s.parseCompatStreamUsage(payload, &event, &usage)
 						acc.ProcessEvent(&event)
 						recordPrior(&event)
 						if response := openAICompatTerminalResponse(&event, []byte(payload)); isOpenAICompatResponsesTerminalEvent(event.Type) && response != nil {
-							if event.Usage != nil {
-								usage = copyOpenAIUsageFromResponsesUsage(event.Usage)
-								if response.Usage == nil {
-									response.Usage = event.Usage
-								}
-							}
-							if response.Usage != nil {
-								usage = copyOpenAIUsageFromResponsesUsage(response.Usage)
+							if response.Usage == nil {
+								response.Usage = event.Usage
 							}
 							outputSlots.fillTerminalOutput(event.Type, response)
 							return response, usage, acc, prior, nil
@@ -1002,20 +1006,14 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 				)
 				continue
 			}
-			s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
+			s.parseCompatStreamUsage(payload, &event, &usage)
 
 			acc.ProcessEvent(&event)
 			recordPrior(&event)
 
 			if response := openAICompatTerminalResponse(&event, []byte(payload)); isOpenAICompatResponsesTerminalEvent(event.Type) && response != nil {
-				if event.Usage != nil {
-					usage = copyOpenAIUsageFromResponsesUsage(event.Usage)
-					if response.Usage == nil {
-						response.Usage = event.Usage
-					}
-				}
-				if response.Usage != nil {
-					usage = copyOpenAIUsageFromResponsesUsage(response.Usage)
+				if response.Usage == nil {
+					response.Usage = event.Usage
 				}
 				outputSlots.fillTerminalOutput(event.Type, response)
 				return response, usage, acc, prior, nil
@@ -1159,22 +1157,16 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			return false
 		}
 		observer.ObserveOpenAI([]byte(payload), event.Type)
-		s.parseSSEUsageBytesWithType([]byte(payload), event.Type, &usage)
+		s.parseCompatStreamUsage(payload, &event, &usage)
 
 		eventType := strings.TrimSpace(event.Type)
 		isBareErrorEvent := eventType == "error"
 		isTerminalEvent := isOpenAICompatResponsesTerminalEvent(eventType) || isBareErrorEvent
 		if isTerminalEvent {
 			terminalEventType = eventType
-			if event.Usage != nil {
-				usage = copyOpenAIUsageFromResponsesUsage(event.Usage)
-			}
 			if event.Response != nil {
 				if id := strings.TrimSpace(event.Response.ID); id != "" {
 					responseID = id
-				}
-				if event.Response.Usage != nil {
-					usage = copyOpenAIUsageFromResponsesUsage(event.Response.Usage)
 				}
 			}
 			// cyber_policy 致命不可重试：标记供 handler 事后记录；以 Anthropic SSE error 事件

@@ -305,7 +305,7 @@ func (r *usageLogRepository) GetUsageTrendWithUsageFilters(ctx context.Context, 
 		// Preserve AVG(duration_ms) across buckets and models, excluding NULL durations.
 		modelColumns = ", " + resolveModelDimensionExpression(usagestats.ModelSourceRequested) + ` AS trend_model,
 			COALESCE(SUM(COALESCE(account_stats_cost, total_cost) * COALESCE(account_rate_multiplier, 1)), 0) AS account_cost,
-			COALESCE(SUM(duration_ms), 0) AS total_duration_ms, COUNT(duration_ms) AS duration_count`
+			COALESCE(SUM(duration_ms), 0) AS total_duration_ms, COUNT(duration_ms) AS duration_count, ` + cacheCreationCoverageSQL
 		groupBy = " GROUP BY date, trend_model ORDER BY date, trend_model"
 	}
 
@@ -780,7 +780,8 @@ func scanTrendRows(rows *sql.Rows, byModel bool) ([]TrendDataPoint, error) {
 			&row.ActualCost,
 		}
 		if byModel {
-			fields = append(fields, &row.Model, &row.AccountCost, &row.TotalDurationMs, &row.DurationCount)
+			fields = append(fields, &row.Model, &row.AccountCost, &row.TotalDurationMs, &row.DurationCount,
+				&row.CacheCreationUnreportedRequests, &row.CacheCreationUnknownRequests)
 		}
 		if err := rows.Scan(fields...); err != nil {
 			return nil, err

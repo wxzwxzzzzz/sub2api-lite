@@ -1769,6 +1769,7 @@ export interface UsageLog {
 
   input_tokens: number
   output_tokens: number
+  cache_creation_reported?: boolean | null
   cache_creation_tokens: number
   cache_read_tokens: number
   cache_creation_5m_tokens: number
@@ -1974,7 +1975,12 @@ export interface DashboardStats {
   tpm: number // 近5分钟平均每分钟Token数
 }
 
-export interface UsageStatsResponse {
+export interface CacheCreationCoverage {
+  cache_creation_unreported_requests?: number
+  cache_creation_unknown_requests?: number
+}
+
+export interface UsageStatsResponse extends CacheCreationCoverage {
   period?: string
   total_requests: number
   total_input_tokens: number
@@ -1994,7 +2000,7 @@ export interface UsageStatsResponse {
 
 // ==================== Trend & Chart Types ====================
 
-export interface TrendDataPoint {
+export interface TrendDataPoint extends CacheCreationCoverage {
   date: string
   model?: string
   account_cost?: number

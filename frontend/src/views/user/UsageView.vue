@@ -149,6 +149,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useStorage } from '@vueuse/core'
 import { t } from '@/messages'
+import { cacheCreationValue } from '@/utils/cacheCreation'
 import { useAppStore } from '@/stores/app'
 import { usageAPI } from '@/api'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -540,7 +541,7 @@ const exportToCSV = async () => {
       log.input_tokens,
       log.output_tokens,
       log.cache_read_tokens,
-      log.cache_creation_tokens,
+      cacheCreationValue(log),
       log.rate_multiplier,
       log.actual_cost.toFixed(8),
       log.total_cost.toFixed(8),

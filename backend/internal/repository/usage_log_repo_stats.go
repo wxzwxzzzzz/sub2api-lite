@@ -729,6 +729,10 @@ func (r *usageLogRepository) GetGlobalStats(ctx context.Context, startTime, endT
 	return stats, nil
 }
 
+// Legacy positive counts are usable even though the new flag is NULL.
+const cacheCreationCoverageSQL = `COUNT(*) FILTER (WHERE cache_creation_tokens = 0 AND cache_creation_reported IS FALSE) AS cache_creation_unreported_requests,
+	COUNT(*) FILTER (WHERE cache_creation_tokens = 0 AND cache_creation_reported IS NULL) AS cache_creation_unknown_requests`
+
 // GetStatsWithFilters gets usage statistics with optional filters
 func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters UsageLogFilters) (*UsageStats, error) {
 	conditions := make([]string, 0, 9)
@@ -775,12 +779,14 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 		// sorting all combinations of inbound and upstream endpoints.
 		query := `SELECT COUNT(*),COALESCE(SUM(input_tokens),0),COALESCE(SUM(output_tokens),0),
  COALESCE(SUM(cache_creation_tokens),0),COALESCE(SUM(cache_read_tokens),0),
- COALESCE(SUM(total_cost),0),COALESCE(SUM(actual_cost),0),COALESCE(AVG(duration_ms),0)
+ COALESCE(SUM(total_cost),0),COALESCE(SUM(actual_cost),0),COALESCE(AVG(duration_ms),0),
+ ` + cacheCreationCoverageSQL + `
  FROM usage_logs ` + buildWhere(conditions)
 		var stats UsageStats
 		err := scanSingleRow(ctx, r.sql, query, args, &stats.TotalRequests, &stats.TotalInputTokens,
 			&stats.TotalOutputTokens, &stats.TotalCacheCreationTokens, &stats.TotalCacheReadTokens,
-			&stats.TotalCost, &stats.TotalActualCost, &stats.AverageDurationMs)
+			&stats.TotalCost, &stats.TotalActualCost, &stats.AverageDurationMs,
+			&stats.CacheCreationUnreportedRequests, &stats.CacheCreationUnknownRequests)
 		if err != nil {
 			return nil, err
 		}
@@ -797,6 +803,7 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 				input_tokens,
 				output_tokens,
 				cache_creation_tokens,
+				cache_creation_reported,
 				cache_read_tokens,
 				total_cost,
 				actual_cost,
@@ -818,7 +825,8 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 			COALESCE(SUM(total_cost), 0) AS cost,
 			COALESCE(SUM(actual_cost), 0) AS actual_cost,
 			COALESCE(SUM(account_cost), 0) AS account_cost,
-			COALESCE(AVG(duration_ms), 0) AS avg_duration_ms
+			COALESCE(AVG(duration_ms), 0) AS avg_duration_ms,
+			`+cacheCreationCoverageSQL+`
 		FROM scoped
 		GROUP BY GROUPING SETS (
 			(),
@@ -838,6 +846,7 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 
 	for rows.Next() {
 		var (
+			unreported, unknown                                                  int64
 			inboundGrouped, upstreamGrouped                                      int
 			inboundEndpoint, upstreamEndpoint                                    sql.NullString
 			requests, inputTokens, outputTokens, cacheCreationTokens, cacheReads int64
@@ -857,6 +866,7 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 			&actualCost,
 			&accountCost,
 			&averageDurationMs,
+			&unreported, &unknown,
 		); err != nil {
 			return nil, err
 		}
@@ -869,6 +879,8 @@ func (r *usageLogRepository) GetStatsWithFilters(ctx context.Context, filters Us
 			stats.TotalInputTokens = inputTokens
 			stats.TotalOutputTokens = outputTokens
 			stats.TotalCacheCreationTokens = cacheCreationTokens
+			stats.CacheCreationUnreportedRequests = unreported
+			stats.CacheCreationUnknownRequests = unknown
 			stats.TotalCacheReadTokens = cacheReads
 			stats.TotalCacheTokens = cacheCreationTokens + cacheReads
 			stats.TotalCost = cost
