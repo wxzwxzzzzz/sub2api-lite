@@ -65,7 +65,7 @@ func (s *SettingService) SetVideoReadEnabled(ctx context.Context, enabled bool) 
 }
 
 func (s *SettingService) SubagentRoutingEnabled(ctx context.Context) (bool, error) {
-	return s.subagentRouting.load(ctx, s.settingRepo, settingKeySubagentRouting, false)
+	return s.subagentRouting.load(ctx, s.settingRepo, settingKeySubagentRouting, true)
 }
 
 func (s *SettingService) SetSubagentRoutingEnabled(ctx context.Context, enabled bool) error {

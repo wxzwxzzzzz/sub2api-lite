@@ -21,8 +21,8 @@ type codexSubagentIndex interface {
 	CodexSubagentAccounts(ctx context.Context, groupID int64, family, parent string) (int64, map[int64]int, error)
 }
 
-// WithOpenAIThreadBinding snapshots the opt-in once per HTTP request or WS
-// connection. Missing settings and failed reads keep normal session routing.
+// WithOpenAIThreadBinding checks the switch once per HTTP request or WS
+// connection. If the settings service is unavailable, keep session routing.
 func (s *OpenAIGatewayService) WithOpenAIThreadBinding(ctx context.Context, c *gin.Context, body []byte, sessionHash, model, platform string) (context.Context, string) {
 	if platform != PlatformOpenAI || c == nil || c.Request == nil || strings.EqualFold(strings.TrimSpace(model), codexAutoReviewModel) ||
 		s == nil || s.settingService == nil || s.settingService.settingRepo == nil {

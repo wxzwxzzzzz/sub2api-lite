@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCodexSubagentRoutingOptIn(t *testing.T) {
+func TestCodexSubagentRoutingDefaultOnAndExplicitOff(t *testing.T) {
 	ctx := t.Context()
 	c := newOpenAIWSExecutionScopeTestContext(map[string]string{"session-id": "root", "thread-id": "worker"})
 	s := &OpenAIGatewayService{}
@@ -23,15 +23,11 @@ func TestCodexSubagentRoutingOptIn(t *testing.T) {
 	require.Equal(t, root, bind())
 	repo := newRuntimeSettingRepoStub()
 	s.settingService = NewSettingService(repo, nil)
-	require.Equal(t, root, bind())
-	require.Equal(t, root, bind())
-	require.Equal(t, 1, repo.getValueCalls)
-	require.Zero(t, repo.setCalls)
-	require.NoError(t, s.settingService.SetSubagentRoutingEnabled(ctx, true))
 	child := bind()
 	require.NotEqual(t, root, child)
-	s.settingService = NewSettingService(repo, nil)
 	require.Equal(t, child, bind())
+	require.Equal(t, 1, repo.getValueCalls)
+	require.Zero(t, repo.setCalls)
 	repo.setFn = func(string, string) error { return errors.New("offline") }
 	require.Error(t, s.settingService.SetSubagentRoutingEnabled(ctx, false))
 	require.Equal(t, child, bind())
@@ -40,11 +36,12 @@ func TestCodexSubagentRoutingOptIn(t *testing.T) {
 	require.Equal(t, root, bind())
 	s.settingService = NewSettingService(repo, nil)
 	require.Equal(t, root, bind())
+	require.NoError(t, s.settingService.SetSubagentRoutingEnabled(ctx, true))
+	require.Equal(t, child, bind())
 	s.settingService = NewSettingService(repo, nil)
 	repo.getValueFn = func(string) (string, error) { return "", errors.New("offline") }
 	require.Equal(t, root, bind())
 	repo.getValueFn = nil
-	repo.values[settingKeySubagentRouting] = "true"
 	require.Equal(t, child, bind(), "a temporary read error must not disable routing permanently")
 }
 

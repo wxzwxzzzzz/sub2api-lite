@@ -99,7 +99,7 @@
             <span>
               <span class="font-medium">将 Codex 子代理分配到不同账号</span>
               <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">
-                默认关闭，子代理沿用普通会话调度。开启后，Lite 会尽量将同一会话的子代理分散到可用账号，后续请求优先复用各自的账号。
+                默认开启。Lite 会尽量将同一会话的子代理分散到可用账号，后续请求优先复用各自的账号。关闭后沿用普通会话调度。
               </span>
               <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">
                 并发相同时，分流优先于手动设置的账号顺序。账号可以共用，已有 WebSocket 连接和依赖原响应的续聊仍使用原账号。

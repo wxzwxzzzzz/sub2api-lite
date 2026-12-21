@@ -13,7 +13,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-func TestSubagentRoutingSettingsDefaultOffAndPersist(t *testing.T) {
+func TestSubagentRoutingSettingsDefaultOnAndPersist(t *testing.T) {
 	repo := newTestSettingRepo()
 	call := func(method, body string, status int) bool {
 		t.Helper()
@@ -29,19 +29,18 @@ func TestSubagentRoutingSettingsDefaultOffAndPersist(t *testing.T) {
 		}
 		return value.Bool()
 	}
-	require.False(t, call(http.MethodGet, "", 200))
+	require.True(t, call(http.MethodGet, "", 200))
 	require.Empty(t, repo.values)
-	require.True(t, call(http.MethodPut, `{"enabled":true}`, 200))
+	require.False(t, call(http.MethodPut, `{"enabled":false}`, 200))
 	for _, body := range []string{`{}`, `{"enabled":null}`, `{"enabled":"false"}`} {
 		call(http.MethodPut, body, 400)
-		require.True(t, call(http.MethodGet, "", 200))
+		require.False(t, call(http.MethodGet, "", 200))
 	}
-	require.True(t, call(http.MethodGet, "", 200))
-	require.False(t, call(http.MethodPut, `{"enabled":false}`, 200))
-	require.False(t, call(http.MethodGet, "", 200))
 	video, err := service.NewSettingService(repo, nil).VideoReadEnabled(t.Context())
 	require.NoError(t, err)
 	require.True(t, video)
+	require.True(t, call(http.MethodPut, `{"enabled":true}`, 200))
+	require.True(t, call(http.MethodGet, "", 200))
 }
 
 func TestVideoReadSettingsRespectConfigAndPreserveFalse(t *testing.T) {
