@@ -15,12 +15,13 @@ import (
 )
 
 type WorkspaceHandler struct {
-	keys    *service.APIKeyService
-	gateway *service.GatewayService
-	repo    service.PersonalRepository
-	offers  *procurementFeed
-	cipher  service.SecretEncryptor
-	logins  *service.LiteLoginSessions
+	keys        *service.APIKeyService
+	gateway     *service.GatewayService
+	poolGateway *service.OpenAIGatewayService
+	repo        service.PersonalRepository
+	offers      *procurementFeed
+	cipher      service.SecretEncryptor
+	logins      *service.LiteLoginSessions
 }
 
 func NewWorkspaceHandler(keys *service.APIKeyService, repo service.PersonalRepository, cipher service.SecretEncryptor, logins *service.LiteLoginSessions) *WorkspaceHandler {

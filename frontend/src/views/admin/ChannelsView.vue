@@ -7,6 +7,7 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import { useAppStore } from '@/stores/app'
+import PoolMemberPreview from './PoolMemberPreview.vue'
 import ChannelEditor from './ChannelEditor.vue'
 import ChannelConnection from './ChannelConnection.vue'
 
@@ -19,6 +20,7 @@ const saving = shallowRef(false)
 const query = shallowRef('')
 const editing = shallowRef<Channel | null | undefined>()
 const formError = shallowRef('')
+const preview = shallowRef<Channel>()
 const connection = shallowRef<Channel>()
 const pending = shallowRef<{ kind: 'reset' | 'remove' | 'disable'; channel: Channel }>()
 const busy = computed(() => loading.value || saving.value)
@@ -168,16 +170,17 @@ onMounted(reload)
               <span v-else class="text-amber-600">需要重新分配账号</span>
             </dd>
             <dt class="text-gray-500 dark:text-gray-400">模型</dt>
-            <dd class="line-clamp-2 break-all">{{ ch.models.join(', ') || ('全部可用模型') }}</dd>
+            <dd class="line-clamp-2 break-all">{{ ch.models.join(', ') || '全部可用模型' }}</dd>
             <dt class="text-gray-500 dark:text-gray-400">密钥</dt>
             <dd><code class="text-xs">{{ ch.masked_key }}</code></dd>
             <dt class="text-gray-500 dark:text-gray-400">最近调用</dt>
-            <dd class="tabular-nums">{{ ch.last_used_at ? new Date(ch.last_used_at).toLocaleString('zh-CN') : ('暂无调用') }}</dd>
+            <dd class="tabular-nums">{{ ch.last_used_at ? new Date(ch.last_used_at).toLocaleString('zh-CN') : '暂无调用' }}</dd>
           </dl>
           <footer class="flex flex-wrap items-center gap-2 border-t border-gray-100 pt-4 dark:border-dark-600">
             <button class="btn btn-secondary btn-sm gap-1.5 text-primary-600" :disabled="busy" @click="connection = ch">
               <Icon name="link" size="sm" />New API 接入
             </button>
+            <button class="btn btn-ghost btn-sm" :disabled="busy" @click="preview = ch">号池预览</button>
             <button class="btn btn-ghost btn-sm" :disabled="busy" @click="openEditor(ch)">{{ t('common.edit') }}</button>
             <button class="btn btn-ghost btn-sm" :disabled="busy" @click="pending = { kind: 'reset', channel: ch }">重置密钥</button>
             <button v-if="!ch.is_default" class="btn btn-ghost btn-sm ml-auto text-red-600" :disabled="busy" @click="pending = { kind: 'remove', channel: ch }">{{ t('common.delete') }}</button>
@@ -185,6 +188,7 @@ onMounted(reload)
         </article>
       </div>
     </div>
+    <PoolMemberPreview v-if="preview" :channel="preview" :accounts="accounts" :channels="channels" @close="preview = undefined" />
     <ChannelEditor v-if="editing !== undefined" :channel="editing" :defaults="defaults" :accounts="accounts"
       :saving="saving" :error="formError" @save="save" @close="editing = undefined" />
     <ChannelConnection v-if="connection" :channel="connection" @close="connection = undefined" />

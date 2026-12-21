@@ -243,6 +243,7 @@ type OpenAIUsage struct {
 	HasBillingServiceTier bool   `json:"-"`
 
 	cacheCreationInputTokensPresent bool
+	cacheReadZeroReported           bool
 }
 
 // OpenAIForwardResult represents the result of forwarding

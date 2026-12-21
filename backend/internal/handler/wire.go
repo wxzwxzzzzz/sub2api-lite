@@ -152,6 +152,9 @@ func ProvideHandlers(
 	if workspaceHandler != nil && gatewayHandler != nil {
 		workspaceHandler.gateway = gatewayHandler.gatewayService
 	}
+	if workspaceHandler != nil && openaiGatewayHandler != nil {
+		workspaceHandler.poolGateway = openaiGatewayHandler.gatewayService
+	}
 	return &Handlers{
 
 		Workspace: workspaceHandler,

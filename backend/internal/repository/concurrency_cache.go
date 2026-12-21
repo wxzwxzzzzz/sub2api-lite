@@ -1323,3 +1323,42 @@ func (c *concurrencyCache) cleanupStaleProcessSlotsForIndex(
 	c.removeActiveIndexMembers(ctx, spec.indexKey, staleMembers)
 	return nil
 }
+
+// ReadPoolLoads is for the owner's preview only. Counting unexpired scores
+// leaves all leases and the scheduler's activity indexes untouched.
+func (c *concurrencyCache) ReadPoolLoads(ctx context.Context, ids []int64) (map[int64]*service.AccountLoadInfo, error) {
+	result := make(map[int64]*service.AccountLoadInfo, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	now, err := c.redisUnixSeconds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	regularCutoff := "(" + strconv.FormatInt(now-int64(c.slotTTLSeconds), 10)
+	liveCutoff := "(" + strconv.FormatInt(now-liveLeaseTTLSeconds, 10)
+	pipe := c.rdb.Pipeline()
+	type counts struct {
+		active, live *redis.IntCmd
+		wait         *redis.StringCmd
+	}
+	pending := make([]counts, len(ids))
+	for i, id := range ids {
+		pending[i] = counts{
+			active: pipe.ZCount(ctx, accountSlotKey(id), regularCutoff, "+inf"),
+			live:   pipe.ZCount(ctx, liveAccountSlotKey(id), liveCutoff, "+inf"),
+			wait:   pipe.Get(ctx, accountWaitKey(id)),
+		}
+	}
+	if _, err := pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
+		return nil, err
+	}
+	for i, n := range pending {
+		wait, err := n.wait.Int()
+		if n.active.Err() != nil || n.live.Err() != nil || (err != nil && !errors.Is(err, redis.Nil)) || wait < 0 {
+			continue
+		}
+		result[ids[i]] = &service.AccountLoadInfo{AccountID: ids[i], CurrentConcurrency: int(n.active.Val() + n.live.Val()), WaitingCount: wait}
+	}
+	return result, nil
+}

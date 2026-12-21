@@ -378,3 +378,28 @@ func TestLiteAutoConcurrencyLiveCardsAndContinuation(t *testing.T) {
 	next.ReleaseFunc()
 	check(0, 0)
 }
+
+func TestLitePreviewCountsWithoutTouchingLeases(t *testing.T) {
+	h := newLiteConcurrencyTest(t, liteAccount(1, 2))
+	ctx := t.Context()
+	slot := h.take(t, "", "")
+	defer slot.ReleaseFunc()
+	now, err := h.db.Time(ctx).Result()
+	require.NoError(t, err)
+	key := accountSlotKey(1)
+	require.NoError(t, h.db.ZAdd(ctx, key, redis.Z{Score: float64(now.Unix() - 3600), Member: "old"}).Err())
+	require.NoError(t, h.db.Set(ctx, accountWaitKey(1), 2, time.Minute).Err())
+	current := func() []redis.Z {
+		rows, err := h.db.ZRangeWithScores(ctx, key, 0, -1).Result()
+		require.NoError(t, err)
+		return rows
+	}
+	before := current()
+	require.Len(t, before, 2)
+	loads, err := h.cache.(*concurrencyCache).ReadPoolLoads(ctx, []int64{1, 2})
+	require.NoError(t, err)
+	require.Equal(t, 1, loads[1].CurrentConcurrency)
+	require.Equal(t, 2, loads[1].WaitingCount)
+	require.Zero(t, loads[2].CurrentConcurrency)
+	require.Equal(t, before, current())
+}

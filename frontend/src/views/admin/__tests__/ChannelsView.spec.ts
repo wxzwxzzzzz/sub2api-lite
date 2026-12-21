@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ChannelsView from '../ChannelsView.vue'
 import type { Channel } from '@/api/channels'
 
-const api = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), copyKey: vi.fn(), reset: vi.fn(), remove: vi.fn() }))
+const api = vi.hoisted(() => ({ list: vi.fn(), preview: vi.fn(), save: vi.fn(), copyKey: vi.fn(), reset: vi.fn(), remove: vi.fn() }))
 vi.mock('@/api/channels', () => ({ channelsAPI: api }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
 vi.mock('@/api/url', () => ({ siteConsole: true }))
@@ -63,6 +63,45 @@ describe('Lite channel connections', () => {
     expect(api.copyKey).toHaveBeenCalledWith(2)
     expect(clipboard.writeText).toHaveBeenCalledWith('test-secret')
     expect(view.html()).not.toContain('test-secret')
+    view.unmount()
+  })
+
+  it('previews exits and per-channel samples without saving the draft or copying a key', async () => {
+    const first = {
+      full_pool: true, following: [], members: [], ready_before: 2, ready_after: 2, load_known: true,
+      observed: {
+        since: '2026-12-20T10:00:00Z', turns: 2, bound_turns: 1, sticky_hits: 1,
+        child_assignments: 0, spillovers: 0, quota_switches: 0, degraded_switches: 0, other_switches: 0,
+        read: { tokens: 40, zero: 1, unknown: 0 }, write: { tokens: 0, zero: 0, unknown: 2 }
+      }
+    }
+    api.preview.mockResolvedValueOnce(first)
+    const view = await openView()
+    await view.findAll('button').find(b => b.text() === '号池预览')!.trigger('click')
+    await flushPromises()
+    expect(api.preview).toHaveBeenCalledWith(1, {
+      revision: 1, template: 'stable', minimum_ready: 1, members: [11, 23], model: ''
+    })
+    expect(view.text()).toContain('共享密钥下客户归属未知')
+    expect(view.text()).toContain('缓存读取 40 Token')
+    expect(view.text()).toContain('缓存创建 — Token')
+    expect(view.text()).toContain('明确为零 1 次')
+    await view.get('[data-testid="pool-template"]').setValue('rotation')
+    await view.get('input[type=checkbox][value="23"]').setValue(false)
+    expect(view.text()).not.toContain('本池实测')
+    api.preview.mockResolvedValueOnce({
+      ...first, load_known: false, observed: null,
+      members: [{ id: 23, action: 'exit', reason: 'unknown_load', exit_risk: 'unknown_load', load: null, waiting: null }]
+    })
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.preview).toHaveBeenLastCalledWith(1, expect.objectContaining({ members: [11], template: 'rotation' }))
+    expect(view.text()).toContain('退出影响清单')
+    expect(view.text()).toContain('负载不完整')
+    expect(view.text()).not.toContain('当前可用')
+    expect(api.save).not.toHaveBeenCalled()
+    expect(api.copyKey).not.toHaveBeenCalled()
+    expect(defaults.account_ids).toEqual([11, 23])
     view.unmount()
   })
 

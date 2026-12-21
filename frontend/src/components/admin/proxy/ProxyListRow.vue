@@ -40,7 +40,7 @@ const lockHint = computed(() => inUse.value ? ('请先解除账号绑定，再�
         {{ address }} <Icon name="copy" size="xs" class="shrink-0 text-gray-400" />
       </button>
     </td>
-    <td class="switch" :title="lockHint">
+    <td class="proxy-status-cell" :title="lockHint">
       <Toggle :model-value="node.status === 'active'" :aria-label="`${t('common.status')}: ${node.name}`" :disabled="busy || inUse"
         class="align-middle disabled:cursor-not-allowed" @update:model-value="emit('toggle')" />
     </td>
@@ -87,7 +87,7 @@ const lockHint = computed(() => inUse.value ? ('请先解除账号绑定，再�
   .proxy-row > td { width:auto; max-width:none; padding:0; min-width:0; }
   .pick { grid-area:pick; align-self:start; }
   .identity { grid-area:identity; }
-  .switch { grid-area:switch; }
+  .proxy-status-cell { grid-area:switch; }
   .address { grid-area:address; }
   .bindings { grid-area:bindings; }
   .health { grid-area:health; }

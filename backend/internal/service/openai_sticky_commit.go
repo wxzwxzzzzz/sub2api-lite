@@ -58,7 +58,7 @@ func (s *OpenAIGatewayService) CommitOpenAIForward(ctx context.Context, groupID 
 	if selection.liteAutomatic {
 		// Capture the original owner before binding. Classify any switch only
 		// after the binding attempt, so a status lookup cannot delay it.
-		defer s.recordLiteRoute(ctx, p.previous.Load(), p.subagent != nil, selection, result.Usage)
+		defer s.recordLiteRoute(ctx, derefGroupID(groupID), p.previous.Load(), p.subagent != nil, selection, result.Usage)
 	}
 	if selection.stickySpillover {
 		return nil

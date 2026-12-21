@@ -56,6 +56,8 @@ func TestParseSSEUsageEffectiveTerminalRules(t *testing.T) {
 	require.Equal(t, OpenAIUsage{InputTokens: 17, OutputTokens: 5, CacheReadInputTokens: 3}, *usage)
 
 	svc.parseSSEUsageBytesWithType([]byte(`{"response":{"usage":{"input_tokens":2,"output_tokens":0,"input_tokens_details":{"cached_tokens":0}}}}`), "response.completed", usage)
+	require.Equal(t, OpenAIUsage{InputTokens: 2, cacheReadZeroReported: true}, *usage)
+	svc.parseSSEUsageBytesWithType([]byte(`{"response":{"usage":{"input_tokens":2}}}`), "response.completed", usage)
 	require.Equal(t, OpenAIUsage{InputTokens: 2}, *usage)
 }
 

@@ -28,6 +28,7 @@ type liteAccountWork struct {
 type liteRoutingState struct {
 	mu      sync.Mutex
 	stats   LiteRoutingStats
+	pools   map[int64]*LitePoolStats
 	minute  int64
 	current map[int64]liteAccountWork
 	prior   map[int64]liteAccountWork
@@ -70,7 +71,7 @@ type liteSwitchReader interface {
 	LiteSwitchStatus(context.Context, int64) (exhausted, degraded bool, err error)
 }
 
-func (s *OpenAIGatewayService) recordLiteRoute(ctx context.Context, old int64, child bool, sel *AccountSelectionResult, usage OpenAIUsage) {
+func (s *OpenAIGatewayService) recordLiteRoute(ctx context.Context, group, old int64, child bool, sel *AccountSelectionResult, usage OpenAIUsage) {
 	id := sel.Account.ID
 	switched := old > 0 && old != id
 	var exhausted, degraded bool
@@ -90,33 +91,43 @@ func (s *OpenAIGatewayService) recordLiteRoute(ctx context.Context, old int64, c
 	r := &s.liteRouting
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.rotate(time.Now())
+	now := time.Now()
+	r.rotate(now)
 	work := r.current[id]
 	work.tokens += miss + int64(max(0, usage.OutputTokens))
 	work.turns++
 	r.current[id] = work
-	r.stats.Turns++
-	if child && old <= 0 {
-		r.stats.ChildAssignments++
+	targets := []*LiteRoutingStats{&r.stats}
+	if group > 0 {
+		pool := r.pool(group, now)
+		pool.Read.add(usage.CacheReadInputTokens, usage.cacheReadZeroReported)
+		pool.Write.add(usage.CacheCreationInputTokens, usage.cacheWrite().CacheCreationReported)
+		targets = append(targets, &pool.LiteRoutingStats)
 	}
-	if old <= 0 {
-		return
-	}
-	r.stats.BoundTurns++
-	if !switched {
-		r.stats.StickyHits++
-		return
-	}
-	r.stats.SwitchMissTokens += miss
-	switch {
-	case sel.stickySpillover:
-		r.stats.Spillovers++
-	case degraded:
-		r.stats.DegradedSwitches++
-	case exhausted:
-		r.stats.QuotaSwitches++
-	default:
-		r.stats.OtherSwitches++
+	for _, stats := range targets {
+		stats.Turns++
+		if child && old <= 0 {
+			stats.ChildAssignments++
+		}
+		if old <= 0 {
+			continue
+		}
+		stats.BoundTurns++
+		if !switched {
+			stats.StickyHits++
+			continue
+		}
+		stats.SwitchMissTokens += miss
+		switch {
+		case sel.stickySpillover:
+			stats.Spillovers++
+		case degraded:
+			stats.DegradedSwitches++
+		case exhausted:
+			stats.QuotaSwitches++
+		default:
+			stats.OtherSwitches++
+		}
 	}
 }
 
@@ -129,4 +140,64 @@ func (s *OpsService) LiteRoutingStats() *LiteRoutingStats {
 	defer r.mu.Unlock()
 	stats := r.stats
 	return &stats
+}
+
+const litePoolStatsLimit = 256
+
+type liteCacheVolume struct {
+	Tokens  int64 `json:"tokens"`
+	Zero    int64 `json:"zero"`
+	Unknown int64 `json:"unknown"`
+}
+
+func (v *liteCacheVolume) add(tokens int, reported bool) {
+	switch {
+	case tokens > 0:
+		v.Tokens += int64(tokens)
+	case reported && tokens == 0:
+		v.Zero++
+	default:
+		v.Unknown++
+	}
+}
+
+// LitePoolStats has exactly the same successful movable turns as the global
+// counters. There are no customer IDs, headers, request bodies or credentials.
+type LitePoolStats struct {
+	LiteRoutingStats
+	Since time.Time       `json:"since"`
+	Read  liteCacheVolume `json:"read"`
+	Write liteCacheVolume `json:"write"`
+}
+
+// Called under r.mu. Bound memory even if channels are repeatedly recreated.
+func (r *liteRoutingState) pool(group int64, now time.Time) *LitePoolStats {
+	if pool := r.pools[group]; pool != nil {
+		return pool
+	}
+	if r.pools == nil {
+		r.pools = make(map[int64]*LitePoolStats)
+	}
+	if len(r.pools) >= litePoolStatsLimit {
+		var oldest int64
+		for id, pool := range r.pools {
+			if oldest == 0 || pool.Since.Before(r.pools[oldest].Since) {
+				oldest = id
+			}
+		}
+		delete(r.pools, oldest)
+	}
+	pool := &LitePoolStats{Since: now}
+	r.pools[group] = pool
+	return pool
+}
+
+func (r *liteRoutingState) snapshot(group int64) *LitePoolStats {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if pool := r.pools[group]; pool != nil {
+		stats := *pool
+		return &stats
+	}
+	return nil
 }

@@ -1406,6 +1406,7 @@ func mergeOpenAIUsageNonZero(dst *OpenAIUsage, src OpenAIUsage) {
 	if writes := src.cacheWrite(); writes.CacheCreationReported {
 		dst.setCacheWrite(writes)
 	}
+	dst.cacheReadZeroReported = dst.cacheReadZeroReported || src.cacheReadZeroReported
 	if src.CacheReadInputTokens > 0 {
 		dst.CacheReadInputTokens = src.CacheReadInputTokens
 	}
@@ -1778,7 +1779,7 @@ func openAIUsageFromGJSON(value gjson.Result) (OpenAIUsage, bool) {
 			inputTokens, outputTokens, value.Get("total_tokens").Int(), int64(reasoningTokens),
 		)
 	}
-	cacheReadTokens := openAICacheReadTokensFromUsage(value)
+	cacheReadTokens, explicitZero := openAICacheReadObservation(value)
 	writes := openai.ParseCacheWriteUsage(value)
 	imageOutputTokens := value.Get("output_tokens_details.image_tokens").Int()
 	if imageOutputTokens == 0 {
@@ -1792,32 +1793,49 @@ func openAIUsageFromGJSON(value gjson.Result) (OpenAIUsage, bool) {
 		value.Get("prompt_tokens_details.image_tokens"),
 	)
 	usage := OpenAIUsage{
-		InputTokens:          int(inputTokens),
-		ImageInputTokens:     imageInputTokens,
-		OutputTokens:         int(outputTokens),
-		CacheReadInputTokens: cacheReadTokens,
-		ImageOutputTokens:    int(imageOutputTokens),
+		InputTokens:           int(inputTokens),
+		ImageInputTokens:      imageInputTokens,
+		OutputTokens:          int(outputTokens),
+		CacheReadInputTokens:  cacheReadTokens,
+		cacheReadZeroReported: explicitZero,
+		ImageOutputTokens:     int(imageOutputTokens),
 	}
 	usage.setCacheWrite(writes)
 	return usage, true
 }
 
 func openAICacheReadTokensFromUsage(value gjson.Result) int {
+	tokens, _ := openAICacheReadObservation(value)
+	return tokens
+}
+
+// Distinguish explicit numeric zero from a missing report for pool telemetry.
+// Never use reporting coverage to change the billed token count.
+func openAICacheReadObservation(value gjson.Result) (int, bool) {
 	for _, nested := range []gjson.Result{
 		value.Get("input_tokens_details.cached_tokens"),
 		value.Get("prompt_tokens_details.cached_tokens"),
 	} {
 		if nested.Exists() {
-			return max(int(nested.Int()), 0)
+			return max(int(nested.Int()), 0), nested.Type == gjson.Number && nested.Float() == 0
 		}
 	}
 
-	return firstPositiveGJSONInt(
+	values := [...]gjson.Result{
 		value.Get("cache_read_input_tokens"),
 		value.Get("cache_read_tokens"),
 		value.Get("cached_tokens"),
 		value.Get("prompt_cache_hit_tokens"), // DeepSeek：prompt_tokens = hit + miss
-	)
+	}
+	tokens := firstPositiveGJSONInt(values[:]...)
+	if tokens == 0 {
+		for _, field := range values {
+			if field.Type == gjson.Number && field.Float() == 0 {
+				return 0, true
+			}
+		}
+	}
+	return tokens, false
 }
 
 func (s *OpenAIGatewayService) handleNonStreamingResponse(ctx context.Context, resp *http.Response, c *gin.Context, account *Account, originalModel, mappedModel string) (*openaiNonStreamingResult, error) {

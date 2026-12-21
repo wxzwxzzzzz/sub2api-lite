@@ -32,6 +32,7 @@ func RegisterAdminRoutes(
 	channels.DELETE("/:id", h.Workspace.DeleteChannel)
 	channels.POST("/:id/copy", h.Workspace.CopyChannelKey)
 	channels.POST("/:id/reset", h.Workspace.ResetChannelKey)
+	channels.POST("/:id/preview", h.Workspace.PreviewPool)
 	proxies := admin.Group("/proxies")
 	proxies.GET("", h.Workspace.ListLiteProxies)
 	proxies.POST("", h.Workspace.SaveLiteProxy)
