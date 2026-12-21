@@ -12,15 +12,20 @@ type pendingOpenAIKey struct{}
 type pendingBinding struct {
 	hash     string
 	previous atomic.Int64
+	subagent *codexSubagentRoute
 }
 
 // WithDeferredOpenAIBinding keeps the scheduler read-only until a turn succeeds.
 // The same observation spans retries. Response-ID ownership is independent.
 func WithDeferredOpenAIBinding(ctx context.Context, hash string) context.Context {
+	return withDeferredOpenAIBinding(ctx, hash, nil)
+}
+
+func withDeferredOpenAIBinding(ctx context.Context, hash string, subagent *codexSubagentRoute) context.Context {
 	if hash == "" {
 		return ctx
 	}
-	p := &pendingBinding{hash: hash}
+	p := &pendingBinding{hash: hash, subagent: subagent}
 	p.previous.Store(-1)
 	return context.WithValue(ctx, pendingOpenAIKey{}, p)
 }
@@ -74,6 +79,12 @@ func (s *OpenAIGatewayService) CommitOpenAIForward(ctx context.Context, groupID 
 		return err
 	}
 	p.previous.Store(accountID)
+	if p.subagent != nil {
+		if index, ok := s.cache.(codexSubagentIndex); ok {
+			return index.RememberCodexSubagent(ctx, group, p.subagent.family, s.openAISessionCacheKey(hash), ttl)
+		}
+		return nil
+	}
 	if legacy := s.openAILegacySessionCacheKey(ctx, hash); legacy != "" && s.openAISessionHashDualWriteOldEnabled() {
 		applied, err := bind(legacy, s.openAIStickyLegacyTTL(ttl))
 		if err != nil {

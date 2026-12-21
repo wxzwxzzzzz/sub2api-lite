@@ -138,10 +138,32 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		return
 	}
 
-	// Redis compares live counts first. Priority and session affinity only
-	// break ties between accounts at the same minimum concurrency.
+	// Redis still compares live concurrency first. For a new child, spread
+	// ties across siblings even when all their tool calls are between turns.
+	pending := pendingOpenAIBinding(ctx, req.SessionHash)
+	child := pending != nil && pending.subagent != nil
+	var parentID int64
+	var siblings map[int64]int
+	if child && sticky == nil && len(candidates) > 1 {
+		if index, ok := s.cache.(codexSubagentIndex); ok {
+			route := pending.subagent
+			parentID, siblings, _ = index.CodexSubagentAccounts(ctx, derefGroupID(req.GroupID), route.family, s.openAISessionCacheKey(route.parent))
+		}
+	}
 	sort.SliceStable(candidates, func(i, j int) bool {
-		return candidates[i].before(candidates[j], req.StickyAccountID)
+		a, b := candidates[i], candidates[j]
+		if child {
+			if sticky != nil && (a.ID == sticky.ID) != (b.ID == sticky.ID) {
+				return a.ID == sticky.ID
+			}
+			if siblings[a.ID] != siblings[b.ID] {
+				return siblings[a.ID] < siblings[b.ID]
+			}
+			if (a.ID == parentID) != (b.ID == parentID) {
+				return b.ID == parentID
+			}
+		}
+		return a.before(b, req.StickyAccountID)
 	})
 	decision.Layer = openAIAccountScheduleLayerLoadBalance
 	decision.CandidateCount = len(candidates)
@@ -195,7 +217,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		}
 		// An eligible owner with equal or better priority could only lose on
 		// live load or capacity. Keep its binding for the next turn.
-		spillover := sticky != nil && id != sticky.ID && sticky.Priority <= fresh.Priority
+		spillover := sticky != nil && id != sticky.ID && (child || sticky.Priority <= fresh.Priority)
 		if req.SessionHash != "" && !req.PreserveStickyBinding && !spillover {
 			_ = s.bindOpenAIStickySessionDuringSelection(ctx, req.GroupID, req.SessionHash, id)
 		}

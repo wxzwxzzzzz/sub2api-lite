@@ -715,9 +715,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	}
 	defer inflightRelease()
 
-	// Generate session hash (header first; fallback to prompt_cache_key)
 	sessionHash := h.gatewayService.GenerateSessionHash(c, sessionHashBody)
-	c.Request = c.Request.WithContext(service.WithDeferredOpenAIBinding(c.Request.Context(), sessionHash))
+	bindingCtx, sessionHash := service.WithOpenAIThreadBinding(c.Request.Context(), c, sessionHashBody, sessionHash, reqModel, requestPlatform)
+	c.Request = c.Request.WithContext(bindingCtx)
 	if h.rejectIfCyberSessionBlocked(c, apiKey, sessionHashBody, reqModel, cyberBlockFormatResponses) {
 		return
 	}
@@ -1595,7 +1595,8 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 	sessionHash := h.gatewayService.GenerateSessionHash(c, body)
 	promptCacheKey := h.gatewayService.ExtractSessionID(c, body)
 	sessionHash, promptCacheKey = resolveOpenAIMessagesMetadataSession(c, sessionHash, promptCacheKey, reqModel, body)
-	c.Request = c.Request.WithContext(service.WithDeferredOpenAIBinding(c.Request.Context(), sessionHash))
+	bindingCtx, sessionHash := service.WithOpenAIThreadBinding(c.Request.Context(), c, body, sessionHash, reqModel, requestPlatform)
+	c.Request = c.Request.WithContext(bindingCtx)
 	if h.rejectIfCyberSessionBlocked(c, apiKey, body, reqModel, cyberBlockFormatAnthropic) {
 		return
 	}
@@ -3362,7 +3363,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		openAIWSIngressFallbackSessionSeed(subject.UserID, apiKey.ID, apiKey.GroupID),
 	)
 	ctx = service.WithOpenAIGuardianParentAffinity(ctx, c, firstMessage, reqModel)
-	ctx = service.WithDeferredOpenAIBinding(ctx, sessionHash)
+	ctx, sessionHash = service.WithOpenAIThreadBinding(ctx, c, firstMessage, sessionHash, reqModel, requestPlatform)
 	maxAccountSwitches := h.maxAccountSwitches
 	switchCount := 0
 	profitVetoCount := 0
