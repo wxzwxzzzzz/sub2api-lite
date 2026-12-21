@@ -165,7 +165,8 @@ func TestLiteSubagentSuccessOnlyAndSpillover(t *testing.T) {
 func TestCodexSubagentIndexUsesCurrentBindings(t *testing.T) {
 	ctx := t.Context()
 	h := newLiteConcurrencyTest(t)
-	cache := h.bindings.(*gatewayCache)
+	cache, ok := h.bindings.(*gatewayCache)
+	require.True(t, ok)
 	ttl := time.Hour
 	require.NoError(t, cache.SetSessionAccountID(ctx, 1, "parent", 7, ttl))
 	for _, key := range []string{"x", "y", "x"} {
@@ -194,13 +195,15 @@ func TestCodexSubagentIndexUsesCurrentBindings(t *testing.T) {
 func TestCodexSubagentIndexBound(t *testing.T) {
 	ctx := t.Context()
 	h := newLiteConcurrencyTest(t)
+	cache, ok := h.bindings.(*gatewayCache)
+	require.True(t, ok)
 	key := codexSubagentIndexKey(1, "family")
 	children := make([]redis.Z, maxIndexedCodexChildren)
 	for i := range children {
 		children[i] = redis.Z{Score: float64(i), Member: fmt.Sprint(i)}
 	}
 	require.NoError(t, h.db.ZAdd(ctx, key, children...).Err())
-	require.NoError(t, h.bindings.(*gatewayCache).RememberCodexSubagent(ctx, 1, "family", "latest", time.Hour))
+	require.NoError(t, cache.RememberCodexSubagent(ctx, 1, "family", "latest", time.Hour))
 	require.EqualValues(t, maxIndexedCodexChildren, h.db.ZCard(ctx, key).Val())
 	require.ErrorIs(t, h.db.ZScore(ctx, key, "0").Err(), redis.Nil)
 	require.NoError(t, h.db.ZScore(ctx, key, "latest").Err())

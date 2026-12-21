@@ -24,6 +24,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestAPIContracts(t *testing.T) {
@@ -145,6 +146,7 @@ func TestAPIContracts(t *testing.T) {
 							"input_tokens": 10,
 							"output_tokens": 20,
 							"cache_creation_tokens": 1,
+							"cache_creation_reported": null,
 							"cache_read_tokens": 2,
 							"cache_creation_5m_tokens": 0,
 							"cache_creation_1h_tokens": 0,
@@ -222,6 +224,23 @@ func TestAPIContracts(t *testing.T) {
 			require.Equal(t, tt.wantStatus, status)
 			require.JSONEq(t, tt.wantJSON, body)
 		})
+	}
+}
+
+func TestUsageCacheCreationReporting(t *testing.T) {
+	deps := newContractDeps(t)
+	deps.usageRepo.SetUserLogs(1, []service.UsageLog{
+		{ID: 1, UserID: 1, CreatedAt: deps.now, CacheCreationReported: ptr(true)},
+		{ID: 2, UserID: 1, CreatedAt: deps.now, CacheCreationReported: ptr(false)},
+		{ID: 3, UserID: 1, CreatedAt: deps.now},
+	})
+	status, body := doRequest(t, deps.router, http.MethodGet, "/api/v1/usage?page=1&page_size=10", "", nil)
+	require.Equal(t, http.StatusOK, status)
+	items := gjson.Get(body, "data.items").Array()
+	require.Len(t, items, 3)
+	for i, want := range []string{"true", "false", "null"} {
+		require.Equal(t, "0", items[i].Get("cache_creation_tokens").Raw)
+		require.Equal(t, want, items[i].Get("cache_creation_reported").Raw)
 	}
 }
 

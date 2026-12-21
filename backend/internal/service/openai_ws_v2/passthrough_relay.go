@@ -1167,7 +1167,7 @@ func parseUsageAndAccumulate(
 
 	if isTerminalEvent(strings.TrimSpace(eventType)) {
 		if relayUsageHasTokens(parsedUsage) || !relayUsageHasTokens(state.turnUsage) {
-			parsedUsage.CacheWriteUsage = parsedUsage.CacheWriteUsage.WithFallback(state.turnUsage.CacheWriteUsage, inputTokens, cachedTokens)
+			parsedUsage.CacheWriteUsage = parsedUsage.WithFallback(state.turnUsage.CacheWriteUsage, inputTokens, cachedTokens)
 			state.turnUsage = parsedUsage
 		} else if parsedUsage.CacheCreationReported {
 			state.turnUsage.CacheWriteUsage = parsedUsage.CacheWriteUsage
