@@ -247,6 +247,8 @@ func registerSettingsRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	{
 		adminSettings.GET("/video-read", h.Admin.Setting.VideoReadSettings)
 		adminSettings.PUT("/video-read", h.Admin.Setting.VideoReadSettings)
+		adminSettings.GET("/subagent-routing", h.Admin.Setting.SubagentRoutingSettings)
+		adminSettings.PUT("/subagent-routing", h.Admin.Setting.SubagentRoutingSettings)
 
 		// 529过载冷却配置
 		adminSettings.GET("/overload-cooldown", h.Admin.Setting.GetOverloadCooldownSettings)

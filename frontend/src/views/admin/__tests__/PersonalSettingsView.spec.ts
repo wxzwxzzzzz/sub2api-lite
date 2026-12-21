@@ -3,6 +3,8 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import PersonalSettingsView from '../PersonalSettingsView.vue'
 
 const mocks = vi.hoisted(() => ({
+  routing: vi.fn(),
+  saveRouting: vi.fn(),
   video: vi.fn(),
   saveVideo: vi.fn(),
   training: vi.fn(),
@@ -33,6 +35,8 @@ vi.mock('@/api/workspace', () => ({
   }
 }))
 vi.mock('@/api/admin/settings', () => ({
+  getSubagentRoutingSettings: mocks.routing,
+  updateSubagentRoutingSettings: mocks.saveRouting,
   getVideoReadSettings: mocks.video,
   updateVideoReadSettings: mocks.saveVideo,
   getRateLimit429CooldownSettings: vi.fn(async () => ({ enabled: true, cooldown_seconds: 30 })),
@@ -46,6 +50,8 @@ enableAutoUnmount(afterEach)
 describe('Automatic account actions', () => {
   beforeEach(() => {
     localStorage.clear()
+    mocks.routing.mockReset().mockResolvedValue({ enabled: false })
+    mocks.saveRouting.mockReset().mockImplementation(async enabled => ({ enabled }))
     mocks.video.mockReset().mockResolvedValue({ enabled: true })
     mocks.saveVideo.mockReset().mockImplementation(async enabled => ({ enabled }))
     mocks.training.mockReset().mockResolvedValue({ enabled: true, pending: 0, confirmed: 0, failed: 0 })
@@ -61,6 +67,45 @@ describe('Automatic account actions', () => {
     mocks.saveAudio.mockReset().mockImplementation(async (enabled, interval_minutes) => ({ enabled, interval_minutes }))
   })
 
+  it('keeps subagent routing off until saved and handles failed writes independently', async () => {
+    const view = mount(PersonalSettingsView)
+    await flushPromises()
+    const input = view.get('[data-testid="subagent-routing-enabled"]')
+    const form = view.get('[data-testid="subagent-routing-settings"]')
+    expect((input.element as HTMLInputElement).checked).toBe(false)
+    expect(mocks.saveRouting).not.toHaveBeenCalled()
+    expect(form.text()).toContain('默认关闭')
+    await input.setValue(true)
+    expect(mocks.saveRouting).not.toHaveBeenCalled()
+    await form.trigger('submit')
+    await flushPromises()
+    expect(mocks.saveRouting).toHaveBeenCalledWith(true)
+    mocks.routing.mockResolvedValue({ enabled: true })
+    mocks.saveRouting.mockRejectedValueOnce(new Error('offline'))
+    await input.setValue(false)
+    await form.trigger('submit')
+    await flushPromises()
+    expect((input.element as HTMLInputElement).checked).toBe(true)
+    await input.setValue(false)
+    await form.trigger('submit')
+    await flushPromises()
+    expect(mocks.saveRouting).toHaveBeenLastCalledWith(false)
+    expect((input.element as HTMLInputElement).checked).toBe(false)
+    expect(mocks.saveSettings).not.toHaveBeenCalled()
+    expect(mocks.saveVideo).not.toHaveBeenCalled()
+  })
+
+  it('retries loading routing without overwriting an existing choice', async () => {
+    mocks.routing.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ enabled: true })
+    const view = mount(PersonalSettingsView)
+    await flushPromises()
+    expect(view.find('[data-testid="subagent-routing-enabled"]').exists()).toBe(false)
+    await view.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect((view.get('[data-testid="subagent-routing-enabled"]').element as HTMLInputElement).checked).toBe(true)
+    expect(mocks.saveRouting).not.toHaveBeenCalled()
+  })
+
   it('saves video settings independently and restores the saved default after a failed write', async () => {
     const view = mount(PersonalSettingsView)
     await flushPromises()
@@ -72,6 +117,7 @@ describe('Automatic account actions', () => {
     await form.trigger('submit')
     await flushPromises()
     expect(mocks.saveVideo).toHaveBeenCalledWith(false)
+    expect(mocks.saveRouting).not.toHaveBeenCalled()
     expect(mocks.saveSettings).not.toHaveBeenCalled()
     expect(mocks.saveTraining).not.toHaveBeenCalled()
     expect(mocks.saveAudio).not.toHaveBeenCalled()

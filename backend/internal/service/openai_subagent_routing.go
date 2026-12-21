@@ -21,19 +21,25 @@ type codexSubagentIndex interface {
 	CodexSubagentAccounts(ctx context.Context, groupID int64, family, parent string) (int64, map[int64]int, error)
 }
 
-// WithOpenAIThreadBinding separates child threads sharing a Codex session.
-// Review requests retain the existing guardian/parent routing policy.
-func WithOpenAIThreadBinding(ctx context.Context, c *gin.Context, body []byte, sessionHash, model, platform string) (context.Context, string) {
-	if platform == PlatformOpenAI && c != nil && c.Request != nil && !strings.EqualFold(strings.TrimSpace(model), codexAutoReviewModel) {
-		if root, thread := codexSubagentIdentity(c, body); thread != "" {
-			parent := DeriveSessionHashFromSeed(root)
-			family := isolateOpenAISessionID(getAPIKeyIDFromContext(c), parent)
-			hash := DeriveSessionHashFromSeed("codex-child:" + family + ":" + thread)
-			route := &codexSubagentRoute{family: family, parent: parent}
-			return withDeferredOpenAIBinding(ctx, hash, route), hash
-		}
+// WithOpenAIThreadBinding snapshots the opt-in once per HTTP request or WS
+// connection. Missing settings and failed reads keep normal session routing.
+func (s *OpenAIGatewayService) WithOpenAIThreadBinding(ctx context.Context, c *gin.Context, body []byte, sessionHash, model, platform string) (context.Context, string) {
+	if platform != PlatformOpenAI || c == nil || c.Request == nil || strings.EqualFold(strings.TrimSpace(model), codexAutoReviewModel) ||
+		s == nil || s.settingService == nil || s.settingService.settingRepo == nil {
+		return WithDeferredOpenAIBinding(ctx, sessionHash), sessionHash
 	}
-	return WithDeferredOpenAIBinding(ctx, sessionHash), sessionHash
+	if enabled, err := s.settingService.SubagentRoutingEnabled(ctx); err != nil || !enabled {
+		return WithDeferredOpenAIBinding(ctx, sessionHash), sessionHash
+	}
+	root, thread := codexSubagentIdentity(c, body)
+	if thread == "" {
+		return WithDeferredOpenAIBinding(ctx, sessionHash), sessionHash
+	}
+	parent := DeriveSessionHashFromSeed(root)
+	family := isolateOpenAISessionID(getAPIKeyIDFromContext(c), parent)
+	hash := DeriveSessionHashFromSeed("codex-child:" + family + ":" + thread)
+	route := &codexSubagentRoute{family: family, parent: parent}
+	return withDeferredOpenAIBinding(ctx, hash, route), hash
 }
 
 func codexSubagentIdentity(c *gin.Context, body []byte) (string, string) {

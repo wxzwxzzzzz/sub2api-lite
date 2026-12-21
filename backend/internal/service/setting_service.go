@@ -119,8 +119,8 @@ type WebSearchManagerBuilder func(cfg *WebSearchEmulationConfig, proxyURLs map[i
 type SettingService struct {
 	scopedAdminKeyRepo          ScopedAdminKeyRepository
 	settingRepo                 SettingRepository
-	videoReadMu                 sync.Mutex
-	videoReadEnabled            *bool
+	videoRead                   runtimeSwitch
+	subagentRouting             runtimeSwitch
 	defaultSubGroupReader       DefaultSubscriptionGroupReader
 	proxyRepo                   ProxyRepository // for resolving websearch provider proxy URLs
 	cfg                         *config.Config

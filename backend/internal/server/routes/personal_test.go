@@ -26,6 +26,7 @@ func TestPersonalRouteSurface(t *testing.T) {
 		"/access", "/proxy", "/usage", "/activity", "/procurement/analysis", "/procurement/login", "/procurement/login/:id/desktop",
 		"/admin/dashboard/stats", "/admin/accounts", "/admin/accounts/training-settings",
 		"/admin/accounts/automation-settings",
+		"/admin/settings/subagent-routing",
 	} {
 		require.True(t, endpoints["GET /api/v1"+path], path)
 	}
@@ -35,6 +36,7 @@ func TestPersonalRouteSurface(t *testing.T) {
 		"POST /api/v1/admin/accounts/today-stats/batch",
 		"PUT /api/v1/admin/accounts/training-settings",
 		"PUT /api/v1/admin/accounts/automation-settings",
+		"PUT /api/v1/admin/settings/subagent-routing",
 	} {
 		require.True(t, endpoints[endpoint], endpoint)
 	}

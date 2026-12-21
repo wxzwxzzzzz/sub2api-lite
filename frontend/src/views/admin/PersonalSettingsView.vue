@@ -92,6 +92,30 @@
         </p>
       </div>
       <div class="card p-5 sm:p-6">
+        <h2 class="font-semibold text-gray-900 dark:text-white">子代理自动分流</h2>
+        <form v-if="routingEnabled !== undefined" class="mt-4 space-y-4 text-sm dark:text-gray-200" data-testid="subagent-routing-settings" @submit.prevent="saveRouting">
+          <label class="flex cursor-pointer items-start gap-2">
+            <input v-model="routingEnabled" data-testid="subagent-routing-enabled" type="checkbox" class="mt-1 h-4 w-4 shrink-0 accent-primary-600" :disabled="savingRouting" />
+            <span>
+              <span class="font-medium">将 Codex 子代理分配到不同账号</span>
+              <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">
+                默认关闭，子代理沿用普通会话调度。开启后，Lite 会尽量将同一会话的子代理分散到可用账号，后续请求优先复用各自的账号。
+              </span>
+              <span class="mt-1 block text-xs leading-5 text-gray-500 dark:text-gray-400">
+                并发相同时，分流优先于手动设置的账号顺序。账号可以共用，已有 WebSocket 连接和依赖原响应的续聊仍使用原账号。
+              </span>
+            </span>
+          </label>
+          <div class="flex justify-end">
+            <button type="submit" class="btn btn-primary" :disabled="savingRouting">{{ t('common.save') }}</button>
+          </div>
+        </form>
+        <p v-else-if="routingFailed" role="alert" class="mt-3 text-sm text-red-600">
+          未能加载子代理自动分流设置
+          <button class="underline" @click="loadRouting">重试</button>
+        </p>
+      </div>
+      <div class="card p-5 sm:p-6">
         <h2 class="font-semibold text-gray-900 dark:text-white">视频理解</h2>
         <form v-if="videoEnabled !== undefined" class="mt-4 space-y-4 text-sm dark:text-gray-200" data-testid="video-read-settings" @submit.prevent="saveVideo">
           <label class="flex cursor-pointer items-start gap-2">
@@ -184,38 +208,53 @@ import { useAppStore } from '@/stores/app'
 import { workspaceAPI } from '@/api/workspace'
 import { accountAudio, type AccountAutomationSettings, type AudioSettings, type TrainingSettings } from '@/api/admin/accountAudio'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import { getOverloadCooldownSettings, getRateLimit429CooldownSettings, getVideoReadSettings, updateOverloadCooldownSettings, updateRateLimit429CooldownSettings, updateVideoReadSettings } from '@/api/admin/settings'
+import {
+  getOverloadCooldownSettings, getRateLimit429CooldownSettings, getSubagentRoutingSettings, getVideoReadSettings,
+  updateOverloadCooldownSettings, updateRateLimit429CooldownSettings, updateSubagentRoutingSettings, updateVideoReadSettings
+} from '@/api/admin/settings'
 
 const app = useAppStore()
 
-const videoEnabled = ref<boolean>()
-const videoFailed = ref(false)
-const savingVideo = ref(false)
+function useSwitchSetting(
+  name: string,
+  read: () => Promise<{ enabled: boolean }>,
+  write: (enabled: boolean) => Promise<{ enabled: boolean }>
+) {
+  const enabled = ref<boolean>()
+  const failed = ref(false)
+  const saving = ref(false)
 
-async function loadVideo() {
-  videoFailed.value = false
-  try {
-    videoEnabled.value = (await getVideoReadSettings()).enabled
-  } catch {
-    videoEnabled.value = undefined
-    videoFailed.value = true
+  async function load() {
+    failed.value = false
+    try {
+      enabled.value = (await read()).enabled
+    } catch {
+      enabled.value = undefined
+      failed.value = true
+    }
   }
+
+  async function save() {
+    if (enabled.value === undefined || saving.value) return
+    saving.value = true
+    try {
+      enabled.value = (await write(enabled.value)).enabled
+      app.showSuccess(`${name}设置已保存`)
+    } catch {
+      app.showError(`未能保存${name}设置`)
+      await load()
+    } finally {
+      saving.value = false
+    }
+  }
+  onMounted(load)
+  return { enabled, failed, saving, load, save }
 }
 
-async function saveVideo() {
-  if (videoEnabled.value === undefined || savingVideo.value) return
-  savingVideo.value = true
-  try {
-    videoEnabled.value = (await updateVideoReadSettings(videoEnabled.value)).enabled
-    app.showSuccess('视频理解设置已保存')
-  } catch {
-    app.showError('未能保存视频理解设置')
-    await loadVideo()
-  } finally {
-    savingVideo.value = false
-  }
-}
-onMounted(loadVideo)
+const { enabled: routingEnabled, failed: routingFailed, saving: savingRouting, load: loadRouting, save: saveRouting } =
+  useSwitchSetting('子代理自动分流', getSubagentRoutingSettings, updateSubagentRoutingSettings)
+const { enabled: videoEnabled, failed: videoFailed, saving: savingVideo, load: loadVideo, save: saveVideo } =
+  useSwitchSetting('视频理解', getVideoReadSettings, updateVideoReadSettings)
 
 const training = ref<TrainingSettings>()
 const trainingEnabled = ref(false)

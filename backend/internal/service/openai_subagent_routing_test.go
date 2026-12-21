@@ -1,20 +1,62 @@
 package service
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
-func TestCodexSubagentBindingSources(t *testing.T) {
+func TestCodexSubagentRoutingOptIn(t *testing.T) {
+	ctx := t.Context()
+	c := newOpenAIWSExecutionScopeTestContext(map[string]string{"session-id": "root", "thread-id": "worker"})
 	s := &OpenAIGatewayService{}
+	root := s.GenerateSessionHash(c, nil)
+	bind := func() string {
+		next, hash := s.WithOpenAIThreadBinding(c.Request.Context(), c, nil, root, "model", PlatformOpenAI)
+		p := pendingOpenAIBinding(next, hash)
+		require.NotNil(t, p)
+		require.Equal(t, hash != root, p.subagent != nil)
+		return hash
+	}
+	require.Equal(t, root, bind())
+	repo := newRuntimeSettingRepoStub()
+	s.settingService = NewSettingService(repo, nil)
+	require.Equal(t, root, bind())
+	require.Equal(t, root, bind())
+	require.Equal(t, 1, repo.getValueCalls)
+	require.Zero(t, repo.setCalls)
+	require.NoError(t, s.settingService.SetSubagentRoutingEnabled(ctx, true))
+	child := bind()
+	require.NotEqual(t, root, child)
+	s.settingService = NewSettingService(repo, nil)
+	require.Equal(t, child, bind())
+	repo.setFn = func(string, string) error { return errors.New("offline") }
+	require.Error(t, s.settingService.SetSubagentRoutingEnabled(ctx, false))
+	require.Equal(t, child, bind())
+	repo.setFn = nil
+	require.NoError(t, s.settingService.SetSubagentRoutingEnabled(ctx, false))
+	require.Equal(t, root, bind())
+	s.settingService = NewSettingService(repo, nil)
+	require.Equal(t, root, bind())
+	s.settingService = NewSettingService(repo, nil)
+	repo.getValueFn = func(string) (string, error) { return "", errors.New("offline") }
+	require.Equal(t, root, bind())
+	repo.getValueFn = nil
+	repo.values[settingKeySubagentRouting] = "true"
+	require.Equal(t, child, bind(), "a temporary read error must not disable routing permanently")
+}
+
+func TestCodexSubagentBindingSources(t *testing.T) {
+	s := &OpenAIGatewayService{settingService: NewSettingService(newRuntimeSettingRepoStub(), nil)}
+	require.NoError(t, s.settingService.SetSubagentRoutingEnabled(t.Context(), true))
 	route := func(key int64, headers map[string]string, body, model, platform string) string {
 		t.Helper()
 		c := newOpenAIWSExecutionScopeTestContext(headers)
 		c.Set("api_key", &APIKey{ID: key})
 		shared := s.GenerateSessionHash(c, []byte(body))
-		ctx, hash := WithOpenAIThreadBinding(c.Request.Context(), c, []byte(body), shared, model, platform)
+		ctx, hash := s.WithOpenAIThreadBinding(c.Request.Context(), c, []byte(body), shared, model, platform)
 		c.Request = c.Request.WithContext(ctx)
 		require.Equal(t, shared, s.GenerateSessionHash(c, []byte(body)), "routing must not rewrite the client session")
 		if hash != shared {
@@ -66,14 +108,15 @@ func TestCodexSubagentBindingSources(t *testing.T) {
 }
 
 func TestCodexSubagentTurnStatesStayIndependent(t *testing.T) {
-	s := &OpenAIGatewayService{}
+	s := &OpenAIGatewayService{settingService: NewSettingService(newRuntimeSettingRepoStub(), nil)}
+	require.NoError(t, s.settingService.SetSubagentRoutingEnabled(t.Context(), true))
 	a, b := &Account{ID: 1}, &Account{ID: 2}
 	x, _ := newTurnStateTestContext(t, 7, "root")
 	y, _ := newTurnStateTestContext(t, 7, "root")
 	x.Request.Header.Set("thread-id", "child-1")
 	y.Request.Header.Set("thread-id", "child-2")
-	ctxX, _ := WithOpenAIThreadBinding(x.Request.Context(), x, nil, "root", "model", PlatformOpenAI)
-	ctxY, _ := WithOpenAIThreadBinding(y.Request.Context(), y, nil, "root", "model", PlatformOpenAI)
+	ctxX, _ := s.WithOpenAIThreadBinding(x.Request.Context(), x, nil, "root", "model", PlatformOpenAI)
+	ctxY, _ := s.WithOpenAIThreadBinding(y.Request.Context(), y, nil, "root", "model", PlatformOpenAI)
 	x.Request = x.Request.WithContext(ctxX)
 	y.Request = y.Request.WithContext(ctxY)
 	s.noteOpenAICodexTurnStateProvenance(x, a)

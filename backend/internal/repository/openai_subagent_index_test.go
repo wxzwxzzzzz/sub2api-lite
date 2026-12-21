@@ -21,6 +21,20 @@ type childTurn struct {
 	sel  *service.AccountSelectionResult
 }
 
+type subagentSettingRepo struct{ service.SettingRepository }
+
+func (subagentSettingRepo) GetValue(_ context.Context, key string) (string, error) {
+	if key == "codex_subagent_routing_enabled" {
+		return "true", nil
+	}
+	return "", service.ErrSettingNotFound
+}
+
+func newSubagentRoutingTest(t *testing.T, accounts ...service.Account) *liteConcurrencyTest {
+	t.Helper()
+	return liteConcurrencyWithSettings(t, accounts, nil, service.NewSettingService(subagentSettingRepo{}, nil))
+}
+
 func (h *liteConcurrencyTest) childTurn(ctx context.Context, child, previous string) (childTurn, error) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequestWithContext(ctx, "POST", "/v1/responses", nil)
@@ -28,7 +42,7 @@ func (h *liteConcurrencyTest) childTurn(ctx context.Context, child, previous str
 	c.Request.Header.Set("thread-id", child)
 	c.Set("api_key", &service.APIKey{ID: 7})
 	root := h.gateway.GenerateSessionHash(c, nil)
-	ctx, hash := service.WithOpenAIThreadBinding(c.Request.Context(), c, nil, root, "gpt-4o", service.PlatformOpenAI)
+	ctx, hash := h.gateway.WithOpenAIThreadBinding(c.Request.Context(), c, nil, root, "gpt-4o", service.PlatformOpenAI)
 	sel, err := h.selectAccount(ctx, hash, previous, nil)
 	return childTurn{ctx, hash, sel}, err
 }
@@ -47,7 +61,7 @@ func TestLiteSubagentDistribution(t *testing.T) {
 			for i := range accounts {
 				accounts[i].Type = service.AccountTypeOAuth
 			}
-			h := newLiteConcurrencyTest(t, accounts...)
+			h := newSubagentRoutingTest(t, accounts...)
 			root := service.DeriveSessionHashFromSeed("root")
 			require.NoError(t, h.gateway.BindStickySession(ctx, nil, root, 1))
 			const n = 12
@@ -100,7 +114,7 @@ func TestLiteSubagentDistribution(t *testing.T) {
 func TestLiteSubagentRebindsAfterPause(t *testing.T) {
 	ctx := t.Context()
 	accounts := []service.Account{liteAccount(1, 0), liteAccount(2, 0), liteAccount(3, 0)}
-	h := newLiteConcurrencyTest(t, accounts...)
+	h := newSubagentRoutingTest(t, accounts...)
 	require.NoError(t, h.gateway.BindStickySession(ctx, nil, service.DeriveSessionHashFromSeed("root"), 1))
 	first, err := h.childTurn(ctx, "a", "")
 	require.NoError(t, err)
@@ -121,7 +135,7 @@ func TestLiteSubagentRebindsAfterPause(t *testing.T) {
 
 func TestLiteSubagentSuccessOnlyAndSpillover(t *testing.T) {
 	ctx := t.Context()
-	h := newLiteConcurrencyTest(t, liteAccount(1, 0), liteAccount(2, 1), liteAccount(3, 0))
+	h := newSubagentRoutingTest(t, liteAccount(1, 0), liteAccount(2, 1), liteAccount(3, 0))
 	require.NoError(t, h.gateway.BindStickySession(ctx, nil, service.DeriveSessionHashFromSeed("root"), 1))
 	take := func(child, prev string, want int64) childTurn {
 		t.Helper()
