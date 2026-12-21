@@ -10,7 +10,7 @@
       <span class="font-medium tabular-nums" :class="duration && LATENCY_TEXT_CLASSES[duration]">
         {{ formatDuration(row.duration_ms) }}
       </span>
-      <span>{{ excludeFirstTokenTime ? t('usage.outputTps') : '平均 TPS' }}</span>
+      <span>{{ excludeFirstTokenTime ? t('usage.outputTps') : (zh ? '平均 TPS' : 'Average TPS') }}</span>
       <span
         data-testid="latency-tps" class="font-medium tabular-nums"
         :class="speed && LATENCY_TEXT_CLASSES[speed]" :title="t(excludeFirstTokenTime ? 'usage.outputTpsExcludingFirstTokenHint' : 'usage.outputTpsHint')"
@@ -27,6 +27,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { t } from '@/messages'
+import { zh } from '@/messages/locale'
 import type { UsageLog } from '@/types'
 import { cacheCreationValue } from '@/utils/cacheCreation'
 import { formatUsageCacheRate } from '@/utils/usageCacheRate'

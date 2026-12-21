@@ -1,3 +1,4 @@
+import { englishMessages } from './locale'
 import common from './common'
 import dashboard from './dashboard'
 import admin from './admin'
@@ -10,17 +11,20 @@ export const messages = {
   ...misc,
 }
 
-// 对于没有中文说明的错误码，保留接口返回的原文。
-export function t(key: string, params?: Record<string, unknown> | string): string {
-  const fallback = typeof params === 'string' ? params : key
-  let value: unknown = messages
+function lookup(catalog: unknown, key: string) {
+  let value = catalog
   for (const part of key.split('.')) {
-    if (!value || typeof value !== 'object' || !Object.prototype.hasOwnProperty.call(value, part)) {
-      return fallback
-    }
+    if (!value || typeof value !== 'object' || !Object.prototype.hasOwnProperty.call(value, part)) return
     value = (value as Record<string, unknown>)[part]
   }
-  if (typeof value !== 'string') return fallback
+  if (typeof value === 'string' && value.trim()) return value
+}
+
+// Keep the bundled Chinese message when an English entry is unavailable.
+export function t(key: string, params?: Record<string, unknown> | string): string {
+  const en = englishMessages.value
+  const value = (en && lookup(en, key)) ?? lookup(messages, key)
+  if (value === undefined) return typeof params === 'string' ? params : key
   if (!params || typeof params === 'string') return value
   return value.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? ''))
 }

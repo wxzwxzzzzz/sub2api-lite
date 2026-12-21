@@ -1,10 +1,10 @@
 <template>
   <section aria-labelledby="recent-ops" class="space-y-3 tabular-nums" :aria-busy="loading">
     <div class="flex items-center gap-3">
-      <h2 id="recent-ops" class="font-semibold text-gray-900 dark:text-white">运行状况</h2>
-      <span class="text-xs text-gray-500">近 1 小时 · 包含失败请求</span>
+      <h2 id="recent-ops" class="font-semibold text-gray-900 dark:text-white">{{ zh ? '运行状况' : 'Service health' }}</h2>
+      <span class="text-xs text-gray-500">{{ zh ? '近 1 小时 · 包含失败请求' : 'Last hour · including failures' }}</span>
       <router-link to="/admin/ops" class="ml-auto text-sm text-primary-600 hover:underline dark:text-primary-400">
-        运维监控 →
+        {{ zh ? '运维监控' : 'Monitoring' }} →
       </router-link>
     </div>
     <div v-if="overview" class="grid gap-4 lg:grid-cols-2">
@@ -24,6 +24,7 @@
 import { defineAsyncComponent, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { t } from '@/messages'
+import { zh } from '@/messages/locale'
 import { opsAPI, type OpsDashboardOverview } from '@/api/admin/ops'
 import OpsOverviewMetrics from './ops/components/OpsOverviewMetrics.vue'
 import OpsRecentErrors from './ops/components/OpsRecentErrors.vue'

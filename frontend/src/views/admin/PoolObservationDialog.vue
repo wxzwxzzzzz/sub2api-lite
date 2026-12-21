@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { zh } from '@/messages/locale'
 import { computed, onMounted, shallowRef } from 'vue'
 import type { Channel, ChannelAccount } from '@/api/channels'
 import { poolObservationAPI, type ObservationConfig, type ObservationReport } from '@/api/poolObservation'
@@ -48,37 +49,37 @@ onMounted(() => load())
 </script>
 
 <template>
-  <BaseDialog show width="extra-wide" :show-close-button="!busy" :title="channel.name + ' · 调度观察'" @close="!busy && emit('close')">
+  <BaseDialog show width="extra-wide" :show-close-button="!busy" :title="channel.name + (zh ? ' · 调度观察' : ' · Scheduling observations')" @close="!busy && emit('close')">
     <section class="space-y-4 text-sm text-gray-800 dark:text-gray-100">
       <div class="flex flex-wrap items-center gap-2">
-        <button type="button" class="btn btn-sm" :class="preview ? 'btn-secondary' : 'btn-primary'" @click="preview = false">选号对比</button>
-        <button type="button" class="btn btn-sm" :class="preview ? 'btn-primary' : 'btn-secondary'" @click="preview = true">批次与退出预览</button>
-        <button type="button" class="btn btn-secondary btn-sm ml-auto" :disabled="busy" @click="load()">刷新观察记录</button>
+        <button type="button" class="btn btn-sm" :class="preview ? 'btn-secondary' : 'btn-primary'" @click="preview = false">{{ zh ? '选号对比' : 'Selections' }}</button>
+        <button type="button" class="btn btn-sm" :class="preview ? 'btn-primary' : 'btn-secondary'" @click="preview = true">{{ zh ? '批次与退出预览' : 'Membership preview' }}</button>
+        <button type="button" class="btn btn-secondary btn-sm ml-auto" :disabled="busy" @click="load()">{{ zh ? '刷新观察记录' : 'Refresh' }}</button>
       </div>
-      <p v-if="failed" role="alert" class="text-red-600">读取或保存失败，请刷新确认渠道版本。</p>
-      <p v-if="!report && busy">加载中…</p>
+      <p v-if="failed" role="alert" class="text-red-600">{{ zh ? '读取或保存失败，请刷新确认渠道版本。' : 'Unable to read or save. Refresh the channel version.' }}</p>
+      <p v-if="!report && busy">{{ zh ? '加载中…' : 'Loading…' }}</p>
       <template v-if="report">
         <div v-if="!preview" class="space-y-4">
           <form class="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4" @submit.prevent="load(true)">
-            <label><span class="input-label">运行模式</span>
+            <label><span class="input-label">{{ zh ? '运行模式' : 'Mode' }}</span>
               <select v-model="mode" class="input" :disabled="busy" data-testid="observation-mode">
-                <option value="off">关闭</option>
-                <option value="observe">仅观察</option>
+                <option value="off">{{ zh ? '关闭' : 'Off' }}</option>
+                <option value="observe">{{ zh ? '仅观察' : 'Observe only' }}</option>
               </select>
             </label>
-            <label><span class="input-label">模拟模板</span>
+            <label><span class="input-label">{{ zh ? '模拟模板' : 'Simulation template' }}</span>
               <select v-model="template" class="input" :disabled="busy || mode === 'off'" data-testid="observation-template">
-                <option value="stable">稳定池</option>
-                <option value="rotation">换号池</option>
+                <option value="stable">{{ zh ? '稳定池' : 'Stable pool' }}</option>
+                <option value="rotation">{{ zh ? '换号池' : 'Rotation pool' }}</option>
               </select>
             </label>
-            <label><span class="input-label">预览可用账号下限</span>
+            <label><span class="input-label">{{ zh ? '预览可用账号下限' : 'Preview minimum' }}</span>
               <input v-model.number="minimum" class="input" type="number" min="1" max="128" required :disabled="busy || mode === 'off'" />
             </label>
-            <button class="btn btn-primary" type="submit" :disabled="!valid || !changed || busy">保存观察设置</button>
+            <button class="btn btn-primary" type="submit" :disabled="!valid || !changed || busy">{{ zh ? '保存观察设置' : 'Save observations' }}</button>
           </form>
-          <p class="text-gray-600 dark:text-gray-300">实际请求沿用原选号。稳定池保留原顺序。换号池仅在并发、优先级、额度重置档位和恢复状态相同时模拟新会话轮换。</p>
-          <p class="text-xs text-gray-500 dark:text-gray-400">当前实例保留近 24 小时最多 1,024 条首轮流式文本样本。重启、关闭观察或变更渠道及观察设置会清空样本。</p>
+          <p class="text-gray-600 dark:text-gray-300">{{ zh ? '实际请求沿用原选号。稳定池保留原顺序。换号池仅在并发、优先级、额度重置档位和恢复状态相同时模拟新会话轮换。' : 'Live routing stays in control. Stable keeps the current order. Rotation compares tied accounts with equivalent load, priority, quota windows and recovery status.' }}</p>
+          <p class="text-xs text-gray-500 dark:text-gray-400">{{ zh ? '当前实例保留近 24 小时最多 1,024 条首轮流式文本样本。重启、关闭观察或变更渠道及观察设置会清空样本。' : 'This instance holds up to 1,024 first streaming text attempts over 24 hours. Restarting, disabling or changing the channel or observation settings clears samples.' }}</p>
           <PoolObservationResults :report="report" :names="names" />
         </div>
         <PoolMemberPreview v-else :key="report.config.generation" :channel="channel"

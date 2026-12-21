@@ -9,6 +9,7 @@ import { isIOSDevice } from '@/utils/device'
 import { flushObservations } from './api/clientObservations'
 import { siteConsole } from './api/url'
 import { haveOwnerAccess, watchConsole } from './siteOwner'
+import { initLocale, zh } from './messages/locale'
 import './style.css'
 
 function initIOSViewportZoomFix() {
@@ -52,6 +53,7 @@ async function bootstrap() {
   }
   // Apply theme class globally before app mount to keep all routes consistent.
   initThemeClass()
+  await initLocale()
   initIOSViewportZoomFix()
 
   const app = createApp(App)
@@ -65,7 +67,7 @@ async function bootstrap() {
 
   // Set document title immediately after config is loaded
   if (appStore.siteName && appStore.siteName !== 'Sub2API') {
-    document.title = `${appStore.siteName} - AI API 网关`
+    document.title = `${appStore.siteName} - AI API ${zh.value ? '网关' : 'Gateway'}`
   }
   updateFavicon(appStore.siteLogo)
 

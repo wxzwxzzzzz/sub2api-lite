@@ -2,17 +2,17 @@ import type { Job } from '@/api/purchaseBook'
 import type { AccountOverview, OverviewRows } from '@/api/admin/accountAudio'
 
 export const overviewCategories = [
-  ['', '全部'],
-  ['available', '可用'],
-  ['exhausted_5h', '5h 用尽'],
-  ['exhausted_7d', '7d 用尽'],
-  ['restricted', '其他受限'],
-  ['paused', '暂停'],
-  ['degraded', '降智'],
-  ['abnormal', '异常'],
-  ['verification', '需二验'],
-  ['deleted', '已封禁'],
-  ['unconfirmed', '待确认']
+  ['', '全部', 'All'],
+  ['available', '可用', 'Available'],
+  ['exhausted_5h', '5h 用尽', '5h exhausted'],
+  ['exhausted_7d', '7d 用尽', '7d exhausted'],
+  ['restricted', '其他受限', 'Other limits'],
+  ['paused', '暂停', 'Paused'],
+  ['degraded', '降智', 'Degraded'],
+  ['abnormal', '异常', 'Error'],
+  ['verification', '需二验', 'Verification required'],
+  ['deleted', '已封禁', 'Banned'],
+  ['unconfirmed', '待确认', 'Unknown']
 ] as const
 
 export function matchesCategory(row: AccountOverview, key: string) {

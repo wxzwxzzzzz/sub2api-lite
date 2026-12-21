@@ -3,10 +3,10 @@
     <div class="space-y-5">
       <ApiAccessCard />
       <div class="flex items-center gap-3">
-        <h2 class="font-semibold text-gray-900 dark:text-white">账号与用量</h2>
-        <span v-if="updated" class="text-xs tabular-nums text-gray-500">更新于 {{ updated }}</span>
+        <h2 class="font-semibold text-gray-900 dark:text-white">{{ zh ? '账号与用量' : 'Accounts and usage' }}</h2>
+        <span v-if="updated" class="text-xs tabular-nums text-gray-500">{{ zh ? '更新于' : 'Updated' }} {{ updated }}</span>
         <router-link to="/usage" class="ml-auto text-sm text-primary-600 hover:underline dark:text-primary-400">
-          使用记录与趋势 →
+          {{ zh ? '使用记录与趋势' : 'Usage and trends' }} →
         </router-link>
         <button type="button" class="btn btn-secondary btn-sm gap-1.5" :disabled="loading" :aria-label="t('common.refresh')" @click="refresh">
           <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />{{ t('common.refresh') }}
@@ -21,7 +21,7 @@
         <div class="grid grid-cols-2 gap-3 xl:grid-cols-[minmax(0,1.6fr)_repeat(4,minmax(0,1fr))]">
           <router-link to="/admin/accounts" class="card col-span-2 min-w-0 p-4 transition-colors hover:border-primary-400 xl:col-span-1">
             <div class="flex items-center justify-between gap-2 text-sm text-gray-500 dark:text-gray-400">
-              当前可用 / 全部账号
+              {{ zh ? '当前可用 / 全部账号' : 'Available / all accounts' }}
               <Icon name="users" size="sm" class="text-primary-500" />
             </div>
             <div class="my-1 text-2xl font-semibold tabular-nums text-gray-900 dark:text-white">
@@ -29,8 +29,8 @@
             </div>
             <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
               <template v-if="counts">
-                <span v-for="[key, label] in otherCategories" :key="key" class="whitespace-nowrap">
-                  {{ label }} <b class="tabular-nums">{{ formatNumber(counts[key]) }}</b>
+                <span v-for="[key, cn, en] in otherCategories" :key="key" class="whitespace-nowrap">
+                  {{ zh ? cn : en }} <b class="tabular-nums">{{ formatNumber(counts[key]) }}</b>
                 </span>
               </template>
               <span v-else>{{ accountsLoading ? t('common.loading') : t('admin.dashboard.failedToLoad') }}</span>
@@ -47,7 +47,7 @@
             </div>
           </router-link>
         </div>
-        <p v-if="failed" role="alert" class="text-sm text-amber-600">刷新失败，仍显示上次的用量。</p>
+        <p v-if="failed" role="alert" class="text-sm text-amber-600">{{ zh ? '刷新失败，仍显示上次的用量。' : 'Refresh failed. Showing previous usage.' }}</p>
       </template>
       <DashboardOperations v-if="settings.opsMonitoringEnabled" :refresh-key="refreshKey" />
     </div>
@@ -57,6 +57,7 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, onMounted } from 'vue'
 import { t } from '@/messages'
+import { languageTag, zh } from '@/messages/locale'
 import { useAdminSettingsStore } from '@/stores/adminSettings'
 import { adminAPI } from '@/api/admin'
 import { accountAudio } from '@/api/admin/accountAudio'
@@ -79,22 +80,22 @@ const loading = ref(false)
 const failed = ref(false)
 const updated = ref('')
 const refreshKey = ref(0)
-const formatNumber = (value?: number) => (value ?? 0).toLocaleString('zh-CN')
+const formatNumber = (value?: number) => (value ?? 0).toLocaleString(languageTag.value)
 
 const metrics = computed(() => {
   const s = stats.value
   if (!s) return []
-  const total = '累计 '
+  const total = zh.value ? '累计 ' : 'Total '
   const hitRate = (input: number, read: number, created: number) => percent(cacheHitRate(input, read, created))
   return [
-    { label: '今日请求', icon: 'chart', value: formatNumber(s.today_requests),
+    { label: zh.value ? '今日请求' : 'Requests today', icon: 'chart', value: formatNumber(s.today_requests),
       hints: [total + formatNumber(s.total_requests)] },
-    { label: '今日 Token', icon: 'bolt', value: formatTokens(s.today_tokens),
+    { label: zh.value ? '今日 Token' : 'Tokens today', icon: 'bolt', value: formatTokens(s.today_tokens),
       title: formatNumber(s.today_tokens) + ' / ' + formatNumber(s.total_tokens), hints: [total + formatTokens(s.total_tokens)] },
-    { label: '今日缓存命中率', icon: 'database',
+    { label: zh.value ? '今日缓存命中率' : 'Cache hits today', icon: 'database',
       value: hitRate(s.today_input_tokens, s.today_cache_read_tokens, s.today_cache_creation_tokens),
       hints: [total + hitRate(s.total_input_tokens, s.total_cache_read_tokens, s.total_cache_creation_tokens)] },
-    { label: '今日账号成本', icon: 'dollar', value: formatUsageCost(s.today_account_cost),
+    { label: zh.value ? '今日账号成本' : 'Account cost today', icon: 'dollar', value: formatUsageCost(s.today_account_cost),
       hints: [total + formatUsageCost(s.total_account_cost)] }
   ] as const
 })
@@ -121,7 +122,7 @@ async function refresh() {
     const result = await adminAPI.dashboard.getStats()
     if (seq !== refreshKey.value) return
     stats.value = result
-    updated.value = new Date().toLocaleTimeString('zh-CN', { hour12: false })
+    updated.value = new Date().toLocaleTimeString(languageTag.value, { hour12: false })
   } catch {
     if (seq === refreshKey.value) failed.value = true
   } finally {

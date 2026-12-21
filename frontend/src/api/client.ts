@@ -11,6 +11,7 @@ import {
   shouldMarkAdminUIRequest,
   shouldMarkUserUIRequest,
 } from './adminUIRequest'
+import { languageTag, zh } from '@/messages/locale'
 import { consoleBase, getAPIBaseURL, siteConsole } from './url'
 export { buildApiUrl, buildGatewayUrl } from './url'
 
@@ -21,8 +22,7 @@ export const apiClient: AxiosInstance = axios.create({
   withCredentials: true,
   timeout: 30000,
   headers: {
-    'Content-Type': 'application/json',
-    'Accept-Language': 'zh-CN'
+    'Content-Type': 'application/json'
   }
 })
 
@@ -39,6 +39,7 @@ const getUserTimezone = (): string => {
 
 apiClient.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
+    config.headers['Accept-Language'] = languageTag.value
     config.headers['X-Lite-Console'] = '1'
 
     // Attach timezone for all GET requests (backend may use it for default date ranges)
@@ -89,7 +90,7 @@ apiClient.interceptors.response.use(
         return Promise.reject({
           status: response.status,
           code: apiResponse.code,
-          message: apiResponse.message || '未知错误',
+          message: apiResponse.message || (zh.value ? '未知错误' : 'Unknown error'),
           reason: resp.reason,
           metadata: resp.metadata,
         })
@@ -158,7 +159,7 @@ apiClient.interceptors.response.use(
     return Promise.reject({
       status: 0,
       code: error.code || 'ERR_NETWORK',
-      message: '网络异常，请检查网络连接。'
+      message: zh.value ? '网络异常，请检查网络连接。' : 'Network error. Please check your connection.'
     })
   }
 )

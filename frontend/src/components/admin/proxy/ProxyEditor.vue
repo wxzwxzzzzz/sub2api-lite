@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, shallowRef } from 'vue'
 import { t } from '@/messages'
+import { zh } from '@/messages/locale'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import type { LiteProxyInput, LiteProxyNode } from '@/api/liteProxies'
 import { normalizeHost, protocols, proxyConfig, validAuth } from './proxyCatalog'
@@ -40,18 +41,18 @@ function save() {
     <form id="proxy-editor" autocomplete="off" @submit.prevent="save">
       <fieldset class="space-y-4" :disabled="saving">
         <p v-if="initial?.account_count" class="rounded-lg bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-          {{ `此节点绑定了 ${initial.account_count} 个账号。修改出口会影响这些账号的新请求。` }}
+          {{ zh ? `此节点绑定了 ${initial.account_count} 个账号。修改出口会影响这些账号的新请求。` : `${initial.account_count} linked accounts will use the new endpoint on their next request.` }}
         </p>
         <div class="grid grid-cols-[1fr_7.5rem] gap-3">
           <label class="min-w-0"><span class="input-label">{{ t('admin.proxies.name') }}</span>
-            <input id="proxy-name" v-model="form.name" class="input" required maxlength="100" placeholder="例如：主线路 01" />
+            <input id="proxy-name" v-model="form.name" class="input" required maxlength="100" :placeholder="zh ? '例如：主线路 01' : 'e.g. Primary 01'" />
           </label>
           <label><span class="input-label">{{ t('admin.proxies.protocol') }}</span>
             <select id="proxy-protocol" v-model="form.protocol" class="input"><option v-for="p in protocols" :key="p" :value="p">{{ p.toUpperCase() }}</option></select>
           </label>
         </div>
         <div class="grid grid-cols-[1fr_7.5rem] gap-3">
-          <label class="min-w-0"><span class="input-label">IP 或域名</span>
+          <label class="min-w-0"><span class="input-label">{{ zh ? 'IP 或域名' : 'IP or hostname' }}</span>
             <input id="proxy-host" v-model="form.host" class="input" required maxlength="255" placeholder="proxy.example.com" :spellcheck="false" />
           </label>
           <label><span class="input-label">{{ t('admin.proxies.port') }}</span>
@@ -59,27 +60,27 @@ function save() {
           </label>
         </div>
         <p v-if="form.name.includes('@') || (form.host && !normalizeHost(form.host))" class="input-error-text" role="alert">
-          请单独填写 IP 或域名，不要把认证信息放在名称或主机中。
+          {{ zh ? '请单独填写 IP 或域名，不要把认证信息放在名称或主机中。' : 'Enter just the host. Keep credentials out of the name and host.' }}
         </p>
         <div class="border-t border-gray-200 pt-4 dark:border-dark-700">
           <div class="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span class="font-medium">{{ t('admin.proxies.optionalAuth') }}</span>
             <label v-if="initial?.has_auth" class="flex items-center gap-2">
-              <input v-model="clearAuth" type="checkbox" class="accent-primary-600" />清除已保存的认证
+              <input v-model="clearAuth" type="checkbox" class="accent-primary-600" />{{ zh ? '清除已保存的认证' : 'Clear saved credentials' }}
             </label>
           </div>
-          <p v-if="initial?.has_auth && !clearAuth" class="input-hint mt-1">已设置认证。两项留空可保留原凭据；更换出口时需重新填写或清除。</p>
+          <p v-if="initial?.has_auth && !clearAuth" class="input-hint mt-1">{{ zh ? '已设置认证。两项留空可保留原凭据；更换出口时需重新填写或清除。' : 'Leave both blank to keep credentials. Replace or clear them when changing endpoints.' }}</p>
           <div v-if="!clearAuth" class="mt-3 grid gap-3 sm:grid-cols-2">
             <label class="min-w-0"><span class="input-label">{{ t('admin.proxies.username') }}</span>
               <input id="proxy-user" v-model="username" class="input" maxlength="100" autocomplete="off" :spellcheck="false" /></label>
             <label class="min-w-0"><span class="input-label">{{ t('admin.proxies.password') }}</span>
               <input id="proxy-secret" v-model="password" class="input" type="password" maxlength="100" autocomplete="new-password" /></label>
           </div>
-          <p v-if="invalidAuth || needsAuth" class="input-error-text mt-2" role="alert">请同时填写用户名和密码，每项不超过 100 字节；用户名不能含冒号。</p>
+          <p v-if="invalidAuth || needsAuth" class="input-error-text mt-2" role="alert">{{ zh ? '请同时填写用户名和密码，每项不超过 100 字节；用户名不能含冒号。' : 'Enter both username and password, up to 100 bytes each. No colon in usernames.' }}</p>
         </div>
         <label class="flex items-center gap-2 text-sm">
           <input v-model="form.status" type="checkbox" true-value="active" false-value="inactive" class="accent-primary-600" :disabled="!!initial?.account_count" />
-          启用节点
+          {{ zh ? '启用节点' : 'Enable node' }}
         </label>
         <p v-if="error" role="alert" class="input-error-text">{{ error }}</p>
       </fieldset>

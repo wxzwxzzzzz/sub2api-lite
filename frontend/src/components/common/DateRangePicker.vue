@@ -80,6 +80,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { t } from '@/messages'
+import { languageTag } from '@/messages/locale'
 import Icon from '@/components/icons/Icon.vue'
 import {
   calendarPresets, dateRange, formatDateLocalInput, formatDateTimeLocalInput, rangeBounds, type DateRange
@@ -122,7 +123,7 @@ function tomorrow() {
 function formatDate(value: string) {
   const d = new Date(value.includes('T') ? value : value + 'T00:00')
   const showTime = value.includes('T')
-  return d.toLocaleString('zh-CN', {
+  return d.toLocaleString(languageTag.value, {
     year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
     month: 'short', day: 'numeric', hour: showTime ? '2-digit' : undefined, minute: showTime ? '2-digit' : undefined
   })

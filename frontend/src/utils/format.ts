@@ -4,6 +4,7 @@
  */
 
 import { t } from '@/messages'
+import { languageTag } from '@/messages/locale'
 
 /**
  * 格式化相对时间
@@ -32,7 +33,7 @@ export function formatRelativeTime(date: string | Date | null | undefined): stri
 }
 
 /**
- * 格式化数字（万、亿）
+ * 按界面语言缩写数字（万、亿或 K、M、B）
  * @param num 数字
  * @returns 格式化后的字符串，如 "1.2万"
  */
@@ -41,7 +42,7 @@ export function formatNumber(num: number | null | undefined): string {
 
   const absNum = Math.abs(num)
 
-  const formatter = new Intl.NumberFormat('zh-CN', {
+  const formatter = new Intl.NumberFormat(languageTag.value, {
     notation: absNum >= 10000 ? 'compact' : 'standard',
     maximumFractionDigits: 1
   })
@@ -61,7 +62,7 @@ export function formatCurrency(amount: number | null | undefined, currency: stri
   // For very small amounts, show more decimals
   const fractionDigits = amount > 0 && amount < 0.01 ? 6 : 2
 
-  return new Intl.NumberFormat('zh-CN', {
+  return new Intl.NumberFormat(languageTag.value, {
     style: 'currency',
     currency: currency,
     minimumFractionDigits: fractionDigits,
@@ -110,7 +111,7 @@ export function formatDate(
   const d = new Date(date)
   if (isNaN(d.getTime())) return ''
 
-  return new Intl.DateTimeFormat('zh-CN', options).format(d)
+  return new Intl.DateTimeFormat(languageTag.value, options).format(d)
 }
 
 /**
@@ -304,7 +305,7 @@ export function formatTime(date: string | Date | null | undefined): string {
  * @returns 格式化后的字符串，如 "12,345"
  */
 export function formatNumberLocaleString(num: number): string {
-  return num.toLocaleString('zh-CN')
+  return num.toLocaleString(languageTag.value)
 }
 
 /**

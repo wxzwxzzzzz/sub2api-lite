@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, shallowRef } from 'vue'
 import { t } from '@/messages'
+import { languageTag, zh } from '@/messages/locale'
 import type { LiteProxyNode } from '@/api/liteProxies'
 import { proxyDiagnostics, type BoundAccount } from '@/api/liteProxyDiagnostics'
 import type { ProxyQualityCheckResult } from '@/types'
@@ -40,8 +41,8 @@ onUnmounted(() => controller.abort())
             <span class="badge" :class="item.status === 'pass' ? 'badge-success' : item.status === 'fail' ? 'badge-danger' : 'badge-warning'">{{ t(`admin.proxies.${labels[item.status]}`) }}</span>
           </li>
         </ul>
-        <p class="text-xs text-gray-500 dark:text-gray-400">{{ new Date(report.checked_at * 1000).toLocaleString('zh-CN') }}</p>
-        <p v-if="report.items.length > 1" class="input-hint">检测不携带模型密钥。OpenAI 返回 401 代表接口可达，不代表账号授权或额度可用。</p>
+        <p class="text-xs text-gray-500 dark:text-gray-400">{{ new Date(report.checked_at * 1000).toLocaleString(languageTag) }}</p>
+        <p v-if="report.items.length > 1" class="input-hint">{{ zh ? '检测不携带模型密钥。OpenAI 返回 401 代表接口可达，不代表账号授权或额度可用。' : 'No model key was sent. HTTP 401 means reachable, not that authorization or quota is valid.' }}</p>
       </template>
       <p v-else-if="failed" role="alert" class="input-error-text">{{ t('admin.proxies.accountsFailed') }} · {{ t('common.refresh') }}</p>
       <p v-else-if="!bindings">{{ t('common.loading') }}</p>
