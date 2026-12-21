@@ -6,7 +6,8 @@ import AccountScheduleDialog from '../AccountScheduleDialog.vue'
 const { bulkUpdate, showSuccess } = vi.hoisted(() => ({ bulkUpdate: vi.fn(), showSuccess: vi.fn() }))
 vi.mock('@/api/admin', () => ({ adminAPI: { accounts: { bulkUpdate } } }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess }) }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
+
 enableAutoUnmount(afterEach)
 
 function openDialog(rule?: AccountSchedule) {

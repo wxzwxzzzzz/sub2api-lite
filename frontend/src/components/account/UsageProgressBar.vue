@@ -64,7 +64,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useIntervalFn } from '@vueuse/core'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import type { WindowStats } from '@/types'
 import { formatCompactNumber } from '@/utils/format'
 
@@ -85,8 +85,6 @@ const props = withDefaults(
   }>(),
   { labelWidth: 'fixed' }
 )
-
-const { t } = useI18n()
 
 // Reactive clock for countdown — only runs when a reset time is shown,
 // to avoid creating many idle timers across large account lists.

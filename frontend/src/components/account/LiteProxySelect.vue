@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, shallowRef } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { proxyAddress } from '@/components/admin/proxy/proxyCatalog'
 import { liteProxiesAPI, type LiteProxyNode } from '@/api/liteProxies'
 
 const choice = defineModel<number | null>({ required: true })
-const { t } = useI18n()
 const nodes = shallowRef<LiteProxyNode[]>([])
 const loading = shallowRef(false)
 const failed = shallowRef(false)

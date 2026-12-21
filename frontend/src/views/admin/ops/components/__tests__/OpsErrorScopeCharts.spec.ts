@@ -46,16 +46,7 @@ vi.mock('../../utils/opsFormatters', () => ({
     values.reduce<number>((total, value) => total + (typeof value === 'number' && Number.isFinite(value) ? value : 0), 0),
 }))
 
-vi.mock('vue-i18n', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('vue-i18n')>()
-
-  return {
-    ...actual,
-    useI18n: () => ({
-      t: (key: string) => key,
-    }),
-  }
-})
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 const HelpTooltipStub = defineComponent({
   name: 'HelpTooltip',

@@ -422,6 +422,7 @@ type accountWriteThrottle struct {
 	minInterval time.Duration
 	mu          sync.Mutex
 	lastByID    map[int64]time.Time
+	windows     map[int64]codexObservedWindows
 }
 
 func newAccountWriteThrottle(minInterval time.Duration) *accountWriteThrottle {
@@ -510,6 +511,7 @@ type OpenAIGatewayService struct {
 	openaiModelTransient           *openAIAccountModelTransientState
 	openaiVideoStore               *openaivideo.Store
 	openaiVideoOptInCache          openAIVideoGroupOptInCache
+	openaiVideoToolSupportCache    openAIVideoToolSupportCache
 	openaiProxyStreamCircuit       *openAIProxyStreamCircuit
 	openaiProxyStreamFailOpenLogAt atomic.Int64
 
@@ -525,6 +527,7 @@ type OpenAIGatewayService struct {
 	openaiWSRetryMetrics                openAIWSRetryMetrics
 	responseHeaderFilter                *responseheaders.CompiledHeaderFilter
 	codexSnapshotThrottle               *accountWriteThrottle
+	liteRouting                         liteRoutingState
 	modelAvailabilityDiagCache          modelAvailabilityDiagnosisCache
 	openAIModelsCache                   openAIModelsCache
 	openaiCompatSessionResponses        sessionMemoryCache

@@ -130,6 +130,22 @@ func (p *OpenAITokenProvider) ensureMetrics() {
 	}
 }
 
+// Either the scheduler snapshot or the cache may predate a login. Only a
+// disagreement needs a database read. A matching hit keeps the usual fast path.
+func (p *OpenAITokenProvider) resolveCachedToken(ctx context.Context, account *Account, cached string) (*Account, bool, error) {
+	if token := account.GetOpenAIAccessToken(); token == cached || token == "" || p.accountRepo == nil {
+		return account, true, nil
+	}
+	current, err := p.accountRepo.GetByID(ctx, account.ID)
+	if err != nil {
+		return nil, false, err
+	}
+	if current == nil || !current.IsOpenAIOAuth() || current.ID != account.ID {
+		return nil, false, ErrAccountNotFound
+	}
+	return current, current.GetOpenAIAccessToken() == cached, nil
+}
+
 // GetAccessToken returns a valid access_token.
 func (p *OpenAITokenProvider) GetAccessToken(ctx context.Context, account *Account) (string, error) {
 	p.ensureMetrics()
@@ -145,8 +161,15 @@ func (p *OpenAITokenProvider) GetAccessToken(ctx context.Context, account *Accou
 	// 1) Try cache first.
 	if p.tokenCache != nil {
 		if token, err := p.tokenCache.GetAccessToken(ctx, cacheKey); err == nil && strings.TrimSpace(token) != "" {
-			slog.Debug("openai_token_cache_hit", "account_id", account.ID)
-			return token, nil
+			current, hit, resolveErr := p.resolveCachedToken(ctx, account, token)
+			if resolveErr != nil {
+				return "", resolveErr
+			}
+			if hit {
+				slog.Debug("openai_token_cache_hit", "account_id", account.ID)
+				return token, nil
+			}
+			account = current
 		} else if err != nil {
 			slog.Warn("openai_token_cache_get_failed", "account_id", account.ID, "error", err)
 		}
@@ -185,7 +208,7 @@ func (p *OpenAITokenProvider) GetAccessToken(ctx context.Context, account *Accou
 			if p.refreshPolicy.OnLockHeld == ProviderLockHeldWaitForCache {
 				p.metrics.lockContention.Add(1)
 				p.metrics.touchNow()
-				token, waitErr := p.waitForTokenAfterLockRace(ctx, cacheKey)
+				token, waitErr := p.waitForTokenAfterLockRace(ctx, account)
 				if waitErr != nil {
 					return "", waitErr
 				}
@@ -216,7 +239,7 @@ func (p *OpenAITokenProvider) GetAccessToken(ctx context.Context, account *Accou
 		} else {
 			p.metrics.lockContention.Add(1)
 			p.metrics.touchNow()
-			token, waitErr := p.waitForTokenAfterLockRace(ctx, cacheKey)
+			token, waitErr := p.waitForTokenAfterLockRace(ctx, account)
 			if waitErr != nil {
 				return "", waitErr
 			}
@@ -235,13 +258,14 @@ func (p *OpenAITokenProvider) GetAccessToken(ctx context.Context, account *Accou
 	// 3) Populate cache with TTL.
 	if p.tokenCache != nil {
 		latestAccount, isStale := CheckTokenVersion(ctx, account, p.accountRepo)
-		if isStale && latestAccount != nil {
+		// Older Lite logins replaced the token without advancing _token_version.
+		if latestAccount != nil && (isStale || latestAccount.GetOpenAIAccessToken() != accessToken) {
 			slog.Debug("openai_token_version_stale_use_latest", "account_id", account.ID)
 			accessToken = latestAccount.GetOpenAIAccessToken()
 			if strings.TrimSpace(accessToken) == "" {
 				return "", errors.New("access_token not found after version check")
 			}
-		} else {
+		} else if latestAccount != nil || p.accountRepo == nil {
 			ttl := 30 * time.Minute
 			if refreshFailed {
 				if p.refreshPolicy.FailureTTL > 0 {
@@ -310,7 +334,8 @@ func (p *OpenAITokenProvider) evictAccessToken(ctx context.Context, account *Acc
 	}
 }
 
-func (p *OpenAITokenProvider) waitForTokenAfterLockRace(ctx context.Context, cacheKey string) (string, error) {
+func (p *OpenAITokenProvider) waitForTokenAfterLockRace(ctx context.Context, account *Account) (string, error) {
+	cacheKey := OpenAITokenCacheKey(account)
 	wait := openAILockInitialWait
 	totalWaitMs := int64(0)
 	for i := 0; i < openAILockMaxAttempts; i++ {
@@ -339,6 +364,13 @@ func (p *OpenAITokenProvider) waitForTokenAfterLockRace(ctx context.Context, cac
 
 		token, err := p.tokenCache.GetAccessToken(ctx, cacheKey)
 		if err == nil && strings.TrimSpace(token) != "" {
+			_, hit, resolveErr := p.resolveCachedToken(ctx, account, token)
+			if resolveErr != nil {
+				return "", resolveErr
+			}
+			if !hit {
+				break
+			}
 			p.metrics.lockWaitHit.Add(1)
 			if totalWaitMs >= openAILockWarnThresholdMs {
 				slog.Warn("openai_token_lock_wait_high", "wait_ms", totalWaitMs, "attempts", i+1)

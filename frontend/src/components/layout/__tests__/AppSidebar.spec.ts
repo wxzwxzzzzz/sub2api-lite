@@ -5,7 +5,6 @@ import AppSidebar from '../AppSidebar.vue'
 import { useLoginHandoffs } from '@/stores/loginHandoffs'
 
 vi.mock('@/api/client', () => ({ apiClient: {} }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ path: '/' }) }))
 const app = vi.hoisted(() => ({ sidebarCollapsed: false, mobileOpen: false, siteVersion: '' }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => app }))
@@ -34,7 +33,11 @@ describe('personal navigation', () => {
       '/', '/admin/accounts', '/admin/channels', '/admin/proxies', '/admin/procurement', '/admin/auto-login', '/usage', '/degradation', '/operations',
       '/admin/ops', '/admin/settings'
     ])
-    expect(links[0].text()).toContain('nav.dashboard')
+    expect(links[0].text()).toContain('主页')
+    expect(links[2].text()).toContain('渠道管理')
+    expect(links[3].text()).toContain('代理管理')
+    expect(links[4].text()).toContain('采购管理')
+    expect(links[6].text()).toContain('使用记录')
     expect(links[0].classes()).toContain('sidebar-link-active')
     const handoffs = useLoginHandoffs()
     handoffs.pending = [{ id: 1 } as never, { id: 2 } as never]

@@ -195,7 +195,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import {
@@ -240,7 +240,6 @@ const emit = defineEmits<{
 }>()
 
 const appStore = useAppStore()
-const { t } = useI18n()
 
 // OAuth composables
 const claudeOAuth = useAccountOAuth()
@@ -731,7 +730,7 @@ const handleGrokImportSSO = async (ssoInput: string) => {
     grokOAuth.error.value =
       error.response?.data?.detail ||
       error.message ||
-      t('admin.accounts.oauth.grok.failedToValidateSSO', 'Failed to validate Grok SSO')
+      t('admin.accounts.oauth.grok.failedToValidateSSO')
     appStore.showError(grokOAuth.error.value)
   } finally {
     grokOAuth.loading.value = false

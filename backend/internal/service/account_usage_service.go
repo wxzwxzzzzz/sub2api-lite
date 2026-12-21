@@ -872,7 +872,9 @@ func (s *AccountUsageService) refreshOpenAIWindows(ctx context.Context, account 
 	value, err, _ := s.quotaFlight.Do(key, func() (any, error) {
 		started := time.Now()
 		updates, err := s.readAndStoreOpenAIWindows(ctx, account)
-		if reason := infraerrors.Reason(err); reason == "ACCOUNT_VERIFICATION_REQUIRED" || reason == "OPENAI_ACCOUNT_DELETED" {
+		switch infraerrors.Reason(err) {
+		case "ACCOUNT_VERIFICATION_REQUIRED", "OPENAI_ACCOUNT_DELETED", "OPENAI_QUOTA_AUTH_CHANGED", "QUOTA_CHANGED":
+			// A discarded observation says nothing about the current authorization.
 			return nil, err
 		}
 		if recorder, ok := s.accountRepo.(interface {

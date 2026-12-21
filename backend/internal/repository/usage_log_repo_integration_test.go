@@ -87,6 +87,48 @@ func (s *UsageLogRepoSuite) TestCreate() {
 	s.Require().NotZero(log.ID)
 }
 
+func (s *UsageLogRepoSuite) TestCacheCreationReporting() {
+	user := mustCreateUser(s.T(), s.client, &service.User{Email: "cache-report@test.com"})
+	key := mustCreateApiKey(s.T(), s.client, &service.APIKey{UserID: user.ID, Key: "sk-cache-report", Name: "k"})
+	account := mustCreateAccount(s.T(), s.client, &service.Account{Name: "cache-report"})
+	start := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
+	reported, missing := true, false
+	for _, tc := range []struct {
+		tokens   int
+		reported *bool
+	}{
+		{0, nil}, {4, nil}, {0, &missing}, {0, &reported}, {7, &reported},
+	} {
+		log := &service.UsageLog{
+			UserID: user.ID, APIKeyID: key.ID, AccountID: account.ID, RequestID: uuid.NewString(),
+			Model: "gpt-6.3-astra", CreatedAt: start, InputTokens: 10, CacheReadTokens: 20,
+			CacheCreationTokens: tc.tokens, CacheCreationReported: tc.reported,
+		}
+		_, err := s.repo.Create(s.ctx, log)
+		s.Require().NoError(err)
+		got, err := s.repo.GetByID(s.ctx, log.ID)
+		s.Require().NoError(err)
+		s.Require().Equal(tc.reported, got.CacheCreationReported)
+		s.Require().Equal(tc.tokens, got.CacheCreationTokens)
+	}
+	filters := UsageLogFilters{UserID: user.ID, TrendByModel: true}
+	trend, err := s.repo.GetUsageTrendWithUsageFilters(s.ctx, start, start.Add(time.Hour), "hour", filters)
+	s.Require().NoError(err)
+	s.Require().Len(trend, 1)
+	s.Require().EqualValues(11, trend[0].CacheCreationTokens)
+	s.Require().EqualValues(1, trend[0].CacheCreationUnreportedRequests)
+	s.Require().EqualValues(1, trend[0].CacheCreationUnknownRequests)
+	for _, summary := range []bool{false, true} {
+		filters.SummaryOnly = summary
+		stats, err := s.repo.GetStatsWithFilters(s.ctx, filters)
+		s.Require().NoError(err)
+		s.Require().EqualValues(5, stats.TotalRequests)
+		s.Require().EqualValues(11, stats.TotalCacheCreationTokens)
+		s.Require().EqualValues(1, stats.CacheCreationUnreportedRequests)
+		s.Require().EqualValues(1, stats.CacheCreationUnknownRequests)
+	}
+}
+
 func TestUsageLogRepositoryCreate_BatchPathConcurrent(t *testing.T) {
 	ctx := context.Background()
 	client := testEntClient(t)

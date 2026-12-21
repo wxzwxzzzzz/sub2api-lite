@@ -63,13 +63,14 @@ export function formatTokens(value = 0) {
   if (value >= 1e9) return (value / 1e9).toFixed(2) + 'B'
   if (value >= 1e6) return (value / 1e6).toFixed(2) + 'M'
   if (value >= 1e3) return (value / 1e3).toFixed(2) + 'K'
-  return value.toLocaleString()
+  return value.toLocaleString('zh-CN')
 }
 
 export function sumUsage(points: TrendDataPoint[]) {
   let tokens = 0, requests = 0, input = 0, output = 0, read = 0, created = 0
   let cost = 0, actual = 0, account = 0
   let durationMs = 0, durationCount = 0
+  let unreported = 0, unknown = 0
   for (const p of points) {
     tokens += p.total_tokens
     requests += p.requests
@@ -77,6 +78,8 @@ export function sumUsage(points: TrendDataPoint[]) {
     output += p.output_tokens
     read += p.cache_read_tokens
     created += p.cache_creation_tokens
+    unreported += p.cache_creation_unreported_requests ?? 0
+    unknown += p.cache_creation_unknown_requests ?? 0
     cost += p.cost
     actual += p.actual_cost
     account += p.account_cost ?? 0
@@ -85,6 +88,8 @@ export function sumUsage(points: TrendDataPoint[]) {
   }
   return {
     tokens, requests, input, output, read, created, cost, actual, account,
+    cache_creation_unreported_requests: unreported,
+    cache_creation_unknown_requests: unknown,
     hitRate: cacheHitRate(input, read, created),
     averageDurationMs: durationCount ? durationMs / durationCount : 0
   }
@@ -100,6 +105,8 @@ export function trendStats(points: TrendDataPoint[], model: string | null): Usag
     total_cache_tokens: totals.read + totals.created,
     total_cache_read_tokens: totals.read,
     total_cache_creation_tokens: totals.created,
+    cache_creation_unreported_requests: totals.cache_creation_unreported_requests,
+    cache_creation_unknown_requests: totals.cache_creation_unknown_requests,
     total_cost: totals.cost,
     total_actual_cost: totals.actual,
     average_duration_ms: totals.averageDurationMs

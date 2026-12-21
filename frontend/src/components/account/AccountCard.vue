@@ -6,7 +6,7 @@
       selected && 'ring-2 ring-blue-500 ring-offset-1 dark:ring-offset-dark-900'
     ]">
     <div class="flex items-center gap-2">
-      <input type="checkbox" :checked="selected" :aria-label="(zh ? '选择 ' : 'Select ') + account.name"
+      <input type="checkbox" :checked="selected" :aria-label="'选择 ' + account.name"
         class="h-4 w-4 shrink-0 cursor-pointer rounded border-gray-300 accent-primary-600" @change="emit('select')" />
       <button class="min-w-0 flex-1 truncate text-left text-sm font-semibold hover:text-primary-600" :title="account.name" @click="emit('details')">{{ account.name }}</button>
       <button v-if="!snapshot && !accessPending" type="button" data-testid="account-schedule"
@@ -23,14 +23,22 @@
         <span class="absolute left-0.5 top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform" :class="{ 'translate-x-3.5': account.schedulable }" />
       </button>
     </div>
-    <div class="flex min-w-0 items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+    <div class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
       <button class="inline-flex shrink-0 items-center gap-1.5 font-medium" :class="status.color" :title="account.error_message || status.text" @click="emit('details')">
         <span class="h-1.5 w-1.5 rounded-full bg-current"></span>{{ status.text }}
       </button>
       <span v-if="account.extra?.lite_proxy_choice" class="max-w-32 truncate" data-testid="account-proxy-label">
         {{ account.extra.lite_proxy_choice === -1 ? t('admin.accounts.liteProxy.direct') : (account.proxy?.name || '#' + account.extra.lite_proxy_choice) }}
       </span>
-      <span class="min-w-0 truncate capitalize" :title="plan">{{ plan }}</span>
+      <span class="inline-flex min-w-0 items-center gap-1">
+        <span class="truncate capitalize" :title="plan">{{ plan }}</span>
+        <template v-if="subscription">
+          <span aria-hidden="true" class="text-gray-400">·</span>
+          <time data-testid="subscription-expiry" class="shrink-0 text-[11px] tabular-nums"
+            :class="subscription.color" :datetime="subscription.at" :title="subscription.title"
+            :aria-label="subscription.title">{{ subscription.label }}</time>
+        </template>
+      </span>
       <span v-if="!snapshot && !accessPending && account.status === 'active' && canSetTraining(account)" class="shrink-0 truncate text-[11px]"
         :title="t('admin.accounts.trainingSharing') + ' · ' + t(trainingStatusKey(account.extra?.privacy_mode))">
         {{ t(trainingStatusKey(account.extra?.privacy_mode)) }}
@@ -39,9 +47,10 @@
         :class="{ 'bg-emerald-100 font-semibold text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200': active }"
         :title="t('admin.accounts.columns.capacity')" data-testid="concurrency">
         <span v-if="active" class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
-        <span v-if="active">{{ zh ? '请求中' : 'In flight' }}</span>
-        <span v-else-if="fixed">{{ zh ? '固定' : 'Fixed' }}</span>
-        <span v-else>{{ zh ? '并发模式：自动' : 'Concurrency: Auto' }}</span>
+        <span v-if="active">请求中</span>
+        <span v-else-if="fixed">固定</span>
+        <span v-else-if="subscription">自动并发</span>
+        <span v-else>并发模式：自动</span>
         <span v-if="active || fixed || concurrency == null">{{ concurrency ?? '—' }}<template v-if="fixed">/{{ account.concurrency }}</template></span>
       </span>
     </div>
@@ -58,11 +67,11 @@
         </span>
         <span class="w-9 shrink-0 text-right text-xs font-medium"
           :class="{ 'text-[#c43b43] dark:text-[#ff8585]': meter.used != null && meter.used >= 100 }">
-          <span class="sr-only">{{ zh ? '已用' : 'Used ' }}</span>{{ meter.used == null ? '—' : Math.floor(meter.used) + '%' }}
+          <span class="sr-only">已用</span>{{ meter.used == null ? '—' : Math.floor(meter.used) + '%' }}
         </span>
         <span v-if="!compact && account.type !== 'apikey'" class="w-14 shrink-0 whitespace-nowrap pl-0.5"
           :class="meter.recovery != null ? 'font-medium text-[#078467] dark:text-[#4ed9ac]' : 'text-gray-500 dark:text-gray-400'">
-          <span v-if="meter.reset && meter.reset.end > now" class="sr-only">{{ zh ? '距重置' : 'Resets in ' }}</span>
+          <span v-if="meter.reset && meter.reset.end > now" class="sr-only">距重置</span>
           <time v-if="meter.reset" :datetime="meter.reset.at">{{ formatTimeLeft(meter.reset.end - now) }}</time>
           <span v-else>—</span>
         </span>
@@ -72,15 +81,15 @@
     <button v-if="!snapshot && overview?.quota_error" class="truncate text-left text-[11px] text-amber-700 dark:text-amber-400" @click="emit('review')">额度查询 · {{ quotaErrors[overview.quota_error] || '上游异常' }}</button>
     <div v-if="account.type !== 'apikey' && !account.parent_account_id && (!snapshot || overview?.audio)" class="flex min-w-0 items-center gap-2 text-[11px] tabular-nums text-gray-500 dark:text-gray-400" data-testid="audio-check">
       <button v-if="!snapshot && !accessPending" type="button" class="shrink-0 rounded bg-primary-50 px-2 py-1 font-medium text-primary-700 hover:bg-primary-100 disabled:opacity-50 dark:bg-primary-900/30 dark:text-primary-300"
-        :disabled="audioBusy || !overview?.testable" :title="zh ? '检测当前账号是否降智，按系统设置处理结果' : 'Check this account for degradation using system settings'" @click="emit('audio')">
-        {{ audioBusy ? (zh ? '检测中' : 'Checking') : (zh ? '降智检测' : 'Check for degradation') }}
+        :disabled="audioBusy || !overview?.testable" title="检测当前账号是否降智，按系统设置处理结果" @click="emit('audio')">
+        {{ audioBusy ? '检测中' : '降智检测' }}
       </button>
-      <button class="shrink-0 font-medium underline decoration-dotted underline-offset-4" :class="audioColor" :title="[audioHint, zh ? '打开账号回看' : 'View history'].filter(Boolean).join(' · ')" @click="emit('review')">{{ audioLabel }}</button>
+      <button class="shrink-0 font-medium underline decoration-dotted underline-offset-4" :class="audioColor" :title="[audioHint, '打开账号回看'].filter(Boolean).join(' · ')" @click="emit('review')">{{ audioLabel }}</button>
       <time v-if="overview?.audio" :datetime="overview.audio.checked_at" :title="formatDateTime(overview.audio.checked_at)" class="ml-auto truncate">{{ shortDate(overview.audio.checked_at) }}</time>
     </div>
     <div v-if="!snapshot && !account.schedulable && overview?.disable_reason" class="flex items-center justify-between gap-1 text-[11px] tabular-nums text-gray-500 dark:text-gray-400" data-testid="disable-info">
       <span :class="{ 'text-rose-600 dark:text-rose-400': overview.disable_reason === 'degraded' }">
-        {{ overview.disable_reason === 'degraded' ? (zh ? '禁用原因：降智' : 'Paused for degradation') : (zh ? '禁用原因：手动' : 'Manually disabled') }}
+        {{ overview.disable_reason === 'degraded' ? '禁用原因：降智' : '禁用原因：手动' }}
       </span>
       <time v-if="overview.disabled_at" :datetime="overview.disabled_at" :title="formatDateTime(overview.disabled_at)">{{ shortDate(overview.disabled_at) }}</time>
       <span v-else>—</span>
@@ -94,7 +103,7 @@
         </div>
         <div v-if="authFailed || usageError || usage?.error || usage?.error_code" role="alert" class="text-[11px] text-amber-700 dark:text-amber-300">
           <template v-if="authFailed">
-            {{ authMessage }}{{ hasReading ? (zh ? '，显示上次额度' : ' · Previous quota shown') : '' }}
+            {{ authMessage }}{{ hasReading ? '，显示上次额度' : '' }}
           </template>
           <template v-else>{{ t(hasReading ? 'admin.accounts.usageWindow.quotaRefreshFailedCached' : 'admin.accounts.usageWindow.quotaRefreshFailedUnknown') }}</template>
         </div>
@@ -114,24 +123,24 @@
     <div class="mt-auto space-y-1 border-t border-gray-100 pt-2 dark:border-dark-700">
       <button class="flex w-full flex-wrap items-center justify-between gap-x-1 gap-y-0.5 text-xs tabular-nums text-gray-600 hover:text-primary-600 dark:text-gray-300"
         data-testid="today-stats" @click="emit('stats')">
-        <span>{{ zh ? '今日 ' : 'Today ' }}{{ stats ? stats.requests.toLocaleString() : '—' }}{{ zh ? ' 次' : ' req' }}</span>
-        <span v-if="stats" :title="stats.tokens.toLocaleString() + ' Token'">{{ formatCompactNumber(stats.tokens) }} Token</span>
+        <span>今日 {{ stats ? stats.requests.toLocaleString('zh-CN') : '—' }} 次</span>
+        <span v-if="stats" :title="stats.tokens.toLocaleString('zh-CN') + ' Token'">{{ formatCompactNumber(stats.tokens) }} Token</span>
         <span v-if="stats?.cost" class="font-medium text-gray-800 dark:text-gray-100">&#36;{{ stats.cost.toFixed(2) }}</span>
       </button>
       <div class="-mx-1 flex flex-wrap items-center justify-between gap-x-0.5" data-testid="card-actions">
         <button v-if="compact && canRefresh && !snapshot && !accessPending" type="button" class="card-action" data-testid="query-usage"
           :title="refreshTitle" :disabled="usageLoading || refreshing" @click="emit('query')">{{ refreshLabel }}</button>
-        <button class="card-action" :title="zh ? '详情' : 'Details'" @click="snapshot ? emit('review') : emit('details')">{{ zh ? '详情' : 'Details' }}</button>
+        <button class="card-action" title="详情" @click="snapshot ? emit('review') : emit('details')">详情</button>
         <button v-if="overview?.verification && canReauth" class="card-action" data-testid="manual-reauth"
-          :title="zh ? '自动登录，遇到验证时等待用户操作' : 'Sign in automatically and complete verification when prompted'" @click="emit('reauth')">{{ zh ? '重新登录' : 'Sign in again' }}</button>
+          title="自动登录，遇到验证时等待用户操作" @click="emit('reauth')">重新登录</button>
         <template v-if="!snapshot && !accessPending">
-          <button class="card-action" :title="t('admin.accounts.testConnection')" @click="emit('test')">{{ zh ? '测试' : 'Test' }}</button>
-          <button v-if="canReauth" class="card-action" :title="t('admin.accounts.reAuthorize')" @click="emit('reauth')">{{ account.platform === 'openai' && account.type === 'oauth' ? (zh ? '重新登录' : 'Sign in again') : (zh ? '重授权' : 'Reauth') }}</button>
-          <button v-if="canDuplicate" class="card-action" :title="t('admin.accounts.duplicateAccount')" @click="emit('duplicate')">{{ zh ? '复制' : 'Copy' }}</button>
-          <button v-if="canRecover" class="card-action" :title="t('admin.accounts.recoverState')" @click="emit('recover')">{{ zh ? '恢复' : 'Recover' }}</button>
+          <button class="card-action" :title="t('admin.accounts.testConnection')" @click="emit('test')">测试</button>
+          <button v-if="canReauth" class="card-action" :title="t('admin.accounts.reAuthorize')" @click="emit('reauth')">{{ account.platform === 'openai' && account.type === 'oauth' ? '重新登录' : '重授权' }}</button>
+          <button v-if="canDuplicate" class="card-action" :title="t('admin.accounts.duplicateAccount')" @click="emit('duplicate')">复制</button>
+          <button v-if="canRecover" class="card-action" :title="t('admin.accounts.recoverState')" @click="emit('recover')">恢复</button>
           <button v-if="canResetQuota" class="card-action" @click="emit('reset-quota')">{{ t('admin.accounts.resetQuota') }}</button>
         </template>
-        <button class="card-action" data-testid="card-stats" @click="emit('stats')">{{ zh ? '统计' : 'Stats' }}</button>
+        <button class="card-action" data-testid="card-stats" @click="emit('stats')">统计</button>
         <button v-if="!snapshot && !accessPending" class="card-action" :aria-label="t('common.edit')" :title="t('common.edit')" @click="emit('edit')"><Icon name="edit" size="sm" /></button>
         <button class="card-action hover:!text-red-600" :aria-label="t('common.delete')" :title="t('common.delete')" @click="emit('delete')"><Icon name="trash" size="sm" /></button>
       </div>
@@ -141,7 +150,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import AccessSnapshot from './AccessSnapshot.vue'
 import { supportsAccountQuota } from '@/utils/accountQuota'
 import OpenAIQuotaResetCell from './OpenAIQuotaResetCell.vue'
@@ -176,8 +185,6 @@ const emit = defineEmits<{
   select: []; schedule: []; details: []; stats: []; edit: []; delete: []
   test: []; reauth: []; duplicate: []; recover: []; 'reset-quota': []
 }>()
-const { t, locale } = useI18n()
-const zh = computed(() => locale.value.startsWith('zh'))
 const concurrency = computed(() => props.liveCount === undefined ? props.account.current_concurrency ?? 0 : props.liveCount)
 const active = computed(() => (concurrency.value ?? 0) > 0)
 const fixed = computed(() => props.account.extra?.concurrency_mode === 'fixed')
@@ -189,8 +196,8 @@ const scheduleTitle = computed(() => {
   const next = rule.end < rule.start ? t('admin.accounts.schedule.tomorrow') + ' ' : ''
   return `${t('admin.accounts.schedule.title')} · ${days} ${rule.start}–${next}${rule.end} · ${t('admin.accounts.schedule.timezone')}`
 })
-const refreshTitle = computed(() => zh.value ? '刷新此账号的额度和 401 状态' : 'Check quota and authorization')
-const refreshLabel = computed(() => props.usageLoading ? (zh.value ? '刷新中' : 'Checking') : (zh.value ? '刷新' : 'Refresh'))
+const refreshTitle = '刷新此账号的额度和 401 状态'
+const refreshLabel = computed(() => props.usageLoading ? '刷新中' : '刷新')
 const canRefresh = computed(() => props.overview?.refreshable ?? (
   props.account.platform === 'openai' && props.account.type === 'oauth' &&
   props.account.parent_account_id == null && !props.account.extra?.synthetic_ui_test
@@ -211,12 +218,12 @@ const canRecover = computed(() => {
 const shortDate = (value: string) => formatDateTime(value).replace(/^\d{4}[/-]/, '')
 const quotaErrors:Record<string,string>={network:'网络或代理异常',no_data:'缺少额度读数',throttled:'请求受限',forbidden:'没有访问权限','401':'401 认证失败'}
 const audioLabel = computed(() => {
-  if (props.overview?.audio?.http_status === 401) return zh.value ? '401 认证失败' : '401 Unauthorized'
+  if (props.overview?.audio?.http_status === 401) return '401 认证失败'
   switch (props.overview?.audio?.verdict) {
-    case 'healthy': return zh.value ? '正常' : 'OK'
-    case 'degraded': return zh.value ? '降智' : 'Degraded'
-    case 'inconclusive': return zh.value ? '无法判断' : 'Unknown'
-    default: return zh.value ? '未检测' : 'Unchecked'
+    case 'healthy': return '正常'
+    case 'degraded': return '降智'
+    case 'inconclusive': return '无法判断'
+    default: return '未检测'
   }
 })
 const audioColor = computed(() => {
@@ -231,10 +238,10 @@ const audioColor = computed(() => {
 const audioHint = computed(() => {
   const check = props.overview?.audio
   if (!check) return ''
-  const source = check.automatic ? (zh.value ? '自动检测' : 'Automatic') : (zh.value ? '手动检测' : 'Manual')
+  const source = check.automatic ? '自动检测' : '手动检测'
   return [source, audioLabel.value, check.http_status ? 'HTTP ' + check.http_status : ''].filter(Boolean).join(' · ')
 })
-const toggleLabel = computed(() => props.account.schedulable ? (zh.value ? '暂停调度' : 'Pause scheduling') : (zh.value ? '恢复调度' : 'Resume scheduling'))
+const toggleLabel = computed(() => props.account.schedulable ? '暂停调度' : '恢复调度')
 const plan = computed(() => {
   const a = props.account
   if (a.type === 'apikey') return 'API Key'
@@ -244,8 +251,8 @@ const plan = computed(() => {
 const authRevoked = computed(() => props.usage?.error_code === 'token_revoked' ||
   (props.account.status === 'error' && props.account.error_message?.startsWith('HTTP 401 · OAuth 授权已失效')))
 const authMessage = computed(() => authRevoked.value
-  ? (zh.value ? '授权已失效，请重新登录' : 'Authorization revoked. Sign in again')
-  : (zh.value ? '401 认证失败' : '401 Unauthorized'))
+  ? '授权已失效，请重新登录'
+  : '401 认证失败')
 const authFailed = computed(() => authRevoked.value || props.usage?.error_code === 'unauthenticated' ||
   (props.account.status === 'error' && /\b401\b/.test(props.account.error_message || '')))
 const snapshot = computed(() => props.overview?.verification ?? props.overview?.deletion)
@@ -254,33 +261,48 @@ const status = computed(() => {
   const future = (value?: string | null) => !!value && Date.parse(value) > props.now
   const bad = 'text-rose-600 dark:text-rose-400'
   const warn = 'text-amber-600 dark:text-amber-400'
-  if (props.overview?.category === 'verification') return { text: zh.value ? '需二验' : 'Verification required', color: warn }
-  if (props.overview?.category === 'deleted') return { text: zh.value ? '已封禁' : 'Banned', color: bad }
-  if (authRevoked.value) return { text: zh.value ? '授权已失效' : 'Authorization revoked', color: bad }
-  if (authFailed.value) return { text: zh.value ? '异常 401' : 'Error 401', color: bad }
+  if (props.overview?.category === 'verification') return { text: '需二验', color: warn }
+  if (props.overview?.category === 'deleted') return { text: '已封禁', color: bad }
+  if (authRevoked.value) return { text: '授权已失效', color: bad }
+  if (authFailed.value) return { text: '异常 401', color: bad }
   if (a.status === 'error') return { text: t('admin.accounts.status.error'), color: bad }
-  if (!a.schedulable && props.overview?.category === 'degraded') return { text: zh.value ? '降智暂停' : 'Paused for degradation', color: bad }
+  if (!a.schedulable && props.overview?.category === 'degraded') return { text: '降智暂停', color: bad }
   if (a.expires_at && a.expires_at * 1000 <= props.now) return { text: t('admin.accounts.expired'), color: bad }
   if (a.status !== 'active') return { text: t('admin.accounts.status.inactive'), color: warn }
-  if (!a.schedulable) return { text: zh.value ? '已暂停' : 'Paused', color: 'text-gray-500 dark:text-gray-400' }
+  if (!a.schedulable) return { text: '已暂停', color: 'text-gray-500 dark:text-gray-400' }
   const overview = props.overview
   if (overview?.five_full || overview?.seven_full) {
     const window = overview.five_full && overview.seven_full ? '5h / 7d' : overview.five_full ? '5h' : '7d'
-    return { text: window + (zh.value ? ' 用尽' : ' exhausted'), color: warn }
+    return { text: window + ' 用尽', color: warn }
   }
   if (future(a.rate_limit_reset_at)) return { text: t('admin.accounts.status.rateLimited'), color: warn }
   if (future(a.overload_until)) return { text: t('admin.accounts.status.overloaded'), color: warn }
   if (future(a.temp_unschedulable_until)) return { text: t('admin.accounts.status.tempUnschedulable'), color: warn }
-  if (overview?.category === 'restricted') return { text: zh.value ? '其他受限' : 'Other limits', color: warn }
+  if (overview?.category === 'restricted') return { text: '其他受限', color: warn }
   if (overview?.schedule_paused) return { text: t('admin.accounts.schedule.paused'), color: warn }
-  if (props.overview?.category === 'unconfirmed') return { text: zh.value ? '待确认' : 'Unknown', color: warn }
+  if (props.overview?.category === 'unconfirmed') return { text: '待确认', color: warn }
   return { text: t('admin.accounts.status.active'), color: 'text-emerald-600 dark:text-emerald-400' }
 })
 const hourMs = 60 * 60 * 1000
+const subscription = computed(() => {
+  const at = props.overview?.subscription_expires_at
+  if (!at) return null
+  const date = new Date(at)
+  if (!Number.isFinite(date.getTime())) return null
+  const left = date.getTime() - props.now
+  const day = 24 * hourMs
+  const shortDate = [date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0')).join('-')
+  const label = shortDate + (left <= 0 ? ' 已到期' : ' 到期')
+  const title = '订阅到期时间 ' + formatDateTime(at)
+  const color = left <= 3 * day ? 'font-medium text-rose-600 dark:text-rose-400'
+    : left <= 7 * day ? 'font-medium text-orange-600 dark:text-orange-400'
+      : 'text-gray-500 dark:text-gray-400'
+  return { at, label, title, color }
+})
 const percentWidth = (value: number) => Math.min(100, Math.max(0, value)) + '%'
 
 function formatTimeLeft(ms: number) {
-  if (ms <= 0) return zh.value ? '待更新' : 'Due'
+  if (ms <= 0) return '待更新'
   if (ms < 60_000) return '<1m'
   const hours = Math.floor(ms / hourMs)
   const minutes = Math.floor(ms / 60_000) % 60
@@ -300,7 +322,7 @@ const readings = computed(() => {
     const at = value.resets_at
     const end = at ? Date.parse(at) : NaN
     const reset = at && Number.isFinite(end) ? { at, end, duration } : undefined
-    const hint = reset ? (zh.value ? '重置时间 ' : 'Resets ') + formatDateTime(reset.at) : ''
+    const hint = reset ? '重置时间 ' + formatDateTime(reset.at) : ''
     items.push({ label, used, hint, reset })
   }
   const addQuota = (label: string, used?: number | null, limit?: number | null) => {
@@ -308,9 +330,9 @@ const readings = computed(() => {
     items.push({ label, used: 100 * (used ?? 0) / limit, hint: '$' + (used ?? 0).toFixed(2) + ' / $' + limit })
   }
   if (a.type === 'apikey') {
-    addQuota(zh.value ? '日' : 'Day', a.quota_daily_used, a.quota_daily_limit)
-    addQuota(zh.value ? '周' : '7d', a.quota_weekly_used, a.quota_weekly_limit)
-    addQuota(zh.value ? '总' : 'All', a.quota_used, a.quota_limit)
+    addQuota('日', a.quota_daily_used, a.quota_daily_limit)
+    addQuota('周', a.quota_weekly_used, a.quota_weekly_limit)
+    addQuota('总', a.quota_used, a.quota_limit)
   } else {
     addWindow('5h', props.usage?.five_hour)
     addWindow('7d', props.usage?.seven_day)
@@ -326,10 +348,10 @@ const meters = computed(() => readings.value.map(meter => {
 const hasReading = computed(() => readings.value.some(meter => meter.used != null))
 const observedAt = computed(() => hasReading.value ? props.usage?.updated_at : null)
 const usageText = computed(() => {
-  if (props.account.type === 'apikey') return zh.value ? '未设额度上限' : 'No quota limit'
-  if (props.usageLoading) return zh.value ? '正在读取额度…' : 'Loading usage…'
-  if (props.usageError || props.usage?.error) return zh.value ? '额度读取失败' : 'Usage unavailable'
-  return zh.value ? '暂无额度数据' : 'No usage data'
+  if (props.account.type === 'apikey') return '未设额度上限'
+  if (props.usageLoading) return '正在读取额度…'
+  if (props.usageError || props.usage?.error) return '额度读取失败'
+  return '暂无额度数据'
 })
 </script>
 

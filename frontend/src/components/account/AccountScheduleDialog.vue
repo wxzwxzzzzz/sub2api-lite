@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { adminAPI } from '@/api/admin'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Toggle from '@/components/common/Toggle.vue'
@@ -10,7 +10,6 @@ import { extractApiErrorMessage } from '@/utils/apiError'
 
 const props = defineProps<{ account: AccountListItem }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
-const { t } = useI18n()
 const appStore = useAppStore()
 const initial = props.account.extra?.account_schedule
 const enabled = ref(initial?.enabled ?? false)

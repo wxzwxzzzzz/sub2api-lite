@@ -23,7 +23,7 @@ const cards = computed(() => {
     { name: '内存', value: percent(m?.memory_usage_percent) },
     { name: '数据库', value: health(m?.db_ok), ok: m?.db_ok },
     { name: 'Redis', value: health(m?.redis_ok), ok: m?.redis_ok },
-    { name: '协程数', value: m?.goroutine_count?.toLocaleString() ?? '—' },
+    { name: '协程数', value: m?.goroutine_count?.toLocaleString('zh-CN') ?? '—' },
     { name: '排队请求', value: m?.concurrency_queue_depth ?? '—' },
     { name: '后台任务', value: errors.value.length ? errors.value.length + ' 项失败' : jobs.value.length ? jobs.value.length + ' 项' : '—',
       ok: errors.value.length ? false : undefined }

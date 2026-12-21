@@ -265,11 +265,9 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useVirtualizer, observeElementRect as observeElementRectDefault } from '@tanstack/vue-virtual'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import type { Column } from './types'
 import Icon from '@/components/icons/Icon.vue'
-
-const { t } = useI18n()
 
 const desktopViewportQuery = '(min-width: 768px)'
 const isDesktopViewport = ref(

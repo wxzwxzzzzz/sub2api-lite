@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import Select from '../Select.vue'
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 let wrapper: ReturnType<typeof mount>
 afterEach(() => { wrapper?.unmount(); document.body.innerHTML = '' })
 

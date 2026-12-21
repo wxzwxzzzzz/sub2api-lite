@@ -1,9 +1,9 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { nextTick } from 'vue'
 import DateRangePicker from '../DateRangePicker.vue'
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: ref('en') }) }))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 let wrapper: ReturnType<typeof mount<typeof DateRangePicker>>
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(2026, 8, 13, 12)) })
 afterEach(() => { wrapper?.unmount(); vi.useRealTimers() })

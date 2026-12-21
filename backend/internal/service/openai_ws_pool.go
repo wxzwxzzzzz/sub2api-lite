@@ -858,7 +858,8 @@ type openAIWSPoolMetrics struct {
 }
 
 type openAIWSConnPool struct {
-	cfg *config.Config
+	cfg         *config.Config
+	onHandshake func(context.Context, *Account, http.Header)
 	// 通过接口解耦底层 WS 客户端实现，默认使用 coder/websocket。
 	clientDialer openAIWSClientDialer
 
@@ -2173,6 +2174,9 @@ func (p *openAIWSConnPool) dialConn(ctx context.Context, req openAIWSAcquireRequ
 		}
 	}
 	recordOpenAIWSUpstreamMessageLimit(req.Account.ID, handshakeHeaders)
+	if p.onHandshake != nil {
+		p.onHandshake(ctx, req.Account, handshakeHeaders)
+	}
 	id := p.nextConnID(req.Account.ID)
 	pooledConn := newOpenAIWSConn(id, req.Account.ID, conn, handshakeHeaders)
 	accountID := req.Account.ID

@@ -22,7 +22,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { adminAPI } from '@/api/admin'
 import TrainingSharingField from '@/components/account/TrainingSharingField.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
@@ -32,7 +32,6 @@ import { trainingChoice, trainingStatusKey } from '@/utils/trainingSharing'
 
 const props = defineProps<{ account: AccountListItem }>()
 const emit = defineEmits<{ close: []; updated: [account: Account] }>()
-const { t } = useI18n()
 const app = useAppStore()
 const allowed = ref(trainingChoice(props.account))
 const status = ref(props.account.extra?.privacy_mode)

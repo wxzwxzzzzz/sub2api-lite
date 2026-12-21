@@ -29,14 +29,12 @@
 
 <script setup lang="ts">
 import { computed, ref, watch, onUnmounted } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import type { Account, GeminiCredentials } from '@/types'
 
 const props = defineProps<{
   account: Account
 }>()
-
-const { t } = useI18n()
 
 const now = ref(new Date())
 let timer: ReturnType<typeof setInterval> | null = null

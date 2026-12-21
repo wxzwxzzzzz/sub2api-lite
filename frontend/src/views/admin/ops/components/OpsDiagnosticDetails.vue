@@ -76,9 +76,9 @@ const percentiles: (keyof OpsPercentiles)[] = ['p50_ms', 'p90_ms', 'p95_ms', 'p9
             <tbody>
               <tr v-for="row in rateRows" :key="row.label">
                 <td>{{ row.label }}</td>
-                <td>{{ row.value?.partial ? '—' : row.value?.current?.toLocaleString() }}</td>
-                <td>{{ row.value?.partial ? '—' : row.value?.peak?.toLocaleString() }}</td>
-                <td>{{ row.value?.avg?.toLocaleString() }}</td>
+                <td>{{ row.value?.partial ? '—' : row.value?.current?.toLocaleString('zh-CN') }}</td>
+                <td>{{ row.value?.partial ? '—' : row.value?.peak?.toLocaleString('zh-CN') }}</td>
+                <td>{{ row.value?.avg?.toLocaleString('zh-CN') }}</td>
               </tr>
             </tbody>
           </table>
@@ -90,7 +90,7 @@ const percentiles: (keyof OpsPercentiles)[] = ['p50_ms', 'p90_ms', 'p95_ms', 'p9
         <span>P5 <b data-testid="output-tps-p5">{{ speed(output?.p5) }}</b></span>
         <span>P10 <b data-testid="output-tps-p10">{{ speed(output?.p10) }}</b></span>
         <span>P50 <b data-testid="output-tps-p50">{{ speed(output?.p50) }}</b></span>
-        <span data-testid="output-tps-samples" class="text-gray-500 dark:text-gray-400">{{ output?.sample_count?.toLocaleString() ?? '—' }} 个有效样本</span>
+        <span data-testid="output-tps-samples" class="text-gray-500 dark:text-gray-400">{{ output?.sample_count?.toLocaleString('zh-CN') ?? '—' }} 个有效样本</span>
       </div>
       <p class="text-xs text-gray-500 dark:text-gray-400">单次输出速度按每次文本请求的输出 Token 数除以总时长计算。流量 TPS 包含输入、输出和缓存，峰值取最高的连续 60 秒。</p>
     </section>

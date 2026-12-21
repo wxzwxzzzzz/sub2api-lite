@@ -12,20 +12,14 @@ vi.mock('@/api/admin/ops', () => ({
   },
 }))
 
-vi.mock('vue-i18n', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('vue-i18n')>()
-  return {
-    ...actual,
-    useI18n: () => ({
-      t: (key: string, params?: Record<string, any>) => {
-        if (key === 'admin.ops.openaiTokenStats.pageInfo' && params) {
-          return `第 ${params.page}/${params.total} 页`
-        }
-        return key
-      },
-    }),
+vi.mock('@/messages', () => ({
+  t: (key: string, params?: Record<string, any>) => {
+    if (key === 'admin.ops.openaiTokenStats.pageInfo' && params) {
+      return `第 ${params.page}/${params.total} 页`
+    }
+    return key
   }
-})
+}))
 
 const SelectStub = defineComponent({
   name: 'SelectControlStub',

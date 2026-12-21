@@ -479,7 +479,7 @@
 
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -510,8 +510,6 @@ ChartJS.register(
   Legend,
   Filler
 )
-
-const { t } = useI18n()
 
 const props = defineProps<{
   show: boolean
@@ -737,7 +735,7 @@ const formatNumber = (value: number): string => {
   } else if (value >= 1_000) {
     return (value / 1_000).toFixed(2) + 'K'
   }
-  return value.toLocaleString()
+  return value.toLocaleString('zh-CN')
 }
 
 const formatTokens = (value: number): string => {
@@ -748,7 +746,7 @@ const formatTokens = (value: number): string => {
   } else if (value >= 1_000) {
     return `${(value / 1_000).toFixed(2)}K`
   }
-  return value.toLocaleString()
+  return value.toLocaleString('zh-CN')
 }
 
 const formatDuration = (ms: number): string => {

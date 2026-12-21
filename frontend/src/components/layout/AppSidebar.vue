@@ -14,7 +14,7 @@
         class="sidebar-logo flex h-9 w-9 items-center justify-center overflow-hidden rounded-xl shadow-glow transition-opacity hover:opacity-80"
         @click="closeMobile"
       >
-        <img src="/logo.svg" alt="Logo" class="h-full w-full object-contain" />
+        <img src="/logo.svg" alt="返回主页" class="h-full w-full object-contain" />
       </router-link>
       <div class="sidebar-brand" :class="{ 'sidebar-brand-collapsed': sidebarCollapsed }">
         <router-link
@@ -86,7 +86,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 import { useLoginHandoffs } from '@/stores/loginHandoffs'
 import Icon from '@/components/icons/Icon.vue'
@@ -94,7 +94,6 @@ import Icon from '@/components/icons/Icon.vue'
 const app = useAppStore()
 const handoffs = useLoginHandoffs()
 const route = useRoute()
-const { t } = useI18n()
 const sidebarCollapsed = computed(() => app.sidebarCollapsed)
 const version = computed(() => {
   const value = app.siteVersion?.trim()

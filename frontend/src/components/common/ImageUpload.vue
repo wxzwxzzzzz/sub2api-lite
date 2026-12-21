@@ -70,11 +70,9 @@
 
 <script setup lang="ts">
 import { ref, computed, onBeforeUnmount } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import Icon from '@/components/icons/Icon.vue'
 import { sanitizeSvg } from '@/utils/sanitize'
-
-const { t } = useI18n()
 
 const props = withDefaults(defineProps<{
   modelValue: string

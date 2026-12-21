@@ -13,11 +13,7 @@ vi.mock('@/api/admin', () => ({
   }
 }))
 
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({
-    t: (key: string) => key
-  })
-}))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 const account = {
   id: 7,
@@ -43,7 +39,7 @@ describe('CNProviderBalanceCell', () => {
     expect(queryBalance).not.toHaveBeenCalled()
     expect(wrapper.get('[data-test="cn-provider-balance-value"]').text()).toContain('CNY 12.50')
 
-    // The control reads as an action; the i18n mock returns the key itself.
+    // The control reads as an action; the message mock returns the key itself.
     const probeButton = wrapper.get('[data-test="cn-provider-balance-probe"]')
     expect(probeButton.text()).toBe('admin.accounts.cnProviders.probe')
 

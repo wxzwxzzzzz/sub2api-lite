@@ -106,6 +106,7 @@ type OpenAIQuotaUsage struct {
 	RateLimitResetCredits *OpenAIRateLimitResetCredits `json:"rate_limit_reset_credits,omitempty"`
 	Credits               *OpenAICredits               `json:"credits,omitempty"`
 	FetchedAt             int64                        `json:"fetched_at"`
+	observedAt            time.Time
 	autoResetCandidates   []openAIAutoResetCreditCandidate
 	quotaAvailable        bool
 }
@@ -309,7 +310,10 @@ func (s *OpenAIQuotaService) queryUsage(ctx context.Context, accountID int64, in
 		break
 	}
 
-	payload.FetchedAt = time.Now().Unix()
+	// Credit details are a separate network call. Preserve the window
+	// observation time even if newer business headers arrive in between.
+	payload.observedAt = time.Now().UTC()
+	payload.FetchedAt = payload.observedAt.Unix()
 	// A successful but empty response is not enough to release a 401 block.
 	if hasOpenAIQuotaObservation(buildOpenAIAutoResetUsageUpdates(&payload, time.Now())) {
 		recordOpenAIAuthCheck(ctx, s.accountRepo, accountID, accessToken, false)
@@ -811,6 +815,9 @@ func buildCodexSparkWindowExtraUpdates(usage *OpenAIQuotaUsage, now time.Time) m
 	if usage == nil {
 		return nil
 	}
+	if !usage.observedAt.IsZero() {
+		now = usage.observedAt
+	}
 	var spark *OpenAIRateLimit
 	for i := range usage.AdditionalRateLimits {
 		a := usage.AdditionalRateLimits[i]
@@ -876,7 +883,7 @@ func buildCodexSparkWindowExtraUpdates(usage *OpenAIQuotaUsage, now time.Time) m
 	if len(updates) == 0 {
 		return nil
 	}
-	updates["codex_usage_updated_at"] = now.Format(time.RFC3339)
+	updates["codex_usage_updated_at"] = now.Format(time.RFC3339Nano)
 	updates["codex_usage_source"] = "quota"
 	return updates
 }

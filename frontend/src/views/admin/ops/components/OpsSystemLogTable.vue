@@ -3,7 +3,7 @@ import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import { dateRange, opsTimeParams, shortPresets } from '@/utils/dateRange'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import LogRetentionSelect from './LogRetentionSelect.vue'
 import { opsAPI, type OpsBounds, type OpsRuntimeLogConfig, type OpsSystemLog, type OpsSystemLogSinkHealth } from '@/api/admin/ops'
 import Pagination from '@/components/common/Pagination.vue'
@@ -12,7 +12,6 @@ import { useAppStore } from '@/stores'
 import { extractApiErrorMessage } from '@/utils/apiError'
 
 const appStore = useAppStore()
-const { t } = useI18n()
 
 // 与 DataTable 一致：< 768px 切换为卡片视图，避免宽表在移动端被截断。
 const isDesktopViewport = useMediaQuery('(min-width: 768px)')
@@ -103,7 +102,7 @@ const formatTime = (value: string) => {
   if (!value) return '-'
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return value
-  return d.toLocaleString()
+  return d.toLocaleString('zh-CN')
 }
 
 const getExtraString = (extra: Record<string, any> | undefined, key: string) => {
@@ -287,7 +286,7 @@ const resetRuntimeConfig = async () => {
 
 const cleanupCurrentFilter = async () => {
   const scope = props.bounds
-    ? '\n' + new Date(props.bounds.start_time).toLocaleString() + ' — ' + new Date(props.bounds.end_time).toLocaleString()
+    ? '\n' + new Date(props.bounds.start_time).toLocaleString('zh-CN') + ' — ' + new Date(props.bounds.end_time).toLocaleString('zh-CN')
     : ''
   const ok = window.confirm(t('admin.ops.systemLogs.cleanupConfirm') + scope)
   if (!ok) return

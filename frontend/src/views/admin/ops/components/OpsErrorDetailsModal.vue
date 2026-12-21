@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import OpsErrorLogTable from './OpsErrorLogTable.vue'
@@ -26,7 +26,6 @@ const emit = defineEmits<{
   (e: 'openErrorDetail', errorId: number): void
 }>()
 
-const { t } = useI18n()
 
 
 const loading = ref(false)

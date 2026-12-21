@@ -25,11 +25,11 @@ const emit = defineEmits<{ openRequestDetails: [preset: OpsRequestDetailsPreset]
         <div class="flex items-center gap-4 text-xs tabular-nums text-gray-500 dark:text-gray-400">
           <button class="inline-flex items-center gap-1.5 hover:underline" type="button"
             @click="emit('openRequestDetails', { title: '成功请求', kind: 'success' })">
-            <span class="h-2 w-2 rounded-sm bg-[#0dad9c]" />成功 {{ overview.success_count.toLocaleString() }}
+            <span class="h-2 w-2 rounded-sm bg-[#0dad9c]" />成功 {{ overview.success_count.toLocaleString('zh-CN') }}
           </button>
           <button class="inline-flex items-center gap-1.5 hover:underline" type="button"
             @click="emit('openRequestDetails', { title: '失败请求', kind: 'error' })">
-            <span class="h-2 w-2 rounded-sm bg-[#ef6479]" />失败 {{ overview.error_count_total.toLocaleString() }}
+            <span class="h-2 w-2 rounded-sm bg-[#ef6479]" />失败 {{ overview.error_count_total.toLocaleString('zh-CN') }}
           </button>
         </div>
       </div>

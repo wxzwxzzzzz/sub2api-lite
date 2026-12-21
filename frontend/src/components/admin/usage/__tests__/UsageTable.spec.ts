@@ -4,10 +4,7 @@ import type { UsageLog } from '@/types'
 import UsageTable from '../UsageTable.vue'
 
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({}) }))
-vi.mock('vue-i18n', async importOriginal => ({
-  ...await importOriginal<typeof import('vue-i18n')>(),
-  useI18n: () => ({ t: (key: string) => key }),
-}))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 enableAutoUnmount(afterEach)
 afterEach(() => {
@@ -43,6 +40,7 @@ function renderTable(width = 1100) {
   return mount(UsageTable, {
     attachTo: document.body,
     props: {
+      excludeFirstTokenTime: false,
       data: [usage],
       columns: ['api_key', 'group', 'tokens', 'cost', 'latency'].map(key => ({ key, label: key })),
       showAccountBilling: false,
@@ -59,7 +57,7 @@ describe('usage table details', () => {
     expect(table.text()).toContain('Demo group')
     expect(table.text()).toContain('278.3K')
     expect(table.text()).toContain('1.7K')
-    expect(table.get('[data-testid="latency-tps"]').text()).toBe('27.9 t/s')
+    expect(table.get('[data-testid="latency-tps"]').text()).toBe('27.9 tok/s')
     expect(table.get('[data-testid="latency-cache-rate"]').text()).toBe('87.0%')
     await table.setProps({ data: [{ ...usage, cache_read_tokens: 0 }] })
     expect(table.get('[data-testid="latency-cache-rate"]').text()).toBe('0%')

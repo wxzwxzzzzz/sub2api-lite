@@ -6,10 +6,7 @@ import PurchaseBooks from '../PurchaseBooks.vue'
 
 const { replace, showSuccess, showInfo, showError } = vi.hoisted(() => ({ replace: vi.fn(), showSuccess: vi.fn(), showInfo: vi.fn(), showError: vi.fn() }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ replace }) }))
-vi.mock('vue-i18n', async (original) => ({
-  ...await original<typeof import('vue-i18n')>(),
-  useI18n: () => ({ t: (key: string) => key })
-}))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 vi.mock('@/api/client', () => ({ apiClient: {} }))
 vi.mock('@/api/admin', () => ({ adminAPI: {} }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess, showInfo, showError }) }))

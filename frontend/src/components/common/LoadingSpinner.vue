@@ -10,9 +10,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
-
-const { t } = useI18n()
+import { t } from '@/messages'
 
 type SpinnerSize = 'sm' | 'md' | 'lg' | 'xl'
 type SpinnerColor = 'primary' | 'secondary' | 'white' | 'gray'

@@ -1,12 +1,12 @@
 {
   "name": "sub2api-frontend",
   "private": true,
-  "version": "1.0.7",
+  "version": "1.0.15",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "check:i18n": "vitest run src/i18n/__tests__/localeKeyCompleteness.spec.ts",
-    "build": "pnpm run check:i18n && vue-tsc -b && vite build",
+    "check:messages": "vitest run src/messages/__tests__/messages.spec.ts",
+    "build": "pnpm run check:messages && vue-tsc -b && vite build",
     "preview": "vite preview",
     "lint": "eslint . --ext .vue,.js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts --fix",
     "lint:check": "eslint . --ext .vue,.js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts",
@@ -26,11 +26,9 @@
     "pinyin-pro": "3.29.5",
     "vue": "^3.5.43",
     "vue-chartjs": "^5.3.0",
-    "vue-i18n": "^11.4.25",
     "vue-router": "^4.2.5"
   },
   "devDependencies": {
-    "@intlify/message-compiler": "11.4.25",
     "@types/node": "^20.10.5",
     "@types/novnc__novnc": "1.7.0",
     "@typescript-eslint/eslint-plugin": "^7.18.0",

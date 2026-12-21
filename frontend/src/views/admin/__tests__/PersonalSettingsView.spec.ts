@@ -3,6 +3,10 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import PersonalSettingsView from '../PersonalSettingsView.vue'
 
 const mocks = vi.hoisted(() => ({
+  routing: vi.fn(),
+  saveRouting: vi.fn(),
+  video: vi.fn(),
+  saveVideo: vi.fn(),
   training: vi.fn(),
   saveTraining: vi.fn(),
   settings: vi.fn(),
@@ -12,7 +16,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ locale: { value: 'zh' }, t: (key: string) => key }) }))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: vi.fn(), showError: vi.fn() }) }))
 vi.mock('@/api/admin/accountAudio', () => ({
   accountAudio: {
@@ -31,6 +35,10 @@ vi.mock('@/api/workspace', () => ({
   }
 }))
 vi.mock('@/api/admin/settings', () => ({
+  getSubagentRoutingSettings: mocks.routing,
+  updateSubagentRoutingSettings: mocks.saveRouting,
+  getVideoReadSettings: mocks.video,
+  updateVideoReadSettings: mocks.saveVideo,
   getRateLimit429CooldownSettings: vi.fn(async () => ({ enabled: true, cooldown_seconds: 30 })),
   getOverloadCooldownSettings: vi.fn(async () => ({ enabled: true, cooldown_minutes: 1 })),
   updateRateLimit429CooldownSettings: vi.fn(),
@@ -42,6 +50,10 @@ enableAutoUnmount(afterEach)
 describe('Automatic account actions', () => {
   beforeEach(() => {
     localStorage.clear()
+    mocks.routing.mockReset().mockResolvedValue({ enabled: true })
+    mocks.saveRouting.mockReset().mockImplementation(async enabled => ({ enabled }))
+    mocks.video.mockReset().mockResolvedValue({ enabled: true })
+    mocks.saveVideo.mockReset().mockImplementation(async enabled => ({ enabled }))
     mocks.training.mockReset().mockResolvedValue({ enabled: true, pending: 0, confirmed: 0, failed: 0 })
     mocks.saveTraining.mockReset().mockImplementation(async enabled => ({ enabled, pending: 4, confirmed: 2, failed: 0 }))
     mocks.saved.pause_on_degraded = true
@@ -53,6 +65,68 @@ describe('Automatic account actions', () => {
       return { ...mocks.saved }
     })
     mocks.saveAudio.mockReset().mockImplementation(async (enabled, interval_minutes) => ({ enabled, interval_minutes }))
+  })
+
+  it('shows the enabled default and saves the routing choice independently', async () => {
+    const view = mount(PersonalSettingsView)
+    await flushPromises()
+    const input = view.get('[data-testid="subagent-routing-enabled"]')
+    const form = view.get('[data-testid="subagent-routing-settings"]')
+    expect((input.element as HTMLInputElement).checked).toBe(true)
+    expect(mocks.saveRouting).not.toHaveBeenCalled()
+    expect(form.text()).toContain('默认关闭')
+    await input.setValue(false)
+    expect(mocks.saveRouting).not.toHaveBeenCalled()
+    await form.trigger('submit')
+    await flushPromises()
+    expect(mocks.saveRouting).toHaveBeenCalledWith(false)
+    mocks.routing.mockResolvedValue({ enabled: false })
+    mocks.saveRouting.mockRejectedValueOnce(new Error('offline'))
+    await input.setValue(true)
+    await form.trigger('submit')
+    await flushPromises()
+    expect((input.element as HTMLInputElement).checked).toBe(false)
+    await input.setValue(true)
+    await form.trigger('submit')
+    await flushPromises()
+    expect(mocks.saveRouting).toHaveBeenLastCalledWith(true)
+    expect((input.element as HTMLInputElement).checked).toBe(true)
+    expect(mocks.saveSettings).not.toHaveBeenCalled()
+    expect(mocks.saveVideo).not.toHaveBeenCalled()
+  })
+
+  it('retries loading routing without overwriting an existing choice', async () => {
+    mocks.routing.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ enabled: false })
+    const view = mount(PersonalSettingsView)
+    await flushPromises()
+    expect(view.find('[data-testid="subagent-routing-enabled"]').exists()).toBe(false)
+    await view.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect((view.get('[data-testid="subagent-routing-enabled"]').element as HTMLInputElement).checked).toBe(false)
+    expect(mocks.saveRouting).not.toHaveBeenCalled()
+  })
+
+  it('saves video settings independently and restores the saved default after a failed write', async () => {
+    const view = mount(PersonalSettingsView)
+    await flushPromises()
+    const input = view.get('[data-testid="video-read-enabled"]')
+    const form = view.get('[data-testid="video-read-settings"]')
+    expect((input.element as HTMLInputElement).checked).toBe(true)
+    expect(form.text()).toContain('完整视频上传到上游')
+    await input.setValue(false)
+    await form.trigger('submit')
+    await flushPromises()
+    expect(mocks.saveVideo).toHaveBeenCalledWith(false)
+    expect(mocks.saveRouting).not.toHaveBeenCalled()
+    expect(mocks.saveSettings).not.toHaveBeenCalled()
+    expect(mocks.saveTraining).not.toHaveBeenCalled()
+    expect(mocks.saveAudio).not.toHaveBeenCalled()
+    mocks.video.mockResolvedValue({ enabled: false })
+    mocks.saveVideo.mockRejectedValueOnce(new Error('offline'))
+    await input.setValue(true)
+    await form.trigger('submit')
+    await flushPromises()
+    expect((input.element as HTMLInputElement).checked).toBe(false)
   })
 
   it('saves a single training choice and distinguishes pending from confirmed accounts', async () => {

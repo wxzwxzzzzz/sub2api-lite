@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { computed, onUnmounted, shallowRef } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { liteProxiesAPI, type LiteProxyNode } from '@/api/liteProxies'
 import { maxImportRows, maxImportSize, parseProxyImport } from './proxyCatalog'
 
 const props = defineProps<{ nodes: LiteProxyNode[] }>()
 const emit = defineEmits<{ close: [changed: boolean] }>()
-const { t, locale } = useI18n()
-const zh = computed(() => locale.value.startsWith('zh'))
 const raw = shallowRef('')
 const reading = shallowRef(false)
 const fileError = shallowRef(false)
@@ -59,23 +57,23 @@ function close() {
   <BaseDialog :show="true" :title="t('admin.proxies.dataImportTitle')" :show-close-button="!busy"
     :close-on-escape="!busy" :close-on-click-outside="!busy" @close="close">
     <div v-if="summary" class="space-y-2 break-words text-sm" role="status">
-      <h3 class="font-semibold">{{ zh ? `已添加 ${summary.created} 个代理` : `${summary.created} proxies added` }}</h3>
-      <p v-if="summary.duplicate.length">{{ zh ? '跳过重复行：' : 'Duplicates skipped: ' }}{{ summary.duplicate.join(', ') }}</p>
-      <p v-if="summary.invalid.length">{{ zh ? '格式无效或缺少认证：' : 'Invalid or missing credentials: ' }}{{ summary.invalid.join(', ') }}</p>
-      <p v-if="summary.failed.length" class="text-red-600">{{ zh ? '未确认写入，请刷新核对行号：' : 'Write unconfirmed. Verify rows: ' }}{{ summary.failed.join(', ') }}</p>
+      <h3 class="font-semibold">{{ `已添加 ${summary.created} 个代理` }}</h3>
+      <p v-if="summary.duplicate.length">跳过重复行：{{ summary.duplicate.join(', ') }}</p>
+      <p v-if="summary.invalid.length">格式无效或缺少认证：{{ summary.invalid.join(', ') }}</p>
+      <p v-if="summary.failed.length" class="text-red-600">未确认写入，请刷新核对行号：{{ summary.failed.join(', ') }}</p>
     </div>
     <div v-else class="space-y-4 text-sm">
-      <p>{{ zh ? `每行一个地址，或选择旧版代理 JSON。每次最多 ${maxImportRows} 个节点、256 KiB。` : `One address per line, or a legacy proxy JSON file. Limit: ${maxImportRows} rows, 256 KiB.` }}</p>
+      <p>{{ `每行一个地址，或选择旧版代理 JSON。每次最多 ${maxImportRows} 个节点、256 KiB。` }}</p>
       <input type="file" accept=".txt,.json,text/plain,application/json" :aria-label="t('admin.proxies.dataImportFile')" class="block w-full text-sm" :disabled="busy || reading" @change="load" />
       <textarea v-model="raw" class="input font-mono text-xs" rows="6" autocomplete="off" :spellcheck="false" :disabled="busy || reading" :aria-label="t('admin.proxies.batchInput')"
-        :placeholder="'http://proxy.example.com:8080\nsocks5://user:pass@[2001:db8::1]:1080'" @input="fileError = false" />
-      <p class="text-xs text-gray-500 dark:text-gray-400">{{ zh ? '粘贴内容在此处可见。仅导入节点、状态和认证信息，不导入账号绑定或回退规则。相同名称会跳过，不会覆盖已有节点。' : 'Pasted values are visible here. Imports endpoints, status and credentials only, not bindings or fallback rules. Existing names are skipped.' }}</p>
-      <p v-if="fileError || parsed.error" class="input-error-text" role="alert">{{ zh ? '请检查文件格式、大小和行数。' : 'Check file format, size and row count.' }}</p>
+        placeholder="http://proxy.example.com:8080\nsocks5://user:pass@[2001:db8::1]:1080" @input="fileError = false" />
+      <p class="text-xs text-gray-500 dark:text-gray-400">粘贴内容在此处可见。仅导入节点、状态和认证信息，不导入账号绑定或回退规则。相同名称会跳过，不会覆盖已有节点。</p>
+      <p v-if="fileError || parsed.error" class="input-error-text" role="alert">请检查文件格式、大小和行数。</p>
       <div v-else class="flex flex-wrap gap-x-4 gap-y-2 text-sm" role="status">
         <span class="text-primary-700 dark:text-primary-400">{{ t('admin.proxies.parsedCount', { count: parsed.items.length }) }}</span>
         <span>{{ t('admin.proxies.duplicateCount', { count: parsed.duplicate.length }) }}</span>
         <span>{{ t('admin.proxies.invalidCount', { count: parsed.invalid.length }) }}</span>
-        <p v-if="parsed.invalid.length" class="w-full break-words text-amber-700 dark:text-amber-400">{{ zh ? '以下行格式错误或缺少认证，将跳过：' : 'Invalid rows or missing credentials, skipping: ' }}{{ parsed.invalid.join(', ') }}</p>
+        <p v-if="parsed.invalid.length" class="w-full break-words text-amber-700 dark:text-amber-400">以下行格式错误或缺少认证，将跳过：{{ parsed.invalid.join(', ') }}</p>
       </div>
     </div>
     <template #footer>

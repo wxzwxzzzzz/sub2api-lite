@@ -6,7 +6,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useMutationObserver } from '@vueuse/core'
 import { Bar } from 'vue-chartjs'
 import { BarElement, CategoryScale, Chart, LinearScale, Tooltip, type ChartOptions } from 'chart.js'
@@ -19,7 +19,6 @@ const props = defineProps<{
   traffic: OpsThroughputTrendPoint[]
   errors: OpsErrorTrendPoint[]
 }>()
-const { t } = useI18n()
 const root = document.documentElement
 const dark = ref(root.classList.contains('dark'))
 useMutationObserver(root, () => { dark.value = root.classList.contains('dark') }, { attributeFilter: ['class'] })

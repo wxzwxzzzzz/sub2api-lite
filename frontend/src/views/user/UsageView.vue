@@ -52,6 +52,13 @@
           </div>
 
           <div class="ml-auto flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+            <label v-if="activeTab === 'usage' && isColumnVisible('latency')"
+              class="btn btn-secondary cursor-pointer select-none whitespace-nowrap"
+              :title="t('usage.outputTpsExcludingFirstTokenHint')">
+              <input v-model="excludeFirstTokenTime" type="checkbox" data-testid="tps-exclude-first-token"
+                class="h-4 w-4 cursor-pointer accent-primary-600" />
+              {{ t('usage.tpsExcludeFirstToken') }}
+            </label>
             <button v-if="errorViewEnabled" type="button" class="btn btn-secondary" data-testid="toggle-error-requests"
               @click="toggleErrorRequests">
               {{ activeTab === 'errors' ? t('usage.title') : t('usage.tabs.errors') }}
@@ -102,6 +109,7 @@
           :data="usageLogs"
           :loading="loading"
           :columns="visibleColumns"
+          :exclude-first-token-time="excludeFirstTokenTime"
           :server-side-sort="true"
           :show-account-billing="false"
           :show-upstream-endpoint="false"
@@ -140,7 +148,9 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { useStorage } from '@vueuse/core'
+import { t } from '@/messages'
+import { cacheCreationValue } from '@/utils/cacheCreation'
 import { useAppStore } from '@/stores/app'
 import { usageAPI } from '@/api'
 import AppLayout from '@/components/layout/AppLayout.vue'
@@ -168,7 +178,6 @@ import type {
 import type { Column } from '@/components/common/types'
 import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
 
-const { t } = useI18n()
 const appStore = useAppStore()
 
 
@@ -249,6 +258,7 @@ const dateParams = computed(() => ({
 }))
 
 const activeTab = ref<'usage' | 'errors'>('usage')
+const excludeFirstTokenTime = useStorage('lite.usage.tpsExcludeFirstToken', true)
 const errorViewEnabled = computed(() => appStore.cachedPublicSettings?.allow_user_view_error_requests ?? false)
 
 const filters = ref<UsageQueryParams>({
@@ -534,7 +544,7 @@ const exportToCSV = async () => {
       log.input_tokens,
       log.output_tokens,
       log.cache_read_tokens,
-      log.cache_creation_tokens,
+      cacheCreationValue(log),
       formatUsageCacheRate(log) ?? '',
       log.rate_multiplier,
       log.actual_cost.toFixed(8),

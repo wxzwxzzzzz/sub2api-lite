@@ -28,7 +28,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import type { SubscriptionType, GroupPlatform } from '@/types'
 import { useAppStore } from '@/stores/app'
 import { formatPeakRateWindow, serverTimezoneLabel } from '@/utils/peak-rate'
@@ -65,8 +65,6 @@ const props = withDefaults(defineProps<Props>(), {
   peakRateEnabled: false,
   alwaysShowRate: false
 })
-
-const { t } = useI18n()
 
 const isSubscription = computed(() => props.subscriptionType === 'subscription')
 

@@ -161,7 +161,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { createStableObjectKeyResolver } from '@/utils/stableObjectKey'
 import HeaderOverrideJsonTools from './HeaderOverrideJsonTools.vue'
 import {
@@ -188,8 +188,6 @@ const props = withDefaults(
 const emit = defineEmits<{
   (e: 'update:rows', rows: HeaderOverrideRow[]): void
 }>()
-
-const { t } = useI18n()
 
 const errorInputClass =
   'border-red-400 focus:border-red-500 focus:ring-red-500/30 dark:border-red-500/70'

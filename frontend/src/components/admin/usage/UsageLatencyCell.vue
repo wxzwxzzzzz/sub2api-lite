@@ -13,7 +13,7 @@
       <span>{{ t('usage.outputTps') }}</span>
       <span
         data-testid="latency-tps" class="font-medium tabular-nums"
-        :class="speed && LATENCY_TEXT_CLASSES[speed]" :title="t('usage.outputTpsHint')"
+        :class="speed && LATENCY_TEXT_CLASSES[speed]" :title="t(excludeFirstTokenTime ? 'usage.outputTpsExcludingFirstTokenHint' : 'usage.outputTpsHint')"
       >{{ formatUsageOutputRate(tps) }}</span>
       <span>{{ t('usage.latencyCacheRate') }}</span>
       <span
@@ -26,8 +26,9 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import type { UsageLog } from '@/types'
+import { cacheCreationValue } from '@/utils/cacheCreation'
 import { formatUsageCacheRate } from '@/utils/usageCacheRate'
 import {
   LATENCY_BAR_COLORS,
@@ -39,17 +40,16 @@ import {
   usageOutputRate,
 } from '@/utils/latencyHealth'
 
-const { row } = defineProps<{ row: UsageLog }>()
-const { t } = useI18n()
+const { row, excludeFirstTokenTime = true } = defineProps<{ row: UsageLog, excludeFirstTokenTime?: boolean }>()
 const first = computed(() => row.first_token_ms == null ? null : firstTokenSeverity(row.first_token_ms))
 const duration = computed(() => row.duration_ms == null ? null : durationSeverity(row.duration_ms))
-const tps = computed(() => usageOutputRate(row))
+const tps = computed(() => usageOutputRate(row, excludeFirstTokenTime))
 const speed = computed(() => tps.value == null ? null : tpsSeverity(tps.value))
 const cacheRate = computed(() => formatUsageCacheRate(row))
 const cacheHint = computed(() => cacheRate.value ? t('usage.cacheRateHint', {
   input: (row.input_tokens ?? 0).toLocaleString(),
   read: (row.cache_read_tokens ?? 0).toLocaleString(),
-  write: (row.cache_creation_tokens ?? 0).toLocaleString(),
+  write: cacheCreationValue(row).toLocaleString('zh-CN'),
 }) : undefined)
 
 const gradient = computed(() => {

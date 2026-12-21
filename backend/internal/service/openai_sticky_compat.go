@@ -97,6 +97,11 @@ func (s *OpenAIGatewayService) openAISessionCacheKey(sessionHash string) string 
 }
 
 func (s *OpenAIGatewayService) openAILegacySessionCacheKey(ctx context.Context, sessionHash string) string {
+	// Child bindings have no legacy key. The legacy hash on the request
+	// belongs to the shared session, even after a forwarding retry.
+	if p := pendingOpenAIBinding(ctx, sessionHash); p != nil && p.subagent != nil {
+		return ""
+	}
 	legacyHash := openAILegacySessionHashFromContext(ctx)
 	if legacyHash == "" {
 		return ""

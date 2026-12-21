@@ -331,7 +331,7 @@ sub2api-bmai/
 │   │   ├── components/      # Vue 组件
 │   │   ├── views/           # 页面视图
 │   │   ├── types/           # TypeScript 类型
-│   │   └── i18n/            # 国际化
+│   │   └── messages/        # 中文界面文案
 │   ├── package.json         # 依赖配置
 │   └── pnpm-lock.yaml       # pnpm 锁文件（必须提交）
 └── .claude/

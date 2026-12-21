@@ -19,7 +19,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { fetchBatch, getEntry } from '@/utils/ipGeoLookup'
 
 // 当前页 IP 批量地理查询工具条:传入原始 IP 列表(可含空值),内部去重;
@@ -31,8 +31,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'failed'): void
 }>()
-
-const { t } = useI18n()
 
 const uniqueIps = computed(() =>
   Array.from(new Set(props.ips.filter((ip): ip is string => Boolean(ip))))

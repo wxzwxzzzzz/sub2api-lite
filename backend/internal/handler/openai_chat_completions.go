@@ -158,7 +158,8 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 	defer inflightRelease()
 
 	sessionHash := h.gatewayService.GenerateSessionHash(c, body)
-	c.Request = c.Request.WithContext(service.WithDeferredOpenAIBinding(c.Request.Context(), sessionHash))
+	bindingCtx, sessionHash := h.gatewayService.WithOpenAIThreadBinding(c.Request.Context(), c, body, sessionHash, reqModel, requestPlatform)
+	c.Request = c.Request.WithContext(bindingCtx)
 	promptCacheKey := h.gatewayService.ExtractSessionID(c, body)
 
 	maxAccountSwitches := h.maxAccountSwitches

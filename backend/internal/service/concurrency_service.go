@@ -316,6 +316,7 @@ type AcquireResult struct {
 type AccountWithConcurrency struct {
 	ID             int64
 	MaxConcurrency int
+	ChildAffinity  bool // Only for a bound child on a lightly loaded automatic account.
 }
 
 type UserWithConcurrency struct {

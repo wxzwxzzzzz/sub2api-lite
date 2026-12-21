@@ -2,12 +2,12 @@
   <div class="grid grid-cols-2 gap-3 tabular-nums xl:grid-cols-5" :class="{ 'embedded mt-4': embedded }" aria-live="polite">
     <div class="card col-span-2 p-4 xl:col-span-1">
       <p class="stat-label">{{ t('usage.totalRequests') }}<Icon name="document" size="sm" class="text-blue-500" /></p>
-      <p class="my-1 text-xl font-bold">{{ stats?.total_requests?.toLocaleString() || '0' }}</p>
+      <p class="my-1 text-xl font-bold">{{ stats?.total_requests?.toLocaleString('zh-CN') || '0' }}</p>
       <p class="stat-details">{{ t('usage.inSelectedRange') }}</p>
     </div>
     <div class="card p-4">
-      <p class="stat-label">{{ t('usage.totalTokens') }}<Icon name="bolt" size="sm" class="text-amber-500" /></p>
-      <p class="my-1 text-xl font-bold" :title="stats?.total_tokens?.toLocaleString()">{{ formatTokens(stats?.total_tokens) }}</p>
+      <p class="stat-label">{{ t('usage.tokenUsage') }}<Icon name="bolt" size="sm" class="text-amber-500" /></p>
+      <p class="my-1 text-xl font-bold" :title="stats?.total_tokens?.toLocaleString('zh-CN')">{{ formatTokens(stats?.total_tokens) }}</p>
       <p class="stat-details">
         <span>{{ t('usage.in') }} {{ formatTokens(stats?.total_input_tokens) }}</span>
         <span>{{ t('usage.out') }} {{ formatTokens(stats?.total_output_tokens) }}</span>
@@ -19,11 +19,11 @@
       <p class="my-1 text-xl font-bold">{{ percent(hitRate) }}</p>
       <p class="stat-details">
         <span>{{ t('usage.cacheReadTokensLabel') }} {{ formatTokens(stats?.total_cache_read_tokens) }}</span>
-        <span>{{ t('usage.cacheCreationTokensLabel') }} {{ formatTokens(stats?.total_cache_creation_tokens) }}</span>
+        <span :title="creation.title">{{ t('usage.cacheCreationTokensLabel') }} {{ creation.label }}</span>
       </p>
     </div>
     <div class="card p-4">
-      <p class="stat-label">{{ t('usage.totalCost') }}<Icon name="dollar" size="sm" class="text-green-500" /></p>
+      <p class="stat-label">{{ t('usage.actualSpending') }}<Icon name="dollar" size="sm" class="text-green-500" /></p>
       <p class="my-1 break-all text-xl font-bold text-green-600">{{ formatUsageCost(stats?.total_actual_cost) }}</p>
       <p class="stat-details">
         <span v-if="showAccountCost && totalAccountCost != null" class="text-orange-500">
@@ -44,7 +44,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { cacheCreationSummary } from '@/utils/cacheCreation'
+import { t } from '@/messages'
 import type { AdminUsageStatsResponse } from '@/api/admin/usage'
 import type { UsageStatsResponse } from '@/types'
 import Icon from '@/components/icons/Icon.vue'
@@ -60,7 +61,10 @@ const props = withDefaults(defineProps<{
   strikeStandardCost: false,
 })
 
-const { t } = useI18n()
+const creation = computed(() => cacheCreationSummary(
+  formatTokens(props.stats?.total_cache_creation_tokens), props.stats?.total_requests ?? 0, props.stats ?? {}
+))
+
 const hitRate = computed(() => cacheHitRate(
   props.stats?.total_input_tokens, props.stats?.total_cache_read_tokens, props.stats?.total_cache_creation_tokens
 ))

@@ -169,7 +169,7 @@
             </button>
             <img
               :src="previewImageUrl"
-              alt="preview"
+              alt="图片预览"
               class="max-h-[90vh] max-w-[90vw] rounded-lg object-contain shadow-2xl"
             />
           </div>
@@ -243,7 +243,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch, nextTick } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import Select from '@/components/common/Select.vue'
 import TextArea from '@/components/common/TextArea.vue'
@@ -253,7 +253,6 @@ import { buildApiUrl } from '@/api/client'
 import { adminAPI } from '@/api/admin'
 import type { Account, ClaudeModel } from '@/types'
 
-const { t } = useI18n()
 const { copyToClipboard } = useClipboard()
 
 interface OutputLine {
@@ -442,7 +441,7 @@ const startTest = async () => {
 
     const reader = response.body?.getReader()
     if (!reader) {
-      throw new Error('No response body')
+      throw new Error('响应内容为空')
     }
 
     const decoder = new TextDecoder()
@@ -476,7 +475,7 @@ const startTest = async () => {
       return
     }
     status.value = 'error'
-    const msg = error instanceof Error ? error.message : 'Unknown error'
+    const msg = error instanceof Error ? error.message : '未知错误'
     errorMessage.value = msg
     addLine(`Error: ${msg}`, 'text-red-400')
   }
@@ -546,7 +545,7 @@ const handleEvent = (event: {
 
     case 'error':
       status.value = 'error'
-      errorMessage.value = event.error || 'Unknown error'
+      errorMessage.value = event.error || '未知错误'
       if (streamingContent.value) {
         addLine(streamingContent.value, 'text-green-300')
         streamingContent.value = ''

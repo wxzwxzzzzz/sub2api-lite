@@ -3,9 +3,7 @@ import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import BaseDialog from '../BaseDialog.vue'
 
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({ t: (key: string) => key })
-}))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 describe('BaseDialog', () => {
   afterEach(() => {

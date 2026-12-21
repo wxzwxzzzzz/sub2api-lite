@@ -69,14 +69,13 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { adminAPI } from '@/api/admin'
 import type { Account, OpenCodeGoUsageState } from '@/types'
 import UsageProgressBar from './UsageProgressBar.vue'
 
 const props = defineProps<{ account: Account }>()
 const emit = defineEmits<{ updated: [state: OpenCodeGoUsageState] }>()
-const { t } = useI18n()
 const state = ref(props.account.opencode_go_usage)
 const refreshing = ref(false)
 const snapshot = computed(() => state.value?.snapshot)

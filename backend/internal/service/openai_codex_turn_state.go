@@ -33,6 +33,11 @@ func openAICodexTurnStateSeed(c *gin.Context) string {
 	if c == nil || c.Request == nil {
 		return ""
 	}
+	// Different children may have received their turn state on different
+	// accounts even though they share the same downstream session header.
+	if p, _ := c.Request.Context().Value(pendingOpenAIKey{}).(*pendingBinding); p != nil && p.subagent != nil {
+		return "child:" + p.hash
+	}
 	sessionID := extractClientSessionID(c.Request.Header)
 	if sessionID == "" {
 		return ""

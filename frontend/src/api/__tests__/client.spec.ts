@@ -2,11 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import axios from 'axios'
 import type { AxiosInstance } from 'axios'
 
-// 需要在导入 client 之前设置 mock
-vi.mock('@/i18n', () => ({
-  getLocale: () => 'zh-CN',
-}))
-
 describe('API Client', () => {
   let apiClient: AxiosInstance
 
@@ -58,6 +53,7 @@ describe('API Client', () => {
       const config = adapter.mock.calls[0][0]
       expect(config.headers.get('Authorization')).toBeUndefined()
       expect(config.headers.get('X-Lite-Console')).toBe('1')
+      expect(config.headers.get('Accept-Language')).toBe('zh-CN')
     })
 
     it('无 token 时不附加 Authorization 头', async () => {
@@ -309,7 +305,7 @@ describe('API Client', () => {
         expect.objectContaining({
           status: 0,
           code: code || 'ERR_NETWORK',
-          message: 'Network error. Please check your connection.',
+          message: '网络异常，请检查网络连接。',
         })
       )
     })

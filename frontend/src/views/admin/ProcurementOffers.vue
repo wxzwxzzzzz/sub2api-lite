@@ -153,7 +153,7 @@
 
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useStorage } from '@vueuse/core'
 import { workspaceAPI, type MerchantNameHistory, type ProcurementOffer, type ProcurementProduct } from '@/api/workspace'
 import Icon from '@/components/icons/Icon.vue'
@@ -172,7 +172,6 @@ const props = defineProps<{
   product: ProcurementProduct
   sourceUrl: string
 }>()
-const { t } = useI18n()
 const search = ref('')
 const { favorites, blocked } = useMerchantFlags(props.product)
 const offers = shallowRef<ProcurementOffer[]>([])

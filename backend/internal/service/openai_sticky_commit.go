@@ -12,15 +12,21 @@ type pendingOpenAIKey struct{}
 type pendingBinding struct {
 	hash     string
 	previous atomic.Int64
+	subagent *codexSubagentRoute
+	large    bool
 }
 
 // WithDeferredOpenAIBinding keeps the scheduler read-only until a turn succeeds.
 // The same observation spans retries. Response-ID ownership is independent.
 func WithDeferredOpenAIBinding(ctx context.Context, hash string) context.Context {
+	return withDeferredOpenAIBinding(ctx, hash, nil)
+}
+
+func withDeferredOpenAIBinding(ctx context.Context, hash string, subagent *codexSubagentRoute) context.Context {
 	if hash == "" {
 		return ctx
 	}
-	p := &pendingBinding{hash: hash}
+	p := &pendingBinding{hash: hash, subagent: subagent}
 	p.previous.Store(-1)
 	return context.WithValue(ctx, pendingOpenAIKey{}, p)
 }
@@ -42,12 +48,19 @@ func (s *OpenAIGatewayService) CommitOpenAIForward(ctx context.Context, groupID 
 	p := pendingOpenAIBinding(ctx, hash)
 	if p == nil || s == nil || s.cache == nil || forwardErr != nil || ctx.Err() != nil ||
 		result == nil || result.ClientDisconnect || !result.SucceededForScheduling() ||
-		selection == nil || selection.Account == nil || selection.stickySpillover ||
-		preserveOpenAIGuardianParentBinding(ctx, hash) {
+		selection == nil || selection.Account == nil || preserveOpenAIGuardianParentBinding(ctx, hash) {
 		return nil
 	}
 	accountID := selection.Account.ID
 	if accountID <= 0 {
+		return nil
+	}
+	if selection.liteAutomatic {
+		// Capture the original owner before binding. Classify any switch only
+		// after the binding attempt, so a status lookup cannot delay it.
+		defer s.recordLiteRoute(ctx, p.previous.Load(), p.subagent != nil, selection, result.Usage)
+	}
+	if selection.stickySpillover {
 		return nil
 	}
 	var replace []int64
@@ -74,6 +87,12 @@ func (s *OpenAIGatewayService) CommitOpenAIForward(ctx context.Context, groupID 
 		return err
 	}
 	p.previous.Store(accountID)
+	if p.subagent != nil {
+		if index, ok := s.cache.(codexSubagentIndex); ok {
+			return index.RememberCodexSubagent(ctx, group, p.subagent.family, s.openAISessionCacheKey(hash), ttl)
+		}
+		return nil
+	}
 	if legacy := s.openAILegacySessionCacheKey(ctx, hash); legacy != "" && s.openAISessionHashDualWriteOldEnabled() {
 		applied, err := bind(legacy, s.openAIStickyLegacyTTL(ttl))
 		if err != nil {

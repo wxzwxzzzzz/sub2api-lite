@@ -5,7 +5,7 @@ import type { AccountListItem, AccountUsageInfo } from '@/types'
 
 vi.mock('@/api/admin/accounts', () => ({ update: vi.fn(), refreshOpenAIQuota: vi.fn(), resetOpenAIQuota: vi.fn() }))
 vi.mock('@/utils/format', () => ({ formatDateTime: (value: string) => value, formatCompactNumber: String }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ locale: { value: 'zh' }, t: (key: string) => key }) }))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 function mountCard() {
   return mount(AccountCard, {
@@ -42,6 +42,35 @@ describe('personal account card', () => {
     expect(card.text()).not.toContain('admin.accounts.schedule.paused')
     await card.setProps({ accessPending: true })
     expect(card.find('[data-testid="account-schedule"]').exists()).toBe(false)
+  })
+
+  it('shows the local subscription date on both layouts and warns at seven and three days', async () => {
+    const card = mountCard()
+    const expiry = new Date(2027, 0, 13, 0, 30)
+    const at = expiry.toISOString()
+    const day = 86_400_000
+    const overview = { category: 'available' as const, schedulable: true, testable: true, refreshable: true,
+      five_full: false, seven_full: false, subscription_expires_at: at }
+    const selector = '[data-testid="subscription-expiry"]'
+    await card.setProps({ account: { ...card.props('account'), schedulable: true,
+      credentials: { plan_type: 'plus', expires_at: '2026-12-20T00:00:00Z' } } })
+    expect(card.find(selector).exists()).toBe(false)
+    for (const compact of [true, false]) {
+      await card.setProps({ overview, compact, now: expiry.getTime() - 8 * day })
+      expect(card.get(selector).text()).toBe('01-13 到期')
+      expect(card.get(selector).attributes('datetime')).toBe(at)
+      expect(card.get(selector).attributes('title')).toContain(at)
+      expect(card.get(selector).classes()).toContain('text-gray-500')
+      await card.setProps({ now: expiry.getTime() - 7 * day })
+      expect(card.get(selector).classes()).toContain('text-orange-600')
+      await card.setProps({ now: expiry.getTime() - 3 * day })
+      expect(card.get(selector).classes()).toContain('text-rose-600')
+      await card.setProps({ now: expiry.getTime() })
+      expect(card.get(selector).text()).toBe('01-13 已到期')
+      expect(card.get('[role=switch]').attributes('aria-checked')).toBe('true')
+    }
+    await card.setProps({ overview: { ...overview, subscription_expires_at: 'invalid' } })
+    expect(card.find(selector).exists()).toBe(false)
   })
 
   it('holds account actions until the first access check completes', async () => {

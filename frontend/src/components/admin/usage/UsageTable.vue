@@ -252,7 +252,7 @@
         </template>
 
         <template #cell-latency="{ row }">
-          <UsageLatencyCell :row="row" />
+          <UsageLatencyCell :row="row" :exclude-first-token-time="excludeFirstTokenTime" />
         </template>
 
         <template #cell-created_at="{ value }">
@@ -351,7 +351,7 @@
           </div>
           <div class="flex items-center justify-between gap-4">
             <span class="text-gray-400">{{ t('admin.usage.cacheCreationTokens') }}</span>
-            <span class="font-medium text-amber-300">{{ (tokenTooltipData.cache_creation_tokens ?? 0).toLocaleString() }}</span>
+            <span class="font-medium text-amber-300">{{ cacheCreationValue(tokenTooltipData).toLocaleString('zh-CN') }}</span>
           </div>
           <div v-for="bucket in cacheWrites" :key="bucket.ttl" class="flex items-center justify-between gap-4 pl-3">
             <span class="text-gray-400">{{ bucket.ttl }}</span>
@@ -507,7 +507,8 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, watch } from 'vue'
 import { useTimeoutFn, useWindowSize } from '@vueuse/core'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
+import { cacheCreationValue } from '@/utils/cacheCreation'
 import { useAppStore } from '@/stores/app'
 import { formatDateTime, formatReasoningEffort, reasoningEffortValuesEqual } from '@/utils/format'
 import { formatUsageCacheRate } from '@/utils/usageCacheRate'
@@ -559,6 +560,7 @@ interface Props {
   data: AdminUsageLog[]
   loading?: boolean
   columns: Column[]
+  excludeFirstTokenTime?: boolean
   serverSideSort?: boolean
   defaultSortKey?: string
   defaultSortOrder?: 'asc' | 'desc'
@@ -582,7 +584,6 @@ const emit = defineEmits<{
   sort: [key: string, order: 'asc' | 'desc']
   ipGeoBatchFailed: []
 }>()
-const { t } = useI18n()
 const appStore = useAppStore()
 const copiedRequestId = ref<string | null>(null)
 const showAccountBilling = props.showAccountBilling

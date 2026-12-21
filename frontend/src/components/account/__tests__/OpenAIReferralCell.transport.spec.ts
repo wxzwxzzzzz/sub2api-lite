@@ -5,8 +5,7 @@ import apiClient from '@/api/client'
 import OpenAIReferralCell from '../OpenAIReferralCell.vue'
 import type { Account } from '@/types'
 
-vi.mock('@/i18n', () => ({ getLocale: () => 'en' }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 // Exercise the actual accounts API and shared Axios interceptor together.
 const originalAdapter = apiClient.defaults.adapter
@@ -42,7 +41,7 @@ describe('invitation transport failures', () => {
       await wrapper.get('form').trigger('submit')
       await flushPromises()
       expect(wrapper.get('[role="alert"]').text()).toBe('admin.accounts.openaiReferral.sendUnknown')
-      expect(wrapper.text()).not.toContain('Network error.')
+      expect(wrapper.text()).not.toContain('网络异常')
       expect(wrapper.text()).not.toContain('admin.accounts.openaiReferral.sent')
       expect(wrapper.get('[data-testid="referral-send"]').attributes('disabled')).toBeDefined()
       await wrapper.get('form').trigger('submit')
@@ -58,7 +57,7 @@ describe('invitation transport failures', () => {
     wrapper = mountCell()
     await wrapper.get('[data-testid="referral-open"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[role="alert"]').text()).toBe('Network error. Please check your connection.')
+    expect(wrapper.get('[role="alert"]').text()).toBe('网络异常，请检查网络连接。')
     expect(wrapper.text()).not.toContain('admin.accounts.openaiReferral.sendUnknown')
     expect(wrapper.get('[data-testid="referral-send"]').attributes('disabled')).toBeDefined()
   })

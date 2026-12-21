@@ -20,7 +20,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -46,8 +46,6 @@ ChartJS.register(
   Legend,
   Filler
 )
-
-const { t } = useI18n()
 
 const props = defineProps<{
   trendData: TrendDataPoint[]
@@ -212,7 +210,7 @@ const formatTokens = (value: number): string => {
   } else if (value >= 1_000) {
     return `${(value / 1_000).toFixed(2)}K`
   }
-  return value.toLocaleString()
+  return value.toLocaleString('zh-CN')
 }
 
 const formatCost = (value: number): string => {

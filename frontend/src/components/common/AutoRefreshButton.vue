@@ -53,7 +53,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 
 defineProps<{
   enabled: boolean
@@ -67,7 +67,6 @@ defineEmits<{
   (e: 'update:interval', value: number): void
 }>()
 
-const { t } = useI18n()
 const showDropdown = ref(false)
 const dropdownRef = ref<HTMLElement | null>(null)
 

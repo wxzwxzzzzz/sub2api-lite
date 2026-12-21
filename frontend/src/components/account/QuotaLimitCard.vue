@@ -1,10 +1,8 @@
 <script setup lang="ts">
 import { ref, watch, computed } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import QuotaDimensionRow from './QuotaDimensionRow.vue'
 import type { QuotaThresholdType, QuotaResetMode } from '@/constants/account'
-
-const { t } = useI18n()
 
 const props = withDefaults(defineProps<{
   totalLimit: number | null

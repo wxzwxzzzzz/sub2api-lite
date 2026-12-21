@@ -9,6 +9,7 @@ type PlatformConcurrencyInfo struct {
 	MaxCapacity    int64   `json:"max_capacity"`
 	LoadPercentage float64 `json:"load_percentage"`
 	WaitingInQueue int64   `json:"waiting_in_queue"`
+	AutomaticCount int64   `json:"automatic_count"`
 }
 
 // GroupConcurrencyInfo aggregates concurrency usage by group.
@@ -22,6 +23,7 @@ type GroupConcurrencyInfo struct {
 	MaxCapacity    int64   `json:"max_capacity"`
 	LoadPercentage float64 `json:"load_percentage"`
 	WaitingInQueue int64   `json:"waiting_in_queue"`
+	AutomaticCount int64   `json:"automatic_count"`
 }
 
 // AccountConcurrencyInfo represents real-time concurrency usage for a single account.
@@ -35,6 +37,7 @@ type AccountConcurrencyInfo struct {
 	MaxCapacity    int64   `json:"max_capacity"`
 	LoadPercentage float64 `json:"load_percentage"`
 	WaitingInQueue int64   `json:"waiting_in_queue"`
+	Automatic      bool    `json:"automatic"`
 }
 
 // UserConcurrencyInfo represents real-time concurrency usage for a single user.
@@ -76,7 +79,8 @@ type AccountAvailability struct {
 	GroupID     int64  `json:"group_id"`
 	GroupName   string `json:"group_name"`
 
-	Status string `json:"status"`
+	Status   string `json:"status"`
+	Category string `json:"category,omitempty"`
 
 	IsAvailable   bool `json:"is_available"`
 	IsRateLimited bool `json:"is_rate_limited"`

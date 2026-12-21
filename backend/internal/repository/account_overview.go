@@ -26,7 +26,8 @@ func (r *accountRepository) accountOverviewQuery(ctx context.Context, platform, 
 	}
 	var sortOverview bool
 	switch params.SortBy {
-	case "remaining_5h", "remaining_7d", "reset_5h", "reset_7d", "quota_updated", "audio_checked_at", "disabled_at", "access_confirmed_at", "restriction_reset":
+	case "remaining_5h", "remaining_7d", "reset_5h", "reset_7d", "quota_updated", "subscription_expires_at",
+		"audio_checked_at", "disabled_at", "access_confirmed_at", "restriction_reset":
 		sortOverview = true
 	}
 	if category == "" && !sortOverview {
@@ -118,6 +119,38 @@ func (r *accountRepository) overviewRows(ctx context.Context, q *dbent.AccountQu
 	if len(data) == 0 {
 		return data, nil
 	}
+	// Search can match a Spark account without its subscription owner.
+	// Load missing parents in one batch without adding them to the result.
+	var missing []int64
+	for _, row := range rows {
+		if row.ParentAccountID != nil {
+			if _, ok := data[*row.ParentAccountID]; !ok {
+				missing = append(missing, *row.ParentAccountID)
+			}
+		}
+	}
+	var parentExpiry map[int64]*time.Time
+	if len(missing) > 0 {
+		parents, err := r.client.Account.Query().Where(dbaccount.IDIn(missing...)).
+			Select(dbaccount.FieldID, dbaccount.FieldPlatform, dbaccount.FieldType, dbaccount.FieldCredentials).All(ctx)
+		if err != nil {
+			return nil, err
+		}
+		parentExpiry = make(map[int64]*time.Time, len(parents))
+		for _, parent := range parents {
+			parentExpiry[parent.ID] = accountEntityToService(parent).SubscriptionExpiry()
+		}
+	}
+	for _, row := range rows {
+		if pid := row.ParentAccountID; pid != nil {
+			child := data[row.ID]
+			child.SubscriptionExpiresAt = data[*pid].SubscriptionExpiresAt
+			if child.SubscriptionExpiresAt == nil {
+				child.SubscriptionExpiresAt = parentExpiry[*pid]
+			}
+			data[row.ID] = child
+		}
+	}
 	issues, err := r.sql.QueryContext(ctx, `SELECT account_id,category,snapshot
  FROM lite_current_access WHERE account_id IS NOT NULL`)
 	if err != nil {
@@ -132,7 +165,7 @@ func (r *accountRepository) overviewRows(ctx context.Context, q *dbent.AccountQu
 			return nil, err
 		}
 		if _, ok := data[id]; ok {
-			entry := service.AccountOverview{Category: category, Schedulable: data[id].Schedulable}
+			entry := service.AccountOverview{Category: category, Schedulable: data[id].Schedulable, SubscriptionExpiresAt: data[id].SubscriptionExpiresAt}
 			if category == "verification" {
 				entry.Verification = json.RawMessage(snapshot)
 			} else {
@@ -160,9 +193,19 @@ func (r *accountRepository) addAudioInfo(ctx context.Context, data map[int64]ser
 	if len(data) == 0 {
 		return data, nil
 	}
-	rows, err := r.sql.QueryContext(ctx, `SELECT id,audio_check,disabled_at,COALESCE(disable_reason,''),
-    coalesce((SELECT nullif(after_value,'ok') FROM lite_account_events WHERE account_id=a.id AND kind='quota_query' ORDER BY id DESC LIMIT 1),'')
-    FROM accounts a WHERE deleted_at IS NULL`)
+	// A 401 belongs to the authorization that was checked. Keep the original
+	// observations in history, and only look up renewals for affected cards.
+	rows, err := r.sql.QueryContext(ctx, `SELECT a.id,a.audio_check,a.disabled_at,COALESCE(a.disable_reason,''),
+    coalesce(nullif(q.after_value,'ok'),''),q.observed_at,
+    CASE WHEN a.audio_check->>'http_status'='401' OR q.after_value='401' THEN (
+      SELECT observed_at FROM lite_account_events WHERE account_id=a.id
+        AND ((kind='auth' AND after_value='renewed') OR (kind='reauth' AND after_value='done'))
+      ORDER BY observed_at DESC,id DESC LIMIT 1
+    ) END
+    FROM accounts a LEFT JOIN LATERAL (
+      SELECT after_value,observed_at FROM lite_account_events
+      WHERE account_id=a.id AND kind='quota_query' ORDER BY id DESC LIMIT 1
+    ) q ON true WHERE a.deleted_at IS NULL`)
 	if err != nil {
 		return nil, err
 	}
@@ -170,9 +213,9 @@ func (r *accountRepository) addAudioInfo(ctx context.Context, data map[int64]ser
 	for rows.Next() {
 		var id int64
 		var raw []byte
-		var at *time.Time
+		var at, quotaAt, renewedAt *time.Time
 		var reason, quotaError string
-		if err = rows.Scan(&id, &raw, &at, &reason, &quotaError); err != nil {
+		if err = rows.Scan(&id, &raw, &at, &reason, &quotaError, &quotaAt, &renewedAt); err != nil {
 			return nil, err
 		}
 		entry, ok := data[id]
@@ -182,6 +225,14 @@ func (r *accountRepository) addAudioInfo(ctx context.Context, data map[int64]ser
 		if len(raw) > 0 {
 			if err = json.Unmarshal(raw, &entry.Audio); err != nil {
 				return nil, err
+			}
+		}
+		if renewedAt != nil {
+			if check := entry.Audio; check != nil && check.HTTPStatus == 401 && check.Verdict == service.AudioUnknown && check.CheckedAt.Before(*renewedAt) {
+				entry.Audio = nil
+			}
+			if quotaError == "401" && quotaAt != nil && quotaAt.Before(*renewedAt) {
+				quotaError = ""
 			}
 		}
 		entry.QuotaError = quotaError

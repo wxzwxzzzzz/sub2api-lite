@@ -41,7 +41,7 @@
 </template>
 
 <script setup lang="ts">
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import Icon from '@/components/icons/Icon.vue'
@@ -49,7 +49,6 @@ import type { TrendDataPoint } from '@/types'
 import ModelTokenTrend from './ModelTokenTrend.vue'
 import type { TrendRange } from './modelTokenTrend'
 
-const { t } = useI18n()
 const range = defineModel<TrendRange>({ required: true })
 const selectedModel = defineModel<string | null>('selectedModel', { default: null })
 withDefaults(defineProps<{

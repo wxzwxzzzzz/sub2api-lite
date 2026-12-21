@@ -3,13 +3,7 @@ import { mount } from '@vue/test-utils'
 import OpenCodeGoProtocolRulesEditor from '../OpenCodeGoProtocolRulesEditor.vue'
 import type { OpenCodeGoProtocolRule } from '../credentialsBuilder'
 
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return {
-    ...actual,
-    useI18n: () => ({ t: (key: string) => key })
-  }
-})
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 function mountEditor(rows: OpenCodeGoProtocolRule[], platform = 'command_code', plan = 'payg') {
   return mount(OpenCodeGoProtocolRulesEditor, {

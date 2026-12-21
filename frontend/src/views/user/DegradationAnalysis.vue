@@ -83,7 +83,7 @@
           </p>
         </details>
         <div v-if="data.truncated" class="flex flex-wrap items-center gap-3 text-xs text-amber-600">
-            <span>当前汇总已加载的 {{ rows.length.toLocaleString() }} 条明确检测。无法确认次数按查询全时段统计。</span>
+            <span>当前汇总已加载的 {{ rows.length.toLocaleString('zh-CN') }} 条明确检测。无法确认次数按查询全时段统计。</span>
             <button class="btn btn-secondary btn-sm" :disabled="loadingMore || dirty" @click="more">
               {{ loadingMore ? '读取中…' : dirty ? '条件已变，请重新查询' : '加载更早的检测并合并统计' }}
             </button>

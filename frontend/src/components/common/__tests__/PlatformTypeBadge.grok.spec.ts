@@ -4,13 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import GrokFreeIcon from '../GrokFreeIcon.vue'
 import PlatformTypeBadge from '../PlatformTypeBadge.vue'
 
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return {
-    ...actual,
-    useI18n: () => ({ t: (key: string) => key }),
-  }
-})
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 describe('PlatformTypeBadge Grok plans', () => {
   it('renders FREE and BASIC as Grok Free with a lightweight plan icon', async () => {

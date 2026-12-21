@@ -33,10 +33,8 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import BaseDialog from './BaseDialog.vue'
-
-const { t } = useI18n()
 
 interface Props {
   show: boolean

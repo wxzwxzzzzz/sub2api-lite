@@ -66,6 +66,14 @@ func (s *OpsService) GetAccountAvailabilityStats(ctx context.Context, platformFi
 		}
 
 		isAvailable := acc.Status == StatusActive && acc.Schedulable && !acc.SchedulePausedAt(now) && !isRateLimited && !isOverloaded && !isTempUnsched
+		category := ""
+		if acc.Platform == PlatformOpenAI {
+			// Share the card's quota, reset and expiry rules. This is pool-level
+			// availability; request-specific model and transport checks run later.
+			overview, _ := accountAvailabilityAt(&acc, now)
+			category = overview.Category
+			isAvailable = category == "available"
+		}
 
 		if acc.Platform != "" {
 			if _, ok := platform[acc.Platform]; !ok {
@@ -124,6 +132,7 @@ func (s *OpsService) GetAccountAvailabilityStats(ctx context.Context, platformFi
 			GroupID:     displayGroupID,
 			GroupName:   displayGroupName,
 			Status:      acc.Status,
+			Category:    category,
 
 			IsAvailable:   isAvailable,
 			IsRateLimited: isRateLimited,

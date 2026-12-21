@@ -139,10 +139,10 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { adminAPI } from '@/api/admin'
 import { useAppStore } from '@/stores/app'
-import { extractApiErrorMessage, extractI18nErrorMessage } from '@/utils/apiError'
+import { extractApiErrorMessage, extractApiErrorByReason } from '@/utils/apiError'
 import type { Account, OllamaCloudUsageState, OllamaCloudUsageWindow } from '@/types'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Toggle from '@/components/common/Toggle.vue'
@@ -150,7 +150,6 @@ import Icon from '@/components/icons/Icon.vue'
 
 const props = defineProps<{ account: Account }>()
 const emit = defineEmits<{ updated: [state: OllamaCloudUsageState] }>()
-const { t } = useI18n()
 const appStore = useAppStore()
 const state = ref<OllamaCloudUsageState | null>(props.account.ollama_cloud_usage ?? null)
 const session = ref('')
@@ -178,7 +177,7 @@ const formatPercent = (value?: number) => typeof value === 'number' && Number.is
 const formatDate = (value?: string) => {
   if (!value) return '-'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
 }
 const windowSummary = (window?: OllamaCloudUsageWindow) => {
   if (!window) return '-'
@@ -249,9 +248,8 @@ const refreshUsage = async () => {
     applyState(await adminAPI.accounts.refreshOllamaCloudUsage(props.account.id))
     appStore.showSuccess(t('admin.accounts.ollamaCloud.refreshSuccess'))
   } catch (error) {
-    appStore.showError(extractI18nErrorMessage(
+    appStore.showError(extractApiErrorByReason(
       error,
-      t,
       'admin.accounts.ollamaCloud.errors',
       t('admin.accounts.ollamaCloud.refreshFailed')
     ))

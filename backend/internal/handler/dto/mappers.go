@@ -711,6 +711,7 @@ func usageLogFromServiceUser(l *service.UsageLog) UsageLog {
 		InputTokens:               l.InputTokens,
 		OutputTokens:              l.OutputTokens,
 		CacheCreationTokens:       l.CacheCreationTokens,
+		CacheCreationReported:     l.CacheCreationReported,
 		CacheReadTokens:           l.CacheReadTokens,
 		CacheCreation5mTokens:     l.CacheCreation5mTokens,
 		CacheCreation1hTokens:     l.CacheCreation1hTokens,

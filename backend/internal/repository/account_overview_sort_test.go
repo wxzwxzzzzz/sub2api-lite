@@ -51,3 +51,29 @@ func TestLiteAccessAndRestrictionOrder(t *testing.T) {
 	orderOverviewIDs(ids, items, "restriction_reset", false)
 	require.Equal(t, []int64{5, 4, 1, 2, 3}, ids)
 }
+
+func TestLiteSubscriptionExpiryOrder(t *testing.T) {
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	row := func(plan string, subscription any) service.AccountOverview {
+		a := &service.Account{
+			Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth, Status: service.StatusActive,
+			Schedulable: true, Credentials: map[string]any{
+				"plan_type": plan, "subscription_expires_at": subscription, "expires_at": now.Unix(),
+			},
+		}
+		return service.AccountOverviewAt(a, now)
+	}
+	items := map[int64]service.AccountOverview{
+		1: row("plus", nil), 2: row("plus", "2026-12-21T06:00:00+08:00"),
+		3: row("plus", "2026-12-20T23:00:00Z"), 4: row("plus", "bad"),
+		5: row("free", now.Unix()), 6: row("plus", now.Add(-time.Hour).Unix()),
+		7: row("plus", "2026-12-20T22:00:00Z"), 8: row("plus", 0),
+	}
+	require.True(t, items[6].Schedulable)
+	require.Equal(t, items[1].Category, items[6].Category)
+	ids := []int64{7, 2, 3, 1, 5, 4, 8, 6}
+	orderOverviewIDs(ids, items, "subscription_expires_at", false)
+	require.Equal(t, []int64{6, 2, 7, 3, 1, 4, 5, 8}, ids)
+	orderOverviewIDs(ids, items, "subscription_expires_at", true)
+	require.Equal(t, []int64{3, 2, 7, 6, 1, 4, 5, 8}, ids)
+}

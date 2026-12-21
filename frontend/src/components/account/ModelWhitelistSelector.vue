@@ -148,7 +148,7 @@
 <script setup lang="ts">
 import { nameMatcher } from '@/utils/nameSearch'
 import { ref, computed, watch, onUnmounted } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 import { accountsAPI } from '@/api/admin/accounts'
 import type { SyncUpstreamPreviewParams } from '@/api/admin/accounts'
@@ -158,8 +158,6 @@ import Icon from '@/components/icons/Icon.vue'
 import { allModels, getModelsByPlatform } from '@/composables/useModelWhitelist'
 import { supportsUpstreamModelSync } from '@/constants/platformCatalog'
 import { extractApiErrorMessage } from '@/utils/apiError'
-
-const { t } = useI18n()
 
 const props = withDefaults(defineProps<{
   modelValue: string[]

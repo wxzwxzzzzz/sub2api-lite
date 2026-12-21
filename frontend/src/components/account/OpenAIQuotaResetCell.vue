@@ -171,7 +171,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import type { Account } from '@/types'
 import {
   refreshOpenAIQuota,
@@ -190,8 +190,6 @@ const emit = defineEmits<{
   'quota-checked': []
   reset: []
 }>()
-
-const { t } = useI18n()
 
 // Visible only for OpenAI OAuth accounts.
 const visible = computed(() => props.account.platform === 'openai' && props.account.type === 'oauth')
@@ -230,7 +228,7 @@ const creditsButtonTitle = computed(() => {
   const refresh = t('admin.accounts.openaiQuotaReset.pointsTooltip')
   if (!fetchedAt || !Number.isFinite(fetchedAt)) return refresh
   return `${refresh}\n${t('admin.accounts.openaiQuotaReset.pointsUpdatedAt', {
-    time: new Date(fetchedAt * 1000).toLocaleString()
+    time: new Date(fetchedAt * 1000).toLocaleString('zh-CN')
   })}`
 })
 
@@ -394,7 +392,7 @@ const formatResetCreditExpiry = (value: string, style: 'short' | 'full'): string
     options.year = 'numeric'
   }
 
-  return new Intl.DateTimeFormat(undefined, options).format(date)
+  return new Intl.DateTimeFormat('zh-CN', options).format(date)
 }
 
 const extractErrorMessage = (e: unknown): string => {
@@ -402,7 +400,7 @@ const extractErrorMessage = (e: unknown): string => {
   // errors into { status, code, message, reason, ... } and re-rejects them, so
   // the message lives at the top level rather than under .response.data. Fall
   // back to the raw axios shape for the cancellation/network branches that
-  // bypass the flattening, and finally to the generic i18n string.
+  // bypass the flattening, and finally to the generic error message.
   const err = e as {
     message?: string
     reason?: string

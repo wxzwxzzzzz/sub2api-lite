@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useClipboard } from '@/composables/useClipboard'
 import Icon from '@/components/icons/Icon.vue'
 import Toggle from '@/components/common/Toggle.vue'
@@ -13,31 +13,29 @@ const props = defineProps<{ node: LiteProxyNode; selected: boolean; busy: boolea
 const emit = defineEmits<{
   select: []; edit: []; remove: []; toggle: []; inspect: [report?: ProxyQualityCheckResult]; test: [quality: boolean]
 }>()
-const { locale, t } = useI18n()
 const { copyToClipboard } = useClipboard()
-const zh = computed(() => locale.value.startsWith('zh'))
 const report = computed(() => props.check?.report)
 const address = computed(() => proxyAddress(props.node))
 const inUse = computed(() => props.node.account_count > 0)
 const canTest = computed(() => props.node.status === 'active' && !props.busy)
-const lockHint = computed(() => inUse.value ? (zh.value ? '请先解除账号绑定，再停用或删除' : 'Unbind accounts before disabling or deleting') : undefined)
+const lockHint = computed(() => inUse.value ? ('请先解除账号绑定，再停用或删除') : undefined)
 </script>
 
 <template>
   <tr class="proxy-row" :class="{ 'is-selected': selected }">
     <td class="pick">
-      <input type="checkbox" :checked="selected" :disabled="busy" class="size-4 accent-primary-600" :aria-label="`${zh ? '选择' : 'Select'}: ${node.name}`" @change="emit('select')" />
+      <input type="checkbox" :checked="selected" :disabled="busy" class="size-4 accent-primary-600" :aria-label="`${'选择'}: ${node.name}`" @change="emit('select')" />
     </td>
     <td class="identity">
       <span class="block break-all font-semibold text-gray-900 dark:text-gray-100">{{ node.name }}</span>
       <span class="mt-1 flex items-center gap-1.5 text-xs text-gray-500 dark:text-dark-300">
         {{ node.protocol.toUpperCase() }}
-        <span v-if="node.has_auth" class="inline-flex items-center gap-1"><Icon name="lock" size="xs" />{{ zh ? '已设认证' : 'Auth set' }}</span>
+        <span v-if="node.has_auth" class="inline-flex items-center gap-1"><Icon name="lock" size="xs" />已设认证</span>
       </span>
     </td>
     <td class="address">
       <button class="inline-flex max-w-full items-center gap-1 break-all text-left hover:text-primary-600"
-        :title="zh ? '只复制地址，不含认证信息' : 'Copy endpoint without credentials'" :aria-label="`${t('admin.proxies.copyProxyUrl')}: ${address}`"
+        title="只复制地址，不含认证信息" :aria-label="`${t('admin.proxies.copyProxyUrl')}: ${address}`"
         @click="copyToClipboard(`${node.protocol}://${address}`)">
         {{ address }} <Icon name="copy" size="xs" class="shrink-0 text-gray-400" />
       </button>
@@ -63,7 +61,7 @@ const lockHint = computed(() => inUse.value ? (zh.value ? '请先解除账号绑
       </button>
       <span v-else-if="check?.state === 'running'" class="text-primary-600">{{ t('admin.proxies.testing') }}</span>
       <span v-else-if="check?.state === 'failed'" class="text-red-600 dark:text-red-400">{{ t('admin.proxies.failedToTest') }}</span>
-      <span v-else class="text-gray-500 dark:text-gray-400">{{ zh ? '未检测' : 'Not tested' }}</span>
+      <span v-else class="text-gray-500 dark:text-gray-400">未检测</span>
     </td>
     <td class="controls">
       <div class="flex flex-wrap items-center justify-end gap-1">

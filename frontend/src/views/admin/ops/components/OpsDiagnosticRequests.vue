@@ -68,7 +68,7 @@ watch(data, result => {
   <section class="card min-w-0 overflow-hidden" aria-label="请求明细" :aria-busy="loading">
     <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
       <div class="flex flex-wrap items-center gap-3">
-        <h2 class="text-sm font-semibold">请求明细 <span class="ml-1 font-normal tabular-nums text-gray-500">{{ data?.total.toLocaleString() ?? '—' }}</span></h2>
+        <h2 class="text-sm font-semibold">请求明细 <span class="ml-1 font-normal tabular-nums text-gray-500">{{ data?.total.toLocaleString('zh-CN') ?? '—' }}</span></h2>
         <div class="inline-flex rounded-lg bg-gray-100 p-0.5 dark:bg-dark-900">
           <button v-for="option in views" :key="option.title" type="button"
             class="rounded-md px-3 py-1.5 text-xs text-gray-600 aria-pressed:bg-white aria-pressed:font-semibold aria-pressed:text-primary-700 aria-pressed:shadow-sm dark:text-gray-400 dark:aria-pressed:bg-dark-700 dark:aria-pressed:text-primary-300"

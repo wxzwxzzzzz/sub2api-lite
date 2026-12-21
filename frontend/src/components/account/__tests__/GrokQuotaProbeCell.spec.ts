@@ -13,11 +13,9 @@ vi.mock('@/api/admin', () => ({
   }
 }))
 
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({
-    t: (key: string, params?: Record<string, unknown>) =>
-      params?.percent == null ? key : `${key}:${params.percent}`
-  })
+vi.mock('@/messages', () => ({
+  t: (key: string, params?: Record<string, unknown>) =>
+    params?.percent == null ? key : `${key}:${params.percent}`
 }))
 
 const account = {

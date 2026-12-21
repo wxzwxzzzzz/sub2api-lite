@@ -5,7 +5,7 @@ import { accountRows, automaticPause, elapsed, type Change, type History } from 
 
 const get = vi.hoisted(() => vi.fn())
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 vi.mock('@/api/client', () => ({ apiClient: { get } }))
 vi.mock('@/components/account/AccountReview.vue', () => ({
   default: { props: ['account', 'event'], template: '<span data-test="event">{{event}}</span>' }

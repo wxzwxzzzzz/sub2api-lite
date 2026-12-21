@@ -16,25 +16,19 @@ vi.mock('@/api/admin', () => ({
   }
 }))
 
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return {
-    ...actual,
-    useI18n: () => ({
-      t: (key: string) => {
-        const short: Record<string, string> = {
-          'admin.accounts.opencodeGo.rollingShort': '5h',
-          'admin.accounts.opencodeGo.weeklyShort': '7d',
-          'admin.accounts.opencodeGo.monthlyShort': '1m',
-          'admin.accounts.opencodeGo.unauthorized': 'unauthorized',
-          'admin.accounts.opencodeGo.failed': 'failed',
-          'admin.accounts.opencodeGo.ok': 'ok'
-        }
-        return short[key] ?? key
-      }
-    })
+vi.mock('@/messages', () => ({
+  t: (key: string) => {
+    const short: Record<string, string> = {
+      'admin.accounts.opencodeGo.rollingShort': '5h',
+      'admin.accounts.opencodeGo.weeklyShort': '7d',
+      'admin.accounts.opencodeGo.monthlyShort': '1m',
+      'admin.accounts.opencodeGo.unauthorized': 'unauthorized',
+      'admin.accounts.opencodeGo.failed': 'failed',
+      'admin.accounts.opencodeGo.ok': 'ok'
+    }
+    return short[key] ?? key
   }
-})
+}))
 
 const usageState = (overrides: Partial<OpenCodeGoUsageState> = {}): OpenCodeGoUsageState => ({
   account_id: 7,

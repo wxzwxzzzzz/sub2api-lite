@@ -559,16 +559,6 @@ export interface ReasoningEffortMapping {
   model?: string
 }
 
-/** 分组名称与描述在某个语言下的译文；字段为空表示沿用分组自身的 name/description。 */
-export interface GroupLocaleText {
-  name?: string
-  description?: string
-}
-
-/** 以语言代码（en、zh…）为键的分组文案译文。 */
-export type GroupI18n = Record<string, GroupLocaleText>
-
-// 用户侧接口返回的 name / description 已由后端按请求语言（Accept-Language）选好
 export interface Group {
   id: number
   name: string
@@ -633,8 +623,6 @@ export interface Group {
 }
 
 export interface AdminGroup extends Group {
-  // 管理端的 name / description 始终是原字段，各语言译文另放在 i18n 里
-  i18n?: GroupI18n
   force_openai_fast: boolean
   force_openai_ultrafast: boolean
   free_openai_fast: boolean
@@ -804,7 +792,6 @@ export interface UpdateApiKeyRequest {
 export interface CreateGroupRequest {
   name: string
   description?: string | null
-  i18n?: GroupI18n
   platform?: GroupPlatform
   rate_multiplier?: number
   is_exclusive?: boolean
@@ -871,7 +858,6 @@ export interface CreateGroupRequest {
 export interface UpdateGroupRequest {
   name?: string
   description?: string | null
-  i18n?: GroupI18n
   platform?: GroupPlatform
   rate_multiplier?: number
   is_exclusive?: boolean
@@ -1699,6 +1685,7 @@ export interface AdminDataImportResult {
   proxy_reused: number
   proxy_failed: number
   account_created: number
+  account_skipped: number
   account_failed: number
   errors?: AdminDataImportError[]
 }
@@ -1793,6 +1780,7 @@ export interface UsageLog {
 
   input_tokens: number
   output_tokens: number
+  cache_creation_reported?: boolean | null
   cache_creation_tokens: number
   cache_read_tokens: number
   cache_creation_5m_tokens: number
@@ -1998,7 +1986,12 @@ export interface DashboardStats {
   tpm: number // 近5分钟平均每分钟Token数
 }
 
-export interface UsageStatsResponse {
+export interface CacheCreationCoverage {
+  cache_creation_unreported_requests?: number
+  cache_creation_unknown_requests?: number
+}
+
+export interface UsageStatsResponse extends CacheCreationCoverage {
   period?: string
   total_requests: number
   total_input_tokens: number
@@ -2018,7 +2011,7 @@ export interface UsageStatsResponse {
 
 // ==================== Trend & Chart Types ====================
 
-export interface TrendDataPoint {
+export interface TrendDataPoint extends CacheCreationCoverage {
   date: string
   model?: string
   account_cost?: number

@@ -47,7 +47,7 @@ function inspectRank(row: OpsAccountPerformance, failures: boolean) {
 <template>
   <section class="card px-4 py-3">
     <div class="grid grid-cols-2 gap-3 tabular-nums lg:grid-cols-4">
-      <div class="metric"><span>账号切换</span><strong>{{ switches.toLocaleString() }} 次</strong></div>
+      <div class="metric"><span>账号切换</span><strong>{{ switches.toLocaleString('zh-CN') }} 次</strong></div>
       <button type="button" class="metric hover:text-primary-600" @click="emit('upstream', 429)">
         <span>429 限流 ›</span><strong :class="{ 'text-amber-600': overview.upstream_429_count }">{{ overview.upstream_429_count }}</strong>
       </button>

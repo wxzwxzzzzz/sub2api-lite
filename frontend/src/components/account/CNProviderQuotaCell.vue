@@ -61,7 +61,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { adminAPI } from '@/api/admin'
 import type { CNProviderQuotaProbeResult } from '@/api/admin/cnProviders'
 import type { Account } from '@/types'
@@ -71,8 +71,6 @@ import UsageProgressBar from './UsageProgressBar.vue'
 const props = defineProps<{
   account: Account
 }>()
-
-const { t } = useI18n()
 
 const visible = computed(() => cnQuotaCellVisible(props.account))
 

@@ -21,10 +21,7 @@ vi.mock('@/stores', () => ({
   useAdminSettingsStore: () => ({ opsRealtimeMonitoringEnabled: false }),
 }))
 vi.mock('@/composables/useClipboard', () => ({ useClipboard: () => ({ copyToClipboard: vi.fn() }) }))
-vi.mock('vue-i18n', async (importOriginal) => ({
-  ...await importOriginal<typeof import('vue-i18n')>(),
-  useI18n: () => ({ locale: ref('zh-CN'), t: (key: string) => key }),
-}))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 async function openDetails(sort: 'duration_desc' | 'ttft_desc') {
   const wrapper = mount(OpsRequestDetailsModal, {

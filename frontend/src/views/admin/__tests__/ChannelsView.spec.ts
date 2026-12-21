@@ -9,7 +9,7 @@ vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<mai
 vi.mock('@/api/url', () => ({ siteConsole: true }))
 vi.mock('@/api/workspace', () => ({ workspaceAPI: { access: async () => ({ gateway_url: 'http://lite:8080/v1' }) } }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: vi.fn(), showError: vi.fn() }) }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: { value: 'zh-CN' } }) }))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 const defaults: Channel = {
   id: 1, name: 'OpenAI', is_default: true, enabled: true, all_accounts: true, account_ids: [11, 23],

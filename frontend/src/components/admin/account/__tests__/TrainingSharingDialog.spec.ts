@@ -7,7 +7,7 @@ import type { Account } from '@/types'
 const mocks = vi.hoisted(() => ({ setPrivacy: vi.fn(), getById: vi.fn(), showSuccess: vi.fn() }))
 vi.mock('@/api/admin', () => ({ adminAPI: { accounts: mocks } }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => mocks }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 function account(extra: Record<string, unknown> = {}) {
   return { id: 7, platform: 'openai', type: 'oauth', name: 'Mock', extra } as Account

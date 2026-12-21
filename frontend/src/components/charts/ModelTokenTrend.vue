@@ -52,7 +52,8 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
+import { cacheCreationSummary } from '@/utils/cacheCreation'
 import { useMutationObserver } from '@vueuse/core'
 import { Bar } from 'vue-chartjs'
 import { BarElement, CategoryScale, Chart, LinearScale, Tooltip, type ChartOptions } from 'chart.js'
@@ -62,7 +63,6 @@ import { formatUsageCost as money, groupByModel, percent, sumUsage, trendLabels,
 Chart.register(BarElement, CategoryScale, LinearScale, Tooltip)
 
 const props = withDefaults(defineProps<ModelTrendProps>(), { showAccountCost: true, showSummary: true })
-const { t, locale } = useI18n()
 const metrics = ['tokens', 'actual'] as const
 const distribution = ref<typeof metrics[number]>('tokens')
 const selected = defineModel<string | null>('selectedModel', { default: null })
@@ -81,7 +81,7 @@ useMutationObserver(document.documentElement, () => {
 const notation = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 })
 const compact = (value: number) => notation.format(value)
 const tokenAmount = (value: number) => compact(value) + ' Token'
-const number = (value: number) => value.toLocaleString(locale.value)
+const number = (value: number) => value.toLocaleString('zh-CN')
 const modelName = (name: string) => name || t('usage.unknown')
 const costLabel = computed(() => t(props.showAccountCost ? 'admin.dashboard.accountCost' : 'usage.totalCost'))
 const displayedCost = (s: ReturnType<typeof sumUsage>) => money(props.showAccountCost ? s.account : s.actual)
@@ -151,7 +151,7 @@ const options = computed<ChartOptions<'bar'>>(() => {
             return [
               t('admin.dashboard.totalTokens') + ' ' + tokenAmount(data.tokens) + '  ·  ' + t('admin.dashboard.requests') + ' ' + number(data.requests),
               t('admin.dashboard.input') + ' ' + compact(data.input) + '  ·  ' + t('admin.dashboard.output') + ' ' + compact(data.output),
-              t('usage.cacheReadTokensLabel') + ' ' + compact(data.read) + '  ·  ' + t('usage.cacheCreationTokensLabel') + ' ' + compact(data.created),
+              t('usage.cacheReadTokensLabel') + ' ' + compact(data.read) + '  ·  ' + t('usage.cacheCreationTokensLabel') + ' ' + cacheCreationSummary(compact(data.created), data.requests, data).label,
               t('usage.cacheHitRate') + ' ' + percent(data.hitRate) + '  ·  ' + costLabel.value + ' ' + displayedCost(data)
             ]
           }

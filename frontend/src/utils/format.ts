@@ -3,7 +3,7 @@
  * 参考 CRS 项目的 format.js 实现
  */
 
-import { i18n, getLocale } from '@/i18n'
+import { t } from '@/messages'
 
 /**
  * 格式化相对时间
@@ -11,40 +11,37 @@ import { i18n, getLocale } from '@/i18n'
  * @returns 相对时间字符串，如 "5m ago", "2h ago", "3d ago"
  */
 export function formatRelativeTime(date: string | Date | null | undefined): string {
-  if (!date) return i18n.global.t('common.time.never')
+  if (!date) return t('common.time.never')
 
   const now = new Date()
   const past = new Date(date)
   const diffMs = now.getTime() - past.getTime()
 
   // 处理未来时间或无效日期
-  if (diffMs < 0 || isNaN(diffMs)) return i18n.global.t('common.time.never')
+  if (diffMs < 0 || isNaN(diffMs)) return t('common.time.never')
 
   const diffSecs = Math.floor(diffMs / 1000)
   const diffMins = Math.floor(diffSecs / 60)
   const diffHours = Math.floor(diffMins / 60)
   const diffDays = Math.floor(diffHours / 24)
 
-  if (diffDays > 0) return i18n.global.t('common.time.daysAgo', { n: diffDays })
-  if (diffHours > 0) return i18n.global.t('common.time.hoursAgo', { n: diffHours })
-  if (diffMins > 0) return i18n.global.t('common.time.minutesAgo', { n: diffMins })
-  return i18n.global.t('common.time.justNow')
+  if (diffDays > 0) return t('common.time.daysAgo', { n: diffDays })
+  if (diffHours > 0) return t('common.time.hoursAgo', { n: diffHours })
+  if (diffMins > 0) return t('common.time.minutesAgo', { n: diffMins })
+  return t('common.time.justNow')
 }
 
 /**
- * 格式化数字（支持 K/M/B 单位）
+ * 格式化数字（万、亿）
  * @param num 数字
- * @returns 格式化后的字符串，如 "1.2K", "3.5M"
+ * @returns 格式化后的字符串，如 "1.2万"
  */
 export function formatNumber(num: number | null | undefined): string {
   if (num === null || num === undefined) return '0'
 
-  const locale = getLocale()
   const absNum = Math.abs(num)
 
-  // Use Intl.NumberFormat for compact notation if supported and needed
-  // Note: Compact notation in 'zh' uses '万/亿', which is appropriate for Chinese
-  const formatter = new Intl.NumberFormat(locale, {
+  const formatter = new Intl.NumberFormat('zh-CN', {
     notation: absNum >= 10000 ? 'compact' : 'standard',
     maximumFractionDigits: 1
   })
@@ -61,12 +58,10 @@ export function formatNumber(num: number | null | undefined): string {
 export function formatCurrency(amount: number | null | undefined, currency: string = 'USD'): string {
   if (amount === null || amount === undefined) return '$0.00'
 
-  const locale = getLocale()
-
   // For very small amounts, show more decimals
   const fractionDigits = amount > 0 && amount < 0.01 ? 6 : 2
 
-  return new Intl.NumberFormat(locale, {
+  return new Intl.NumberFormat('zh-CN', {
     style: 'currency',
     currency: currency,
     minimumFractionDigits: fractionDigits,
@@ -96,7 +91,6 @@ export function formatBytes(bytes: number, decimals: number = 2): string {
  * 格式化日期
  * @param date 日期字符串或 Date 对象
  * @param options Intl.DateTimeFormatOptions
- * @param localeOverride 可选 locale 覆盖
  * @returns 格式化后的日期字符串
  */
 export function formatDate(
@@ -109,16 +103,14 @@ export function formatDate(
     minute: '2-digit',
     second: '2-digit',
     hour12: false
-  },
-  localeOverride?: string
+  }
 ): string {
   if (!date) return ''
 
   const d = new Date(date)
   if (isNaN(d.getTime())) return ''
 
-  const locale = localeOverride ?? getLocale()
-  return new Intl.DateTimeFormat(locale, options).format(d)
+  return new Intl.DateTimeFormat('zh-CN', options).format(d)
 }
 
 /**
@@ -138,23 +130,20 @@ export function formatDateOnly(date: string | Date | null | undefined): string {
  * 格式化日期时间（完整格式）
  * @param date 日期字符串或 Date 对象
  * @param options Intl.DateTimeFormatOptions
- * @param localeOverride 可选 locale 覆盖
  * @returns 格式化后的日期时间字符串
  */
 export function formatDateTime(
   date: string | Date | null | undefined,
-  options?: Intl.DateTimeFormatOptions,
-  localeOverride?: string
+  options?: Intl.DateTimeFormatOptions
 ): string {
-  return formatDate(date, options, localeOverride)
+  return formatDate(date, options)
 }
 
 /**
  * 格式化日期时间（精确到分钟）
  */
 export function formatDateTimeToMinute(
-  date: string | Date | null | undefined,
-  localeOverride?: string
+  date: string | Date | null | undefined
 ): string {
   return formatDate(
     date,
@@ -165,8 +154,7 @@ export function formatDateTimeToMinute(
       hour: '2-digit',
       minute: '2-digit',
       hour12: false
-    },
-    localeOverride
+    }
   )
 }
 
@@ -316,7 +304,7 @@ export function formatTime(date: string | Date | null | undefined): string {
  * @returns 格式化后的字符串，如 "12,345"
  */
 export function formatNumberLocaleString(num: number): string {
-  return num.toLocaleString()
+  return num.toLocaleString('zh-CN')
 }
 
 /**
@@ -384,14 +372,14 @@ export function formatCountdown(targetDate: string | Date | null | undefined): s
 
   if (diffDays > 0) {
     // 超过1天：显示 "Xd Yh"
-    return i18n.global.t('common.time.countdown.daysHours', { d: diffDays, h: remainingHours })
+    return t('common.time.countdown.daysHours', { d: diffDays, h: remainingHours })
   }
   if (diffHours > 0) {
     // 小于1天：显示 "Xh Ym"
-    return i18n.global.t('common.time.countdown.hoursMinutes', { h: diffHours, m: remainingMins })
+    return t('common.time.countdown.hoursMinutes', { h: diffHours, m: remainingMins })
   }
   // 小于1小时：显示 "Ym"
-  return i18n.global.t('common.time.countdown.minutes', { m: diffMins })
+  return t('common.time.countdown.minutes', { m: diffMins })
 }
 
 /**
@@ -402,7 +390,7 @@ export function formatCountdown(targetDate: string | Date | null | undefined): s
 export function formatCountdownWithSuffix(targetDate: string | Date | null | undefined): string | null {
   const countdown = formatCountdown(targetDate)
   if (!countdown) return null
-  return i18n.global.t('common.time.countdown.withSuffix', { time: countdown })
+  return t('common.time.countdown.withSuffix', { time: countdown })
 }
 
 /**
@@ -417,7 +405,7 @@ export function formatRelativeWithDateTime(date: string | Date | null | undefine
   const dateTime = formatDateTime(date)
 
   // 如果是 "从未" 或空字符串，只返回相对时间
-  if (!dateTime || relativeTime === i18n.global.t('common.time.never')) {
+  if (!dateTime || relativeTime === t('common.time.never')) {
     return relativeTime
   }
 

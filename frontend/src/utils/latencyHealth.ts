@@ -60,23 +60,25 @@ export function tpsSeverity(rate: number): LatencySeverity {
   return 'good'
 }
 
-// 与运维 Token 请求统计一致：使用完整耗时，输出可能包含推理 Token。
+// 仅影响使用记录的显示。未记录首字耗时时，沿用总耗时。
 export const usageOutputRate = (row: Pick<UsageLog,
   'output_tokens' | 'duration_ms' | 'image_count' | 'image_output_tokens' | 'billing_mode' | 'request_type'
->): number | null => {
+> & Partial<Pick<UsageLog, 'first_token_ms'>>, excludeFirstTokenTime = true): number | null => {
   const { output_tokens: outputTokens, duration_ms: durationMs } = row
+  const waitMs = excludeFirstTokenTime ? row.first_token_ms ?? 0 : 0
   if (row.image_count > 0 || row.image_output_tokens > 0
     || row.billing_mode === BILLING_MODE_IMAGE || row.billing_mode === BILLING_MODE_VIDEO
     || (row.request_type && !['sync', 'stream', 'ws_v2', 'cyber'].includes(row.request_type))
     || !Number.isFinite(outputTokens) || outputTokens < 2
-    || durationMs == null || !Number.isFinite(durationMs) || durationMs <= 0) {
+    || !Number.isFinite(waitMs) || waitMs < 0
+    || durationMs == null || !Number.isFinite(durationMs) || durationMs <= waitMs) {
     return null
   }
-  const rate = outputTokens / (durationMs / 1000)
+  const rate = outputTokens * 1000 / (durationMs - waitMs)
   return Number.isFinite(rate) ? rate : null
 }
 
 export function formatUsageOutputRate(rate: number | null): string {
   if (rate == null) return '-'
-  return `${rate.toFixed(rate >= 100 ? 0 : 1)} t/s`
+  return `${rate.toFixed(1)} tok/s`
 }

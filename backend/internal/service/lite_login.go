@@ -361,7 +361,7 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context, permit *
 	// connection cannot leave a created account without its purchase source.
 	saveCtx, stop := context.WithTimeout(context.WithoutCancel(parent), 8*time.Second)
 	defer stop()
-	aid, err := store.CompleteLogin(saveCtx, j, oauth.BuildAccountCredentials(token))
+	aid, err := s.openAIQuotaService.tokenProvider.completeLiteLogin(saveCtx, store, j, oauth.BuildAccountCredentials(token))
 	if err != nil {
 		if errors.Is(err, ErrLiteLoginChanged) {
 			record(liteLoginEvent{Step: "login_changed", Reason: "changed"})
@@ -375,6 +375,20 @@ func (s *AccountUsageService) runInventoryLogin(parent context.Context, permit *
 	RecordLiteActivity(s.accountRepo, LiteActivity{Trace: j.Trace, Scope: "authorization", Step: "login_complete", AccountID: aid, OrderID: j.OrderID, JobID: j.ID,
 		Outcome: "ok", Info: LiteActivityInfo{UnitID: j.UnitID, Attempt: j.Attempt, DurationMS: time.Since(started).Milliseconds()}})
 	return true
+}
+
+func (p *OpenAITokenProvider) completeLiteLogin(ctx context.Context, store liteLoginStore, j LiteLogin, credentials map[string]any) (int64, error) {
+	credentials["_token_version"] = time.Now().UnixMilli()
+	id, err := store.CompleteLogin(ctx, j, credentials)
+	if err != nil {
+		return 0, err
+	}
+	// A new or inventory login can reuse an existing account. Invalidate the
+	// committed ID even if the login worker was cancelled just after the save.
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultRefreshPostPersistCleanupTimeout)
+	defer cancel()
+	p.evictAccessToken(cleanup, &Account{ID: id})
+	return id, nil
 }
 
 // A waiting desktop keeps its worker but returns its automation slot. Resume

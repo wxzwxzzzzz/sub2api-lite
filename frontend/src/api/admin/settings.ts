@@ -45,6 +45,22 @@ export async function updateRateLimit429CooldownSettings(
   return data;
 }
 
+export async function getVideoReadSettings() {
+  return (await apiClient.get<{ enabled: boolean }>("/admin/settings/video-read")).data;
+}
+
+export async function updateVideoReadSettings(enabled: boolean) {
+  return (await apiClient.put<{ enabled: boolean }>("/admin/settings/video-read", { enabled })).data;
+}
+
+export async function getSubagentRoutingSettings() {
+  return (await apiClient.get<{ enabled: boolean }>("/admin/settings/subagent-routing")).data;
+}
+
+export async function updateSubagentRoutingSettings(enabled: boolean) {
+  return (await apiClient.put<{ enabled: boolean }>("/admin/settings/subagent-routing", { enabled })).data;
+}
+
 export interface WebSearchProviderConfig {
   type: "brave" | "tavily" | "exa";
   api_key: string;

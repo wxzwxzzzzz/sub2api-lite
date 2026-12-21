@@ -1574,7 +1574,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { lookupWrite, dismissWrite } from '@/api/writeRecovery'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import { useAppStore } from '@/stores/app'
 
 import {
@@ -1658,7 +1658,6 @@ interface OAuthFlowExposed {
   reset: () => void
 }
 
-const { t } = useI18n()
 const concurrencyMode = ref<'auto' | 'fixed'>('auto')
 const browserTimeZone = getBrowserTimeZone()
 
@@ -2923,7 +2922,7 @@ const handleOpenAIBatchRT = async (refreshTokenInput: string, clientId?: string)
         successCount++
       } catch (error: any) {
         failedCount++
-        const errMsg = error.response?.data?.detail || error.message || 'Unknown error'
+        const errMsg = error.response?.data?.detail || error.message || '未知错误'
         errors.push(`#${i + 1}: ${errMsg}`)
       }
     }

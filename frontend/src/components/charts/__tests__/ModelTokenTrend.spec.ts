@@ -4,9 +4,7 @@ import type { TrendDataPoint } from '@/types'
 import ModelTokenTrend from '../ModelTokenTrend.vue'
 import { sumUsage, trendLabels } from '../modelTokenTrend'
 
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({ locale: { value: 'en' }, t: (key: string) => key })
-}))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 vi.mock('vue-chartjs', () => ({
   Bar: { name: 'Bar', props: ['data', 'options'], template: '<canvas />' }
 }))
@@ -72,6 +70,19 @@ describe('ModelTokenTrend', () => {
     expect(cb.label({ dataset: { label: 'b' }, raw: 500 })).toContain('500 Token')
     expect(cb.footer([{ dataIndex: 0 }])[0]).toContain('1.25M Token')
     expect(view.get('[aria-live] span').attributes('title')).toContain(' Token')
+  })
+
+  it('keeps unreported cache writes distinct from reported zero in each tooltip bucket', () => {
+    const points = [
+      { ...point('a', '2026-04-01', 60), cache_creation_unreported_requests: 1 },
+      { ...point('a', '2026-04-02', 60), cache_creation_unknown_requests: 1 },
+      point('a', '2026-04-03', 60),
+    ]
+    const view = mount(ModelTokenTrend, { props: { ...range, points } })
+    const { footer } = view.getComponent({ name: 'Bar' }).props('options').plugins.tooltip.callbacks
+    expect(footer([{ dataIndex: 0 }])[2]).toContain('usage.cacheCreationTokensLabel 未上报')
+    expect(footer([{ dataIndex: 1 }])[2]).toContain('usage.cacheCreationTokensLabel 未知')
+    expect(footer([{ dataIndex: 2 }])[2]).toContain('usage.cacheCreationTokensLabel 0')
   })
 
   it('shows both partial hours of a rolling day, without the rest of yesterday', () => {

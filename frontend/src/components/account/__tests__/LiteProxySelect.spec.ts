@@ -4,7 +4,8 @@ import LiteProxySelect from '../LiteProxySelect.vue'
 
 const list = vi.hoisted(() => vi.fn())
 vi.mock('@/api/liteProxies', () => ({ liteProxiesAPI: { list } }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
+
 enableAutoUnmount(afterEach)
 
 const active = { id: 5, status: 'active', name: 'Node A', host: '2001:db8::5', port: 1080, protocol: 'socks5' }

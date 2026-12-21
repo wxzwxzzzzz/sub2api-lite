@@ -81,6 +81,7 @@ type DataImportResult struct {
 	ProxyReused    int               `json:"proxy_reused"`
 	ProxyFailed    int               `json:"proxy_failed"`
 	AccountCreated int               `json:"account_created"`
+	AccountSkipped int               `json:"account_skipped"`
 	AccountFailed  int               `json:"account_failed"`
 	Errors         []DataImportError `json:"errors,omitempty"`
 }
@@ -182,8 +183,33 @@ func (h *AccountHandler) ImportData(c *gin.Context) {
 func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) (DataImportResult, error) {
 	dataPayload := req.Data
 	result := DataImportResult{}
+	if len(dataPayload.Accounts) == 0 {
+		return result, nil
+	}
+
+	// Lite serves all JSON imports through one handler. Serialize the initial
+	// snapshot and the writes so concurrent uploads cannot both miss a match.
+	h.dataImportMu.Lock()
+	defer h.dataImportMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	existing, err := h.listAccountsFiltered(ctx, service.PlatformOpenAI, "", "", "", 0, "", "id", "asc")
+	if err != nil {
+		return result, err
+	}
+	seen := make(dataImportIndex)
+	for i := range existing {
+		account := &existing[i]
+		if account.Platform == service.PlatformOpenAI && !account.IsCredentialShadow() {
+			seen.add(dataAccountIdentity(account.Type, account.Credentials))
+		}
+	}
 
 	for i := range dataPayload.Accounts {
+		if err := ctx.Err(); err != nil {
+			return result, err
+		}
 		item := dataPayload.Accounts[i]
 		if item.Platform == "" {
 			item.Platform = service.PlatformOpenAI
@@ -199,6 +225,11 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 		}
 
 		enrichCredentialsFromIDToken(&item)
+		identity := dataAccountIdentity(item.Type, item.Credentials)
+		if seen.contains(identity) {
+			result.AccountSkipped++
+			continue
+		}
 
 		accountInput := &service.CreateAccountInput{
 			Name:        item.Name,
@@ -225,6 +256,7 @@ func (h *AccountHandler) importData(ctx context.Context, req DataImportRequest) 
 			})
 			continue
 		}
+		seen.add(identity)
 		result.AccountCreated++
 	}
 
@@ -417,7 +449,7 @@ func enrichCredentialsFromIDToken(item *DataAccount) {
 	// DecodeIDToken skips expiry validation — safe for imported data
 	claims, err := openai.DecodeIDToken(idToken)
 	if err != nil {
-		slog.Debug("import_enrich_id_token_decode_failed", "account", item.Name, "error", err)
+		slog.Debug("import_enrich_id_token_decode_failed")
 		return
 	}
 

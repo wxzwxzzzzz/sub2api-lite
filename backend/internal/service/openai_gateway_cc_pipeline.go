@@ -347,7 +347,7 @@ func (s *OpenAIGatewayService) scanCCStream(
 		}
 
 		if u := extractCCStreamUsage(payload); u != nil {
-			st.Usage = *u
+			st.Usage.applyFinalUsage(*u)
 		}
 
 		var chunk apicompat.ChatCompletionsChunk

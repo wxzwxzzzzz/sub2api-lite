@@ -75,7 +75,7 @@ export function useAccountOAuth() {
       sessionId.value = response.session_id
       return true
     } catch (err: any) {
-      error.value = err.response?.data?.detail || 'Failed to generate auth URL'
+      error.value = err.response?.data?.detail || '生成授权链接失败'
       appStore.showError(error.value)
       return false
     } finally {
@@ -89,7 +89,7 @@ export function useAccountOAuth() {
     proxyId?: number | null
   ): Promise<TokenInfo | null> => {
     if (!authCode.value.trim() || !sessionId.value) {
-      error.value = 'Missing auth code or session ID'
+      error.value = '缺少授权码或会话 ID'
       return null
     }
 
@@ -111,7 +111,7 @@ export function useAccountOAuth() {
 
       return tokenInfo as TokenInfo
     } catch (err: any) {
-      error.value = err.response?.data?.detail || 'Failed to exchange auth code'
+      error.value = err.response?.data?.detail || '授权码兑换失败'
       appStore.showError(error.value)
       return null
     } finally {
@@ -126,7 +126,7 @@ export function useAccountOAuth() {
     proxyId?: number | null
   ): Promise<TokenInfo | null> => {
     if (!sessionKeyValue.trim()) {
-      error.value = 'Please enter sessionKey'
+      error.value = '请输入 sessionKey'
       return null
     }
 
@@ -148,7 +148,7 @@ export function useAccountOAuth() {
 
       return tokenInfo as TokenInfo
     } catch (err: any) {
-      error.value = err.response?.data?.detail || 'Cookie authorization failed'
+      error.value = err.response?.data?.detail || 'Cookie 授权失败'
       return null
     } finally {
       loading.value = false

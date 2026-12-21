@@ -94,6 +94,9 @@ type TrendDataPoint struct {
 	TotalTokens         int64   `json:"total_tokens"`
 	Cost                float64 `json:"cost"`        // 标准计费
 	ActualCost          float64 `json:"actual_cost"` // 实际扣除
+
+	CacheCreationUnreportedRequests int64 `json:"cache_creation_unreported_requests,omitempty"`
+	CacheCreationUnknownRequests    int64 `json:"cache_creation_unknown_requests,omitempty"`
 }
 
 // ModelStat represents usage statistics for a single model
@@ -314,6 +317,9 @@ type UsageStats struct {
 	Endpoints                []EndpointStat `json:"endpoints,omitempty"`
 	UpstreamEndpoints        []EndpointStat `json:"upstream_endpoints,omitempty"`
 	EndpointPaths            []EndpointStat `json:"endpoint_paths,omitempty"`
+
+	CacheCreationUnreportedRequests int64 `json:"cache_creation_unreported_requests,omitempty"`
+	CacheCreationUnknownRequests    int64 `json:"cache_creation_unknown_requests,omitempty"`
 }
 
 // PlatformUsage 表示某用户/某 API key 在单个"有效平台"维度的用量明细。

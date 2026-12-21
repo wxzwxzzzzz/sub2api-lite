@@ -62,10 +62,7 @@ vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ token: 'test-token', isSimpleMode: false })
 }))
 
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return { ...actual, useI18n: () => ({ locale: { value: 'zh' }, t: (key: string) => key }) }
-})
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 const EditAccountModalStub = defineComponent({
   props: { show: Boolean, account: { type: Object, default: null }, proxies: Array },
@@ -93,7 +90,7 @@ function mountView() {
         AccountBulkActionsBar: true,
         Pagination: true,
         ConfirmDialog: true,
-        BaseDialog: { props: ['show'], template: '<section v-if="show" data-test="detail"><slot /></section>' },
+        BaseDialog: { name: 'BaseDialog', props: ['show'], template: '<section v-if="show" data-test="detail"><slot /></section>' },
         ImportDataModal: true,
         ReAuthAccountModal: true,
         AccountLoginDialog: true,
@@ -487,6 +484,66 @@ describe('Lite account cards', () => {
     expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ status: 'exhausted_7d', sort_by: 'reset_7d', sort_order: 'asc' })
   })
 
+  it.each(['', 'available'])('refreshes automatic recent use across pages without a quota change (%s)', async status => {
+    localStorage.setItem('account-filter-values', JSON.stringify({ status }))
+    const page = { total: 2, page: 1, page_size: 1, pages: 2 }
+    const other = { ...listRow, id: 43, last_used_at: '2026-12-20T01:00:00Z' }
+    listAccounts.mockResolvedValue({ ...page, items: [listRow] })
+    const available = { category: 'available', schedulable: true }
+    audioApi.overview.mockResolvedValue({ 42: available, 43: available })
+    listWithEtag.mockResolvedValueOnce({ etag: 'recent', data: { ...page, items: [other] } })
+    const view = mountView()
+    await flushPromises()
+    expect(view.getComponent(AccountCard).props('account').id).toBe(42)
+    await vi.advanceTimersByTimeAsync(10001)
+    expect(listWithEtag).toHaveBeenCalledWith(1, expect.any(Number),
+      expect.objectContaining({ status, sort_by: 'last_used_at', sort_order: 'desc' }), { etag: null })
+    expect(view.getComponent(AccountCard).props('account').id).toBe(43)
+    expect(getBatchTodayStats).toHaveBeenLastCalledWith([43])
+    const reads = getBatchTodayStats.mock.calls.length
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(listWithEtag.mock.lastCall?.[3]).toEqual({ etag: 'recent' })
+    expect(getBatchTodayStats).toHaveBeenCalledTimes(reads)
+    expect(getBatchUsage.mock.calls.every(([, force]) => !force)).toBe(true)
+  })
+
+  it('keeps live counts and selection on the same account when recent use changes the order', async () => {
+    const second = { ...listRow, id: 43 }
+    const page = { total: 2, page: 1, page_size: 20, pages: 1 }
+    listAccounts.mockResolvedValue({ ...page, items: [listRow, second] })
+    audioApi.liveConcurrency.mockResolvedValue({ 42: 1, 43: 0 })
+    listWithEtag.mockResolvedValue({ data: { ...page, items: [second, listRow] } })
+    const view = await selectFirstCard()
+    await vi.advanceTimersByTimeAsync(10001)
+    const cards = view.findAllComponents(AccountCard)
+    expect(cards.map(c => c.props('account').id)).toEqual([43, 42])
+    expect(cards.map(c => c.props('selected'))).toEqual([false, true])
+    expect(cards.map(c => c.props('liveCount'))).toEqual([0, 1])
+  })
+
+  it('keeps the list stable in a dialog and catches up on return without polling unrelated sorts', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const view = mountView()
+    await flushPromises()
+    await view.get('[title="详情"]').trigger('click')
+    await vi.advanceTimersByTimeAsync(10001)
+    expect(listWithEtag).not.toHaveBeenCalled()
+    view.getComponent({ name: 'BaseDialog' }).vm.$emit('close')
+    await flushPromises()
+    hidden.mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(listWithEtag).not.toHaveBeenCalled()
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+    expect(listWithEtag).toHaveBeenCalledTimes(1)
+    await view.get('select[aria-label="排序"]').setValue('subscription_expires_at')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(10000)
+    expect(listWithEtag).toHaveBeenCalledTimes(1)
+  })
+
   it('skips verification and banned accounts in passive and manual usage batches', async () => {
     const row = { category: 'verification', verification: { confirmed_at: '2026-12-19T00:00:00Z' }, refreshable: false }
     audioApi.overview.mockResolvedValue({ 42: row, 43: { ...row, category: 'deleted' } })
@@ -536,7 +593,7 @@ describe('Lite account cards', () => {
     await flushPromises()
     const sort = view.get('select[aria-label="排序"]')
     expect(sort.findAll('option').map(item => item.attributes('value'))).toEqual([
-      'auto', 'remaining_5h', 'remaining_7d', 'reset_5h', 'reset_7d', 'quota_updated',
+      'auto', 'remaining_5h', 'remaining_7d', 'reset_5h', 'reset_7d', 'subscription_expires_at', 'quota_updated',
       'audio_checked_at', 'disabled_at', 'access_confirmed_at', 'restriction_reset', 'updated_at', 'created_at', 'last_used_at', 'priority', 'name'
     ])
     await sort.setValue('remaining_7d')
@@ -547,6 +604,9 @@ describe('Lite account cards', () => {
     await sort.setValue('reset_5h')
     await flushPromises()
     expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ sort_by: 'reset_5h', sort_order: 'asc' })
+    await sort.setValue('subscription_expires_at')
+    await flushPromises()
+    expect(listAccounts.mock.lastCall?.[2]).toMatchObject({ status: 'available', sort_by: 'subscription_expires_at', sort_order: 'asc' })
   })
 
   it('remembers compact mode and restores the controls when unchecked', async () => {
@@ -633,11 +693,14 @@ describe('Lite account cards', () => {
   })
 
   it('opens details without duplicating the quota windows or buttons', async () => {
+    audioApi.overview.mockResolvedValue({ 42: { category: 'available', schedulable: true, subscription_expires_at: '2027-01-13T12:30:00Z' } })
     const view = mountView()
     await flushPromises()
     await vi.advanceTimersByTimeAsync(1)
     await view.get('[title="详情"]').trigger('click')
     const detail = view.get('[data-test="detail"]')
+    expect(detail.text()).toContain('订阅到期时间')
+    expect(detail.text()).toContain('2027')
     expect(detail.text()).not.toContain('5h')
     expect(detail.text()).not.toContain('7d')
     expect(detail.find('.quota-actions').exists()).toBe(false)

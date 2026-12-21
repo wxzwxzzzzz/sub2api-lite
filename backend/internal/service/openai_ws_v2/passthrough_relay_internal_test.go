@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
 	coderws "github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -505,7 +506,9 @@ func TestOpenAICacheCreationTokensFromUsageNestedZeroWins(t *testing.T) {
 	t.Parallel()
 
 	usage := gjson.Parse(`{"input_tokens_details":{"cache_write_tokens":0},"cache_creation_input_tokens":19}`)
-	require.Zero(t, openAICacheCreationTokensFromUsage(usage))
+	writes := openai.ParseCacheWriteUsage(usage)
+	require.Zero(t, writes.CacheCreationInputTokens)
+	require.True(t, writes.CacheCreationReported)
 }
 
 func TestEmitTurnCompleteCoverage(t *testing.T) {
@@ -794,4 +797,27 @@ func TestObserveUpstreamMessage_ResponseServiceTierOnlyFromTerminalEvents(t *tes
 		nil,
 	)
 	require.Equal(t, "", second.responseServiceTier)
+}
+
+func TestRelayUsageCacheWriteFallbackIsTurnLocal(t *testing.T) {
+	state := &relayState{}
+	progress := []byte(`{"usage":{"input_tokens":1000,"input_tokens_details":{"cache_write_tokens":200,"cache_write_tokens_details":{"ttl_30m_tokens":150,"ttl_12h_tokens":50}}}}`)
+	terminal := []byte(`{"usage":{"input_tokens":1000,"output_tokens":10,"input_tokens_details":{"cached_tokens":700}}}`)
+	parseUsageAndAccumulate(state, progress, "response.in_progress", nil)
+	parseUsageAndAccumulate(state, terminal, "response.completed", nil)
+	first := finalizeRelayTurnUsage(state)
+	require.True(t, first.CacheCreationReported)
+	require.Equal(t, 200, first.CacheCreationInputTokens)
+	require.Equal(t, 150, first.CacheCreation30mInputTokens)
+	require.Equal(t, 50, first.CacheCreation12hInputTokens)
+	parseUsageAndAccumulate(state, terminal, "response.completed", nil)
+	second := finalizeRelayTurnUsage(state)
+	require.False(t, second.CacheCreationReported)
+	require.Zero(t, second.CacheCreationInputTokens)
+	parseUsageAndAccumulate(state, progress, "response.in_progress", nil)
+	parseUsageAndAccumulate(state, []byte(`{"usage":{"input_tokens":1000,"output_tokens":10,"cache_write_tokens":0}}`), "response.completed", nil)
+	third := finalizeRelayTurnUsage(state)
+	require.True(t, third.CacheCreationReported)
+	require.Zero(t, third.CacheCreationInputTokens)
+	require.Equal(t, 200, state.usage.CacheCreationInputTokens)
 }

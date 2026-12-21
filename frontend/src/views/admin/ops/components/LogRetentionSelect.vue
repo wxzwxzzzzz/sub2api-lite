@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import Select from '@/components/common/Select.vue'
 
 const props = defineProps<{
@@ -9,7 +9,6 @@ const props = defineProps<{
   allowForever?: boolean
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: number] }>()
-const { t } = useI18n()
 const presets = [1, 3, 7, 14, 30, 60, 90, 180, 365]
 const custom = ref(false)
 const options = computed(() => [

@@ -3,7 +3,7 @@ import DateRangePicker from '@/components/common/DateRangePicker.vue'
 import { dateRange, opsTimeParams, shortPresets } from '@/utils/dateRange'
 import { computed, ref, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
-import { useI18n } from 'vue-i18n'
+import { t } from '@/messages'
 import Select from '@/components/common/Select.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { opsAPI, type OpsBounds, type OpsOpenAITokenStatsResponse } from '@/api/admin/ops'
@@ -23,8 +23,6 @@ const props = withDefaults(defineProps<Props>(), {
   platformFilter: '',
   groupIdFilter: null
 })
-
-const { t } = useI18n()
 
 // 与 DataTable 一致：< 768px 切换为卡片视图，避免宽表在移动端被截断。
 const isDesktopViewport = useMediaQuery('(min-width: 768px)')

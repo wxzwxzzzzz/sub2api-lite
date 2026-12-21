@@ -43,6 +43,7 @@ func liteAccount(id int64, fixed int) service.Account {
 }
 
 type liteConcurrencyTest struct {
+	cfg      *config.Config
 	gateway  *service.OpenAIGatewayService
 	cache    service.ConcurrencyCache
 	bindings service.GatewayCache
@@ -72,6 +73,10 @@ func newLiteConcurrencyTest(t *testing.T, rows ...service.Account) *liteConcurre
 }
 
 func liteConcurrencyWithSnapshot(t *testing.T, rows, snapshot []service.Account) *liteConcurrencyTest {
+	return liteConcurrencyWithSettings(t, rows, snapshot, nil)
+}
+
+func liteConcurrencyWithSettings(t *testing.T, rows, snapshot []service.Account, settings *service.SettingService) *liteConcurrencyTest {
 	t.Helper()
 	server := miniredis.RunT(t)
 	db := redis.NewClient(&redis.Options{Addr: server.Addr()})
@@ -89,8 +94,8 @@ func liteConcurrencyWithSnapshot(t *testing.T, rows, snapshot []service.Account)
 	}
 	gateway := service.NewOpenAIGatewayService(accounts,
 		nil, nil, nil, nil, nil, bindings, cfg, scheduler, service.NewConcurrencyService(cache),
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	return &liteConcurrencyTest{gateway: gateway, cache: cache, bindings: bindings, db: db}
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, settings, nil)
+	return &liteConcurrencyTest{cfg: cfg, gateway: gateway, cache: cache, bindings: bindings, db: db}
 }
 
 func (h *liteConcurrencyTest) selectAccount(ctx context.Context, session, prev string, excluded map[int64]struct{}) (*service.AccountSelectionResult, error) {

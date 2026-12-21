@@ -8,26 +8,93 @@ import (
 	"time"
 )
 
+const LiteRecoveredAtKey = "lite_recovered_at"
+
 type automaticConcurrencyCandidate struct {
 	*Account
 	reset7d, reset5h time.Duration
+	exhausted        bool
+	recovering       bool
+	lowReserve       bool
 }
 
-// Read both windows once per candidate, relative to the same instant for the
-// entire selection. Expired or missing windows sort after future resets.
+// A fresh 0% reading can move its reset forward by a full window on every
+// refresh. Only count running windows with actual consumption.
 func automaticCandidateAt(a *Account, now time.Time) automaticConcurrencyCandidate {
-	delay := func(window string) time.Duration {
-		if at, ok := openAICodexWindowResetAt(a.Extra, window); ok && at.After(now) {
-			return at.Sub(now)
+	c := automaticConcurrencyCandidate{Account: a}
+	if raw, ok := a.Extra[LiteRecoveredAtKey].(string); ok {
+		if at, err := time.Parse(time.RFC3339, raw); err == nil {
+			c.recovering = !at.After(now) && now.Sub(at) < 15*time.Minute
 		}
-		return math.MaxInt64
 	}
-	return automaticConcurrencyCandidate{Account: a, reset7d: delay("7d"), reset5h: delay("5h")}
+	delay := func(window string) time.Duration {
+		used := readOpenAIQuotaUsedPercent(a.Extra, window)
+		if used <= 0 || math.IsNaN(used) {
+			return math.MaxInt64
+		}
+		at, ok := openAICodexWindowResetAt(a.Extra, window)
+		if !ok || !at.After(now) {
+			return math.MaxInt64
+		}
+		if used >= 100 {
+			c.exhausted = true
+		} else if used >= 90 {
+			c.lowReserve = true
+		}
+		return at.Sub(now)
+	}
+	c.reset7d, c.reset5h = delay("7d"), delay("5h")
+	return c
 }
 
-func (c automaticConcurrencyCandidate) exhausted() bool {
-	return (c.reset7d != math.MaxInt64 && readOpenAIQuotaUsedPercent(c.Extra, "7d") >= 100) ||
-		(c.reset5h != math.MaxInt64 && readOpenAIQuotaUsedPercent(c.Extra, "5h") >= 100)
+// Give the weekly window its final 5h cycle and a short window its last
+// half hour. Within each tier, rotate idle accounts before comparing seconds.
+func (c automaticConcurrencyCandidate) resetPriority() int {
+	switch {
+	case c.reset7d <= 5*time.Hour:
+		return 0
+	case c.reset5h <= 30*time.Minute:
+		return 1
+	default:
+		return 2
+	}
+}
+
+func (a automaticConcurrencyCandidate) before(b automaticConcurrencyCandidate, stickyID int64) bool {
+	return a.beforeForRequest(b, stickyID, false)
+}
+
+func (a automaticConcurrencyCandidate) beforeForRequest(b automaticConcurrencyCandidate, stickyID int64, large bool) bool {
+	if a.Priority != b.Priority {
+		return a.Priority < b.Priority
+	}
+	if (a.ID == stickyID) != (b.ID == stickyID) {
+		return a.ID == stickyID
+	}
+	// Soft tie-breaks only. A healthy binding can run to exhaustion, and a
+	// small pool can still use its last few percent or a recovered account.
+	if large {
+		if a.recovering != b.recovering {
+			return !a.recovering
+		}
+		if a.lowReserve != b.lowReserve {
+			return !a.lowReserve
+		}
+	}
+	if x, y := a.resetPriority(), b.resetPriority(); x != y {
+		return x < y
+	}
+	if a.LastUsedAt == nil || b.LastUsedAt == nil {
+		if a.LastUsedAt != b.LastUsedAt {
+			return a.LastUsedAt == nil
+		}
+	} else if !a.LastUsedAt.Equal(*b.LastUsedAt) {
+		return a.LastUsedAt.Before(*b.LastUsedAt)
+	}
+	if a.reset7d != b.reset7d {
+		return a.reset7d < b.reset7d
+	}
+	return a.reset5h < b.reset5h
 }
 
 // Both scheduler variants enter here before ordinary stickiness or top-K
@@ -70,7 +137,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		}
 		fixedOnly = fixedOnly && !a.AutomaticConcurrency()
 		candidate := automaticCandidateAt(a, start)
-		if !candidate.exhausted() {
+		if !candidate.exhausted {
 			candidates = append(candidates, candidate)
 			if a.ID == req.StickyAccountID {
 				sticky = a
@@ -96,31 +163,51 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		return
 	}
 
-	// Redis compares live counts first. Priority and session affinity only
-	// break ties between accounts at the same minimum concurrency.
+	// Redis still compares live concurrency first. For a new child, spread
+	// ties across siblings even when all their tool calls are between turns.
+	pending := pendingOpenAIBinding(ctx, req.SessionHash)
+	child := pending != nil && pending.subagent != nil
+	large := pending != nil && pending.large
+	var parentID int64
+	var siblings map[int64]int
+	if child && sticky == nil && len(candidates) > 1 {
+		if index, ok := s.cache.(codexSubagentIndex); ok {
+			route := pending.subagent
+			parentID, siblings, _ = index.CodexSubagentAccounts(ctx, derefGroupID(req.GroupID), route.family, s.openAISessionCacheKey(route.parent))
+		}
+	}
 	sort.SliceStable(candidates, func(i, j int) bool {
 		a, b := candidates[i], candidates[j]
-		if a.Priority != b.Priority {
-			return a.Priority < b.Priority
+		if child {
+			if sticky != nil && (a.ID == sticky.ID) != (b.ID == sticky.ID) {
+				return a.ID == sticky.ID
+			}
+			if siblings[a.ID] != siblings[b.ID] {
+				return siblings[a.ID] < siblings[b.ID]
+			}
+			if (a.ID == parentID) != (b.ID == parentID) {
+				return b.ID == parentID
+			}
 		}
-		aSticky, bSticky := a.ID == req.StickyAccountID, b.ID == req.StickyAccountID
-		if aSticky != bSticky {
-			return aSticky
-		}
-		if a.reset7d != b.reset7d {
-			return a.reset7d < b.reset7d
-		}
-		if a.reset5h != b.reset5h {
-			return a.reset5h < b.reset5h
-		}
-		return s.isBetterAccount(a.Account, b.Account)
+		return a.beforeForRequest(b, req.StickyAccountID, large)
 	})
 	decision.Layer = openAIAccountScheduleLayerLoadBalance
 	decision.CandidateCount = len(candidates)
 	decision.TopK = len(candidates)
 	limits := make([]AccountWithConcurrency, 0, len(candidates))
+	// A bound child sorts first. Never relax a fixed limit, or give a second
+	// slot to a recovering account or one close to its quota boundary.
+	// On a shared gateway, client-supplied session headers cannot establish
+	// ownership. Retain same-load routing, but grant no extra concurrency.
+	shared := s.cfg != nil && s.cfg.SimpleMode.SharedGateway
+	affinity := !shared && child && sticky != nil && len(candidates) > 1 &&
+		sticky.AutomaticConcurrency() && !candidates[0].lowReserve && !candidates[0].recovering &&
+		s.liteRouting.canShare(sticky.ID, candidates, start)
 	for _, a := range candidates {
-		limits = append(limits, AccountWithConcurrency{ID: a.ID, MaxConcurrency: a.ConcurrencyLimit()})
+		limits = append(limits, AccountWithConcurrency{
+			ID: a.ID, MaxConcurrency: a.ConcurrencyLimit(),
+			ChildAffinity: affinity && a.ID == req.StickyAccountID,
+		})
 	}
 	for len(limits) > 0 {
 		id, release, acquireErr := s.concurrencyService.acquireLeastBusy(ctx, cache, limits)
@@ -148,7 +235,11 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			release()
 			return nil, decision, true, ctx.Err()
 		}
-		if fresh == nil || automaticCandidateAt(fresh, time.Now()).exhausted() ||
+		var checked automaticConcurrencyCandidate
+		if fresh != nil {
+			checked = automaticCandidateAt(fresh, time.Now())
+		}
+		if fresh == nil || checked.exhausted ||
 			!scheduler.isAccountTransportCompatible(fresh, req.RequiredTransport) ||
 			!scheduler.isAccountRequestCompatible(ctx, fresh, req) || (req.RequireCompact && openAICompactSupportTier(fresh) == 0) {
 			// The snapshot may lag a manual pause or a new upstream rate limit.
@@ -160,14 +251,17 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			candidates = append(candidates[:i], candidates[i+1:]...)
 			continue
 		}
-		if limit := fresh.ConcurrencyLimit(); limit != limits[i].MaxConcurrency {
+		// Do not grant the extra slot based on a lagging quota or recovery snapshot.
+		unsafeAffinity := limits[i].ChildAffinity && (checked.lowReserve || checked.recovering)
+		if limit := fresh.ConcurrencyLimit(); limit != limits[i].MaxConcurrency || unsafeAffinity {
 			release()
 			limits[i].MaxConcurrency = limit
+			limits[i].ChildAffinity = false
 			continue
 		}
 		// An eligible owner with equal or better priority could only lose on
 		// live load or capacity. Keep its binding for the next turn.
-		spillover := sticky != nil && id != sticky.ID && sticky.Priority <= fresh.Priority
+		spillover := sticky != nil && id != sticky.ID && (child || sticky.Priority <= fresh.Priority)
 		if req.SessionHash != "" && !req.PreserveStickyBinding && !spillover {
 			_ = s.bindOpenAIStickySessionDuringSelection(ctx, req.GroupID, req.SessionHash, id)
 		}
@@ -177,6 +271,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		selection = attachSelectionProfitGate(ctx, &AccountSelectionResult{
 			Account: fresh, Acquired: true, ReleaseFunc: release,
 			stickySpillover: spillover,
+			liteAutomatic:   true,
 		})
 		return
 	}

@@ -3,11 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import DataTable from '../DataTable.vue'
 
-vi.mock('vue-i18n', () => ({
-  useI18n: () => ({
-    t: (key: string) => key
-  })
-}))
+vi.mock('@/messages', () => ({ t: (key: string) => key }))
 
 const stubDesktopMatchMedia = () => {
   Object.defineProperty(window, 'matchMedia', {

@@ -110,16 +110,7 @@ vi.mock('@/stores/app', () => ({
   }),
 }))
 
-vi.mock('vue-i18n', async () => {
-  const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return {
-    ...actual,
-    useI18n: () => ({
-      locale: { value: 'en' },
-      t: (key: string) => messages[key] ?? key,
-    }),
-  }
-})
+vi.mock('@/messages', () => ({ t: (key: string) => messages[key] ?? key }))
 
 const simpleStub = { template: '<div><slot /></div>' }
 const chartStub = { template: '<div />' }
@@ -157,7 +148,7 @@ const usageLog = {
   native_compaction_v2: false,
 }
 
-function mountUsageView(today = false) {
+function mountUsageView(today = false, renderTable = false) {
   return mount(UsageView, {
     props: { today },
     global: {
@@ -167,7 +158,7 @@ function mountUsageView(today = false) {
         Select: true,
         DateRangePicker: true,
         Icon: true,
-        UsageTable: { ...chartStub, props: ['columns'] },
+        UsageTable: renderTable ? false : { ...chartStub, props: ['columns'] },
         UserErrorRequestsTable: { name: 'UserErrorRequestsTable', props: ['rows', 'total', 'loading', 'visibleColumnKeys'], template: '<div />' },
         EndpointDistributionChart: chartStub,
       },
@@ -217,6 +208,7 @@ describe('user UsageView', () => {
         {
           date: '2026-03-08 00:00', model: 'gpt-5.4-mini', requests: 3, total_tokens: 20,
           input_tokens: 6, output_tokens: 5, cache_read_tokens: 9, cache_creation_tokens: 0,
+          cache_creation_unreported_requests: 3,
           cost: 0.07, actual_cost: 0.06, total_duration_ms: 500, duration_count: 2,
         },
       ],
@@ -225,6 +217,29 @@ describe('user UsageView', () => {
     listMyErrorRequests.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 20, pages: 0 })
     list.mockResolvedValue({ items: [{ id: 1, name: 'demo-key' }], total: 1, page: 1, page_size: 100, pages: 1 })
     getAvailable.mockResolvedValue([{ id: 1, name: 'default' }])
+  })
+
+  it.each([
+    { unknown: 2, missing: 0, label: '未知' },
+    { unknown: 0, missing: 0, label: '0' },
+    { unknown: 0, missing: 2, label: '未上报' },
+    { unknown: 1, missing: 0, label: '0（部分上报）' },
+  ])('shows cache creation as $label while keeping the hit rate unchanged', async ({ unknown, missing, label }) => {
+    getDashboardSnapshotV2.mockResolvedValueOnce({
+      generated_at: '2026-03-08T00:00:00Z',
+      trend: [{
+        date: '2026-03-08 00:00', model: 'a', requests: 2, total_tokens: 105,
+        input_tokens: 3, output_tokens: 5, cache_read_tokens: 97, cache_creation_tokens: 0,
+        cache_creation_unreported_requests: missing, cache_creation_unknown_requests: unknown,
+        cost: 1, actual_cost: 0.8,
+      }],
+    })
+    const wrapper = mountUsageView()
+    await flushPromises()
+    const cards = wrapper.getComponent(UsageStatsCards)
+    expect(cards.text()).toContain('97.0%')
+    expect(cards.findAll('.stat-details span').map(span => span.text())).toContain('usage.cacheCreationTokensLabel ' + label)
+    wrapper.unmount()
   })
 
   it('shows the same totals, cache hit rate and weighted duration as the selected trend model', async () => {
@@ -237,13 +252,15 @@ describe('user UsageView', () => {
     })
     expect(cards().text()).toContain('58.3%')
     expect(cards().text()).toContain('usage.cacheReadTokensLabel 14')
-    expect(cards().text()).toContain('usage.cacheCreationTokensLabel 1')
+    expect(cards().text()).toContain('usage.cacheCreationTokensLabel 1（部分上报）')
+    expect(cards().get('span[title]').attributes('title')).toContain('3 次未上报')
 
     await wrapper.get('[aria-label="admin.dashboard.modelDistribution"] button').trigger('click')
     expect(cards().props('stats')).toMatchObject({
       total_requests: 3, total_tokens: 20, total_actual_cost: 0.06, average_duration_ms: 250,
     })
     expect(cards().text()).toContain('60.0%')
+    expect(cards().text()).toContain('usage.cacheCreationTokensLabel 未上报')
     expect(wrapper.get('[aria-live="polite"]').text()).toContain('60.0%')
     expect(getDashboardSnapshotV2).toHaveBeenCalledTimes(1)
     expect(getStats).not.toHaveBeenCalled()
@@ -466,6 +483,37 @@ describe('user UsageView', () => {
     expect(getDashboardSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({ native_compaction_v2: null }))
   })
 
+  it('excludes first-token wait by default and remembers the display choice without refetching', async () => {
+    const key = 'lite.usage.tpsExcludeFirstToken'
+    const checkbox = '[data-testid="tps-exclude-first-token"]'
+    const output = '[data-testid="latency-tps"]'
+    localStorage.removeItem(key)
+    let wrapper = mountUsageView(false, true)
+    try {
+      await flushPromises()
+      expect(wrapper.get<HTMLInputElement>(checkbox).element.checked).toBe(true)
+      expect(wrapper.get(output).text()).toBe('303.3 tok/s')
+      expect(wrapper.get(output).attributes('title')).toBe('usage.outputTpsExcludingFirstTokenHint')
+      await wrapper.get(checkbox).setValue(false)
+      expect(wrapper.get(output).text()).toBe('292.8 tok/s')
+      expect(wrapper.get(output).attributes('title')).toBe('usage.outputTpsHint')
+      expect(query).toHaveBeenCalledTimes(1)
+      expect(getDashboardSnapshotV2).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+      wrapper = mountUsageView(false, true)
+      await flushPromises()
+      expect(wrapper.get<HTMLInputElement>(checkbox).element.checked).toBe(false)
+      expect(wrapper.get(output).text()).toBe('292.8 tok/s')
+      await wrapper.get(checkbox).setValue(true)
+      expect(wrapper.get(output).text()).toBe('303.3 tok/s')
+      await wrapper.get('[data-testid="toggle-error-requests"]').trigger('click')
+      expect(wrapper.find(checkbox).exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      localStorage.removeItem(key)
+    }
+  })
+
   it('shows the original usage columns and keeps the error list independent', async () => {
     const wrapper = mountUsageView()
     await flushPromises()
@@ -506,6 +554,14 @@ describe('user UsageView', () => {
     window.URL.revokeObjectURL = vi.fn(() => {}) as typeof window.URL.revokeObjectURL
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
 
+    query.mockResolvedValueOnce({
+      items: [
+        usageLog,
+        { ...usageLog, cache_creation_tokens: 0, cache_creation_reported: true },
+        { ...usageLog, cache_creation_tokens: 0, cache_creation_reported: false },
+      ],
+      total: 3, pages: 1,
+    })
     await (wrapper.vm as any).exportToCSV()
 
     expect(exportedBlob).not.toBeNull()
@@ -521,6 +577,8 @@ describe('user UsageView', () => {
     expect(csvContent.slice(1)).toBe([
       'Time,Account Name,Model,Reasoning Effort,Type,Billing Mode,Input Tokens,Output Tokens,Cache Read Tokens,Cache Creation Tokens,Cache Rate,Rate Multiplier,Billed Cost,Original Cost,First Token (ms),Duration (ms)',
       '2026-03-08T00:00:00Z,工作账号,gpt-5.4,-,Sync,Token,4057,101,278272,4,98.6%,1,0.09288300,0.09288300,12,345',
+      '2026-03-08T00:00:00Z,工作账号,gpt-5.4,-,Sync,Token,4057,101,278272,0,98.6%,1,0.09288300,0.09288300,12,345',
+      '2026-03-08T00:00:00Z,工作账号,gpt-5.4,-,Sync,Token,4057,101,278272,未上报,98.6%,1,0.09288300,0.09288300,12,345',
     ].join('\n'))
     expect(csvContent).not.toContain('IP Address')
     expect(csvContent).not.toContain('Inbound Endpoint')
@@ -735,7 +793,7 @@ describe('user UsageView', () => {
     await (wrapper.vm as any).exportToCSV()
 
     expect(csvContent).toContain('Billing Mode')
-    expect(csvContent).toContain('Image')
+    expect(csvContent).toContain('Image,0,0,0,未知,')
     expect(csvContent).not.toContain(',Token,0,0,0,0,')
 
     window.URL.createObjectURL = originalCreateObjectURL

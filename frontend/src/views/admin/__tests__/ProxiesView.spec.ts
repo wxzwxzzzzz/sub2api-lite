@@ -1,8 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createI18n } from 'vue-i18n'
 import type { LiteProxyNode } from '@/api/liteProxies'
-import zh from '@/i18n/locales/zh'
 import ProxiesView from '../ProxiesView.vue'
 
 const api = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn(), update: vi.fn(), remove: vi.fn() }))
@@ -17,7 +15,7 @@ vi.mock('@/composables/useClipboard', () => ({ useClipboard: () => ({ copyToClip
 const first: LiteProxyNode = { id: 1, name: 'First', host: 'p1.example.com', protocol: 'http', port: 8080, status: 'active', has_auth: true, account_count: 1, revision: 8 }
 const second: LiteProxyNode = { ...first, id: 2, name: 'Second', host: '2001:db8::1', protocol: 'socks5h', has_auth: false, account_count: 0 }
 async function render() {
-  const view = mount(ProxiesView, { global: { plugins: [createI18n({ legacy: false, locale: 'zh', messages: { zh } })], stubs: {
+  const view = mount(ProxiesView, { global: { stubs: {
     RouterLink: { template: '<a><slot /></a>' }, BaseDialog: { template: '<section><slot /><slot name="footer" /></section>' }, Icon: true
   } } })
   await flushPromises()

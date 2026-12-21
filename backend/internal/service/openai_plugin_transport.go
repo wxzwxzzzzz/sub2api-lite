@@ -8,7 +8,7 @@ func (s *OpenAIGatewayService) SetPluginManager(manager *PluginManager) {
 
 // doOpenAIUpstream 只在 OpenAI OAuth 能力绑定已启用时把真实请求交给插件。
 // 插件返回标准 http.Response，响应解析、错误映射、SSE 和计费仍由现有核心链处理。
-func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL string, account *Account) (*http.Response, error) {
+func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL string, account *Account) (resp *http.Response, err error) {
 	if account != nil && account.Platform == PlatformOpenAI {
 		var proxyErr error
 		proxyURL, proxyErr = liteAccountProxyURL(request.Context(), s.accountRepo, account)
@@ -16,6 +16,12 @@ func (s *OpenAIGatewayService) doOpenAIUpstream(request *http.Request, proxyURL 
 			return nil, proxyErr
 		}
 	}
+	// Sample once on receipt. A long stream can finish after a newer 429.
+	defer func() {
+		if err == nil && resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			s.observeCodexHeaders(request.Context(), account, resp.Header)
+		}
+	}()
 	if s.pluginManager != nil {
 		response, handled, err := s.pluginManager.RoundTripOpenAIOAuth(request.Context(), request, proxyURL, account)
 		if handled {

@@ -1,6 +1,9 @@
 package admin
 
 import (
+	"context"
+	"net/http"
+
 	"github.com/Wei-Shaw/sub2api/internal/handler/dto"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -14,6 +17,38 @@ type SettingHandler struct {
 
 func NewSettingHandler(settingService *service.SettingService) *SettingHandler {
 	return &SettingHandler{settingService: settingService}
+}
+
+func (h *SettingHandler) VideoReadSettings(c *gin.Context) {
+	handleRuntimeSwitch(c, "视频理解", h.settingService.VideoReadEnabled, h.settingService.SetVideoReadEnabled)
+}
+
+func (h *SettingHandler) SubagentRoutingSettings(c *gin.Context) {
+	handleRuntimeSwitch(c, "子代理自动分流", h.settingService.SubagentRoutingEnabled, h.settingService.SetSubagentRoutingEnabled)
+}
+
+func handleRuntimeSwitch(c *gin.Context, name string, load func(context.Context) (bool, error), save func(context.Context, bool) error) {
+	ctx := c.Request.Context()
+	var enabled bool
+	var err error
+	if c.Request.Method == http.MethodPut {
+		var input struct {
+			Enabled *bool `json:"enabled" binding:"required"`
+		}
+		if c.ShouldBindJSON(&input) != nil {
+			response.BadRequest(c, "请设置"+name+"开关")
+			return
+		}
+		enabled = *input.Enabled
+		err = save(ctx, enabled)
+	} else {
+		enabled, err = load(ctx)
+	}
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"enabled": enabled})
 }
 
 // GetOverloadCooldownSettings 获取529过载冷却配置
