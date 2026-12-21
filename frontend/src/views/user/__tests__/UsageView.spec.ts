@@ -483,7 +483,7 @@ describe('user UsageView', () => {
     expect(getDashboardSnapshotV2).toHaveBeenCalledWith(expect.objectContaining({ native_compaction_v2: null }))
   })
 
-  it('excludes first-token wait by default and remembers the display choice without refetching', async () => {
+  it('includes first-token wait by default and remembers the display choice without refetching', async () => {
     const key = 'lite.usage.tpsExcludeFirstToken'
     const checkbox = '[data-testid="tps-exclude-first-token"]'
     const output = '[data-testid="latency-tps"]'
@@ -491,21 +491,22 @@ describe('user UsageView', () => {
     let wrapper = mountUsageView(false, true)
     try {
       await flushPromises()
-      expect(wrapper.get<HTMLInputElement>(checkbox).element.checked).toBe(true)
-      expect(wrapper.get(output).text()).toBe('303.3 tok/s')
-      expect(wrapper.get(output).attributes('title')).toBe('usage.outputTpsExcludingFirstTokenHint')
-      await wrapper.get(checkbox).setValue(false)
+      expect(wrapper.get<HTMLInputElement>(checkbox).element.checked).toBe(false)
+      expect(wrapper.text()).toContain('平均 TPS')
       expect(wrapper.get(output).text()).toBe('292.8 tok/s')
       expect(wrapper.get(output).attributes('title')).toBe('usage.outputTpsHint')
+      await wrapper.get(checkbox).setValue(true)
+      expect(wrapper.get(output).text()).toBe('303.3 tok/s')
+      expect(wrapper.get(output).attributes('title')).toBe('usage.outputTpsExcludingFirstTokenHint')
       expect(query).toHaveBeenCalledTimes(1)
       expect(getDashboardSnapshotV2).toHaveBeenCalledTimes(1)
       wrapper.unmount()
       wrapper = mountUsageView(false, true)
       await flushPromises()
-      expect(wrapper.get<HTMLInputElement>(checkbox).element.checked).toBe(false)
-      expect(wrapper.get(output).text()).toBe('292.8 tok/s')
-      await wrapper.get(checkbox).setValue(true)
+      expect(wrapper.get<HTMLInputElement>(checkbox).element.checked).toBe(true)
       expect(wrapper.get(output).text()).toBe('303.3 tok/s')
+      await wrapper.get(checkbox).setValue(false)
+      expect(wrapper.get(output).text()).toBe('292.8 tok/s')
       await wrapper.get('[data-testid="toggle-error-requests"]').trigger('click')
       expect(wrapper.find(checkbox).exists()).toBe(false)
     } finally {

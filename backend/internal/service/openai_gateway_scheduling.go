@@ -55,6 +55,10 @@ func explicitOpenAIHeaderSessionID(c *gin.Context) string {
 	return ""
 }
 
+// LiteHasSessionHeader distinguishes an explicit session signal from a cache key
+// or a content-derived fallback. Neither attests a customer identity.
+func LiteHasSessionHeader(c *gin.Context) bool { return explicitOpenAIHeaderSessionID(c) != "" }
+
 // ExtractSessionID extracts the raw session ID from headers or body without hashing.
 // Used by ForwardAsAnthropic to pass as prompt_cache_key for upstream cache.
 func (s *OpenAIGatewayService) ExtractSessionID(c *gin.Context, body []byte) string {

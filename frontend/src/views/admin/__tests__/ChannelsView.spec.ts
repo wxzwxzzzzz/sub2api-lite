@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ChannelsView from '../ChannelsView.vue'
 import type { Channel } from '@/api/channels'
 
-const api = vi.hoisted(() => ({ list: vi.fn(), preview: vi.fn(), save: vi.fn(), copyKey: vi.fn(), reset: vi.fn(), remove: vi.fn() }))
+const api = vi.hoisted(() => ({ report: vi.fn(), list: vi.fn(), preview: vi.fn(), save: vi.fn(), copyKey: vi.fn(), reset: vi.fn(), remove: vi.fn() }))
+vi.mock('@/api/poolObservation', () => ({ poolObservationAPI: api }))
 vi.mock('@/api/channels', () => ({ channelsAPI: api }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
 vi.mock('@/api/url', () => ({ siteConsole: true }))
@@ -63,6 +64,21 @@ describe('Lite channel connections', () => {
     expect(api.copyKey).toHaveBeenCalledWith(2)
     expect(clipboard.writeText).toHaveBeenCalledWith('test-secret')
     expect(view.html()).not.toContain('test-secret')
+    view.unmount()
+  })
+
+  it('opens observations on the selected pool and displays its saved template and floor', async () => {
+    api.report.mockResolvedValue({
+      config: { mode: 'observe', template: 'rotation', minimum_ready: 2, generation: 9 },
+      count: 0, dropped: 0, recent: [], metrics: []
+    })
+    const view = await openView()
+    await view.findAll('button').find(b => b.text() === '调度观察')!.trigger('click')
+    await flushPromises()
+    expect(api.report).toHaveBeenCalledWith(1)
+    expect(view.get('article').text()).toContain('换号池 · 可用下限 2')
+    expect(api.save).not.toHaveBeenCalled()
+    expect(api.copyKey).not.toHaveBeenCalled()
     view.unmount()
   })
 

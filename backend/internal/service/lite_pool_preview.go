@@ -29,19 +29,22 @@ type PoolPreviewInput struct {
 }
 
 type PoolPreviewMember struct {
-	ID            int64   `json:"id"`
-	Action        string  `json:"action"`
-	Reason        string  `json:"reason"`
-	ConflictPools []int64 `json:"conflict_pools,omitempty"`
-	DuplicateOf   int64   `json:"duplicate_of,omitempty"`
-	Load          *int    `json:"load"`
-	Waiting       *int    `json:"waiting"`
-	Limit         int     `json:"limit"`
-	LocalBindings *int    `json:"local_bindings"`
-	RecentUse     bool    `json:"recent_use"`
-	Recovering    bool    `json:"recovering"`
-	LowReserve    bool    `json:"low_reserve"`
-	ExitRisk      string  `json:"exit_risk,omitempty"`
+	ID               int64   `json:"id"`
+	Action           string  `json:"action"`
+	Reason           string  `json:"reason"`
+	ConflictPools    []int64 `json:"conflict_pools,omitempty"`
+	DuplicateOf      int64   `json:"duplicate_of,omitempty"`
+	Load             *int    `json:"load"`
+	Waiting          *int    `json:"waiting"`
+	Limit            int     `json:"limit"`
+	LocalBindings    *int    `json:"local_bindings"`
+	RecentTurns      int     `json:"recent_turns"`
+	RecentKnownReads int     `json:"recent_known_reads"`
+	RecentReads      int64   `json:"recent_reads"`
+	RecentUse        bool    `json:"recent_use"`
+	Recovering       bool    `json:"recovering"`
+	LowReserve       bool    `json:"low_reserve"`
+	ExitRisk         string  `json:"exit_risk,omitempty"`
 }
 
 type PoolPreview struct {
@@ -59,6 +62,8 @@ type PoolPreview struct {
 	Waiting        int                 `json:"waiting"`
 	LoadKnown      bool                `json:"load_known"`
 	FullPool       bool                `json:"full_pool"`
+	TrialBatch     int                 `json:"trial_batch"`
+	MinNewSessions int                 `json:"min_new_sessions"`
 }
 
 // Response ownership is local plus Redis. Only give the operator the process-local
@@ -185,6 +190,9 @@ func (s *OpenAIGatewayService) PreviewPool(ctx context.Context, channels *LiteCh
 		return nil, ErrLiteChannelChanged
 	}
 	model := strings.TrimSpace(in.Model)
+	if in.Template == "" {
+		in.Template = s.PoolObservationConfig(ch.ID).Template
+	}
 	if in.Template != "stable" && in.Template != "rotation" {
 		return nil, infraerrors.BadRequest("INVALID_POOL_TEMPLATE", "请选择稳定池或换号池")
 	}
@@ -258,7 +266,8 @@ func (s *OpenAIGatewayService) PreviewPool(ctx context.Context, channels *LiteCh
 	out.LoadKnown = err == nil && len(loads) == len(all)
 	now := time.Now()
 	bindings := s.localPoolBindings(ch.ID, now)
-	out.Observed = s.liteRouting.snapshot(ch.ID)
+	out.Observed = s.poolStatsSnapshot(ch.ID)
+	history := s.recentPoolActivity(ch.ID, now)
 	ctx = s.withOpenAIQuotaAutoPauseContext(ctx)
 	// Check comparable identities against other pools and retained members before additions.
 	identities := make(map[[32]byte]int64)
@@ -280,6 +289,11 @@ func (s *OpenAIGatewayService) PreviewPool(ctx context.Context, channels *LiteCh
 		if bindings != nil {
 			n := bindings[id]
 			member.LocalBindings = &n
+		}
+		if recent, ok := history[id]; ok {
+			member.RecentTurns = recent.turns
+			member.RecentKnownReads = recent.knownReads
+			member.RecentReads = recent.cached
 		}
 		candidate := automaticCandidateAt(a, now)
 		member.Recovering = candidate.recovering
@@ -338,7 +352,7 @@ func (s *OpenAIGatewayService) PreviewPool(ctx context.Context, channels *LiteCh
 				member.ExitRisk = "unknown_bindings"
 			case *member.LocalBindings > 0:
 				member.ExitRisk = "bound"
-			case member.RecentUse:
+			case member.RecentUse || member.RecentTurns > 0:
 				member.ExitRisk = "recent"
 			default:
 				member.ExitRisk = "verify"
@@ -350,6 +364,43 @@ func (s *OpenAIGatewayService) PreviewPool(ctx context.Context, channels *LiteCh
 	// Stable pools must retain sufficient existing members. A rotation can
 	// include qualified replacements, provided they are added before exits.
 	out.BelowFloor = out.ReadyAfter < in.MinimumReady || (in.Template == "stable" && out.RemainingReady < in.MinimumReady)
+	out.TrialBatch = min(5, out.ReadyAdditions)
+	// The established-pool scenario requires mature capacity to remain online.
+	if out.RemainingReady > 0 {
+		out.MinNewSessions = out.TrialBatch * 10
+	} else if out.ReadyBefore > 0 || out.TrialBatch < 3 {
+		out.TrialBatch = 0
+	}
 	out.NeedsReview = out.NeedsReview || out.BelowFloor || out.FullPool || len(out.Repeated) > 0 || !out.LoadKnown
 	return out, nil
+}
+
+type poolRecentActivity struct {
+	turns      int
+	knownReads int
+	cached     int64
+}
+
+func (s *OpenAIGatewayService) recentPoolActivity(group int64, now time.Time) map[int64]poolRecentActivity {
+	p := s.poolObserver.get(group)
+	if p == nil {
+		return nil
+	}
+	p.mu.RLock()
+	samples := slices.Clone(p.samples)
+	p.mu.RUnlock()
+	byAccount := make(map[int64]poolRecentActivity)
+	for _, row := range samples {
+		if now.Sub(row.At) > 10*time.Minute || row.Outcome != "success" {
+			continue
+		}
+		info := byAccount[row.Actual]
+		info.turns++
+		if row.Cached != nil {
+			info.knownReads++
+			info.cached += int64(*row.Cached)
+		}
+		byAccount[row.Actual] = info
+	}
+	return byAccount
 }

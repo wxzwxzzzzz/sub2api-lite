@@ -38,6 +38,12 @@ func (h *WorkspaceHandler) ListChannels(c *gin.Context) {
 	}
 	list, err := h.repo.ListChannels(c.Request.Context(), ownerID)
 	if !response.ErrorFrom(c, err) {
+		if role, _ := middleware.GetUserRoleFromContext(c); role == service.RoleAdmin && h.poolGateway != nil && list != nil {
+			for i := range list.Items {
+				cfg := h.poolGateway.PoolObservationConfig(list.Items[i].ID)
+				list.Items[i].Observation = &cfg
+			}
+		}
 		response.Success(c, list)
 	}
 }
@@ -61,6 +67,8 @@ func (h *WorkspaceHandler) SaveChannel(c *gin.Context) {
 			return
 		}
 	}
+	h.channelMu.Lock()
+	defer h.channelMu.Unlock()
 	groupID, key, err := h.repo.SaveChannel(c.Request.Context(), ownerID, id, input, newKey)
 	if response.ErrorFrom(c, err) {
 		return
@@ -97,12 +105,17 @@ func (h *WorkspaceHandler) ResetChannelKey(c *gin.Context) {
 		response.InternalError(c, "无法生成渠道密钥")
 		return
 	}
+	h.channelMu.Lock()
+	defer h.channelMu.Unlock()
 	old, err := h.repo.ResetChannelKey(c.Request.Context(), ownerID, id, input.Revision, key)
 	if response.ErrorFrom(c, err) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
 	defer cancel()
+	if h.poolGateway != nil {
+		h.poolGateway.ResetPoolObservation(id)
+	}
 	h.keys.InvalidateAuthCacheByKey(ctx, old)
 	response.Success(c, maskedKey(key))
 }
@@ -117,6 +130,8 @@ func (h *WorkspaceHandler) DeleteChannel(c *gin.Context) {
 		response.BadRequest(c, "请刷新后重试")
 		return
 	}
+	h.channelMu.Lock()
+	defer h.channelMu.Unlock()
 	old, err := h.repo.DeleteChannel(c.Request.Context(), ownerID, id, revision)
 	if response.ErrorFrom(c, err) {
 		return
@@ -128,6 +143,9 @@ func (h *WorkspaceHandler) DeleteChannel(c *gin.Context) {
 func (h *WorkspaceHandler) refreshChannel(c *gin.Context, id int64, key string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 5*time.Second)
 	defer cancel()
+	if h.poolGateway != nil {
+		h.poolGateway.ResetPoolObservation(id)
+	}
 	h.keys.InvalidateAuthCacheByKey(ctx, key)
 	h.gateway.RefreshLiteChannel(ctx, id)
 }

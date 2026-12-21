@@ -63,7 +63,7 @@ export function tpsSeverity(rate: number): LatencySeverity {
 // 仅影响使用记录的显示。未记录首字耗时时，沿用总耗时。
 export const usageOutputRate = (row: Pick<UsageLog,
   'output_tokens' | 'duration_ms' | 'image_count' | 'image_output_tokens' | 'billing_mode' | 'request_type'
-> & Partial<Pick<UsageLog, 'first_token_ms'>>, excludeFirstTokenTime = true): number | null => {
+> & Partial<Pick<UsageLog, 'first_token_ms'>>, excludeFirstTokenTime = false): number | null => {
   const { output_tokens: outputTokens, duration_ms: durationMs } = row
   const waitMs = excludeFirstTokenTime ? row.first_token_ms ?? 0 : 0
   if (row.image_count > 0 || row.image_output_tokens > 0

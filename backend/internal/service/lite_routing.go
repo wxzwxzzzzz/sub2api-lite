@@ -28,7 +28,6 @@ type liteAccountWork struct {
 type liteRoutingState struct {
 	mu      sync.Mutex
 	stats   LiteRoutingStats
-	pools   map[int64]*LitePoolStats
 	minute  int64
 	current map[int64]liteAccountWork
 	prior   map[int64]liteAccountWork
@@ -98,8 +97,7 @@ func (s *OpenAIGatewayService) recordLiteRoute(ctx context.Context, group, old i
 	work.turns++
 	r.current[id] = work
 	targets := []*LiteRoutingStats{&r.stats}
-	if group > 0 {
-		pool := r.pool(group, now)
+	if pool := sel.litePoolStats; pool != nil && pool.group == group {
 		pool.Read.add(usage.CacheReadInputTokens, usage.cacheReadZeroReported)
 		pool.Write.add(usage.CacheCreationInputTokens, usage.cacheWrite().CacheCreationReported)
 		targets = append(targets, &pool.LiteRoutingStats)
@@ -142,8 +140,6 @@ func (s *OpsService) LiteRoutingStats() *LiteRoutingStats {
 	return &stats
 }
 
-const litePoolStatsLimit = 256
-
 type liteCacheVolume struct {
 	Tokens  int64 `json:"tokens"`
 	Zero    int64 `json:"zero"`
@@ -161,43 +157,34 @@ func (v *liteCacheVolume) add(tokens int, reported bool) {
 	}
 }
 
-// LitePoolStats has exactly the same successful movable turns as the global
-// counters. There are no customer IDs, headers, request bodies or credentials.
+// LitePoolStats counts the same movable turns as the global counters while
+// observation is enabled. The selection pins this generation's counters so
+// requests in flight cannot repopulate a disabled or reconfigured pool.
 type LitePoolStats struct {
+	group int64
 	LiteRoutingStats
 	Since time.Time       `json:"since"`
 	Read  liteCacheVolume `json:"read"`
 	Write liteCacheVolume `json:"write"`
 }
 
-// Called under r.mu. Bound memory even if channels are repeatedly recreated.
-func (r *liteRoutingState) pool(group int64, now time.Time) *LitePoolStats {
-	if pool := r.pools[group]; pool != nil {
-		return pool
-	}
-	if r.pools == nil {
-		r.pools = make(map[int64]*LitePoolStats)
-	}
-	if len(r.pools) >= litePoolStatsLimit {
-		var oldest int64
-		for id, pool := range r.pools {
-			if oldest == 0 || pool.Since.Before(r.pools[oldest].Since) {
-				oldest = id
-			}
-		}
-		delete(r.pools, oldest)
-	}
-	pool := &LitePoolStats{Since: now}
-	r.pools[group] = pool
-	return pool
-}
-
-func (r *liteRoutingState) snapshot(group int64) *LitePoolStats {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if pool := r.pools[group]; pool != nil {
-		stats := *pool
-		return &stats
+func (o *poolObserver) statsFor(group int64) *LitePoolStats {
+	if pool := o.get(group); pool != nil {
+		return &pool.stats
 	}
 	return nil
+}
+
+func (s *OpenAIGatewayService) poolStatsSnapshot(group int64) *LitePoolStats {
+	pool := s.poolObserver.statsFor(group)
+	if pool == nil {
+		return nil
+	}
+	s.liteRouting.mu.Lock()
+	stats := *pool
+	s.liteRouting.mu.Unlock()
+	if stats.Turns == 0 {
+		return nil
+	}
+	return &stats
 }

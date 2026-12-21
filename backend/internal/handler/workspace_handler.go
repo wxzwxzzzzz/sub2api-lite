@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
@@ -15,6 +16,9 @@ import (
 )
 
 type WorkspaceHandler struct {
+	// Serialize observation revision checks with local channel mutations.
+	// The request path and sample collection never acquire this mutex.
+	channelMu   sync.Mutex
 	keys        *service.APIKeyService
 	gateway     *service.GatewayService
 	poolGateway *service.OpenAIGatewayService

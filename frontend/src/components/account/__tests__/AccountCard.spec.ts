@@ -19,6 +19,14 @@ function mountCard() {
 }
 
 describe('personal account card', () => {
+  it('displays pool membership only when provided by the account list', async () => {
+    const card = mountCard()
+    expect(card.find('[data-testid="account-pools"]').exists()).toBe(false)
+    await card.setProps({ account: { ...card.props('account'), pool_names: ['池 A', '池 B'] } })
+    expect(card.get('[data-testid="account-pools"]').text()).toContain('池 A、池 B')
+    card.unmount()
+  })
+
   it('separates the clock from the master switch and prioritizes a manual pause', async () => {
     const card = mountCard()
     const account: AccountListItem = {

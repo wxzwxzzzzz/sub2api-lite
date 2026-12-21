@@ -180,6 +180,10 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 	poolDenials := newCompositePoolPlatformDenials()
 	var lastPolicyFailure compositePoolAttemptPolicyFailure
 	selectionCtx := c.Request.Context()
+	var observation *service.PoolObservation
+	if reqStream && requestPlatform == service.PlatformOpenAI {
+		selectionCtx, observation = h.gatewayService.StartPoolObservation(selectionCtx, apiKey.GroupID, forwardModel, "chat", service.LiteHasSessionHeader(c), false)
+	}
 
 	for {
 		if failoverClientGone(c) {
@@ -344,6 +348,9 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		h.recordCyberPolicyIfMarked(c, apiKey, account, subscription, reqModel, err != nil, cyberBlockBodyChat, clientRequestedUsageFields(c, attemptPolicy.Mapping, reqModel, ""), service.HashUsageRequestPayload(body))
 
 		forwardDurationMs := time.Since(forwardStart).Milliseconds()
+		if observation != nil {
+			observation.Finish(c.Request.Context(), account.ID, result, err, c.Writer.Status() >= 400 && err == nil || service.GetOpsCyberPolicy(c) != nil)
+		}
 		h.commitOpenAIHTTPBinding(c, apiKey.GroupID, sessionHash, selection, result, err)
 		upstreamLatencyMs, _ := getContextInt64(c, service.OpsUpstreamLatencyMsKey)
 		responseLatencyMs := forwardDurationMs

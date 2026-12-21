@@ -23,6 +23,10 @@
         <span class="absolute left-0.5 top-0.5 h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform" :class="{ 'translate-x-3.5': account.schedulable }" />
       </button>
     </div>
+    <p v-if="account.pool_names?.length" class="truncate text-xs text-gray-500 dark:text-gray-400"
+      :title="account.pool_names.join('、')" data-testid="account-pools">
+      所属账号池 · {{ account.pool_names.join('、') }}
+    </p>
     <div class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-500 dark:text-gray-400">
       <button class="inline-flex shrink-0 items-center gap-1.5 font-medium" :class="status.color" :title="account.error_message || status.text" @click="emit('details')">
         <span class="h-1.5 w-1.5 rounded-full bg-current"></span>{{ status.text }}

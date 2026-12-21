@@ -7,6 +7,9 @@ import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Icon from '@/components/icons/Icon.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import { useAppStore } from '@/stores/app'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import type { ObservationConfig } from '@/api/poolObservation'
+import PoolObservationDialog from './PoolObservationDialog.vue'
 import PoolMemberPreview from './PoolMemberPreview.vue'
 import ChannelEditor from './ChannelEditor.vue'
 import ChannelConnection from './ChannelConnection.vue'
@@ -21,6 +24,7 @@ const query = shallowRef('')
 const editing = shallowRef<Channel | null | undefined>()
 const formError = shallowRef('')
 const preview = shallowRef<Channel>()
+const observing = shallowRef<Channel>()
 const connection = shallowRef<Channel>()
 const pending = shallowRef<{ kind: 'reset' | 'remove' | 'disable'; channel: Channel }>()
 const busy = computed(() => loading.value || saving.value)
@@ -62,6 +66,14 @@ async function reload() {
     failed.value = true
   } finally {
     loading.value = false
+  }
+}
+
+function updateObservation(config: ObservationConfig) {
+  const selected = observing.value
+  if (selected) {
+    channels.value = channels.value.map(ch => ch.id === selected.id && ch.revision === selected.revision
+      ? { ...ch, observation: config } : ch)
   }
 }
 
@@ -169,6 +181,10 @@ onMounted(reload)
               </span>
               <span v-else class="text-amber-600">需要重新分配账号</span>
             </dd>
+            <template v-if="ch.observation?.mode === 'observe'">
+              <dt class="text-gray-500 dark:text-gray-400">仅观察</dt>
+              <dd>{{ ch.observation.template === 'stable' ? '稳定池' : '换号池' }} · 可用下限 {{ ch.observation.minimum_ready }}</dd>
+            </template>
             <dt class="text-gray-500 dark:text-gray-400">模型</dt>
             <dd class="line-clamp-2 break-all">{{ ch.models.join(', ') || '全部可用模型' }}</dd>
             <dt class="text-gray-500 dark:text-gray-400">密钥</dt>
@@ -180,6 +196,7 @@ onMounted(reload)
             <button class="btn btn-secondary btn-sm gap-1.5 text-primary-600" :disabled="busy" @click="connection = ch">
               <Icon name="link" size="sm" />New API 接入
             </button>
+            <button class="btn btn-ghost btn-sm" :disabled="busy" @click="observing = ch">调度观察</button>
             <button class="btn btn-ghost btn-sm" :disabled="busy" @click="preview = ch">号池预览</button>
             <button class="btn btn-ghost btn-sm" :disabled="busy" @click="openEditor(ch)">{{ t('common.edit') }}</button>
             <button class="btn btn-ghost btn-sm" :disabled="busy" @click="pending = { kind: 'reset', channel: ch }">重置密钥</button>
@@ -188,7 +205,11 @@ onMounted(reload)
         </article>
       </div>
     </div>
-    <PoolMemberPreview v-if="preview" :channel="preview" :accounts="accounts" :channels="channels" @close="preview = undefined" />
+    <PoolObservationDialog v-if="observing" :channel="observing" :accounts="accounts" :channels="channels"
+      @changed="updateObservation" @close="observing = undefined" />
+    <BaseDialog v-if="preview" show :title="preview.name + ' · 号池预览'" width="extra-wide" @close="preview = undefined">
+      <PoolMemberPreview :channel="preview" :accounts="accounts" :channels="channels" :config="preview.observation" />
+    </BaseDialog>
     <ChannelEditor v-if="editing !== undefined" :channel="editing" :defaults="defaults" :accounts="accounts"
       :saving="saving" :error="formError" @save="save" @close="editing = undefined" />
     <ChannelConnection v-if="connection" :channel="connection" @close="connection = undefined" />

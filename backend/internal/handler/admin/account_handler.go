@@ -202,6 +202,7 @@ type AccountWithConcurrency struct {
 // for lite=1. It embeds dto.AccountListItem instead of the full dto.Account,
 // so groups/account_groups never appear in the list payload.
 type AccountListItemWithConcurrency struct {
+	PoolNames []string `json:"pool_names,omitempty"`
 	*dto.AccountListItem
 	CurrentConcurrency int                          `json:"current_concurrency"`
 	SchedulerScore     *AccountSchedulerScore       `json:"scheduler_score,omitempty"`
@@ -843,6 +844,14 @@ func (h *AccountHandler) List(c *gin.Context) {
 				CurrentWindowCost:  item.CurrentWindowCost,
 				ActiveSessions:     item.ActiveSessions,
 				CurrentRPM:         item.CurrentRPM,
+			}
+			if item.simpleMode {
+				// Reuse the groups loaded with this page, without exposing group configuration.
+				for _, group := range accounts[i].Groups {
+					if group != nil && group.Platform == service.PlatformOpenAI && group.Name != service.PersonalGroupName {
+						compact[i].PoolNames = append(compact[i].PoolNames, group.Name)
+					}
+				}
 			}
 		}
 		etag := buildAccountsListETag(compact, total, page, pageSize, platform, accountType, status, search, true)

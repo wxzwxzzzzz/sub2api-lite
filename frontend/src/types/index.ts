@@ -1354,7 +1354,7 @@ export interface Account {
 
 // The admin account list may return this compact shape when lite=1. Detail
 // operations still use Account from /admin/accounts/:id.
-export type AccountListItem = Omit<Account, 'groups'>
+export type AccountListItem = Omit<Account, 'groups'> & { pool_names?: string[] }
 
 export interface AccountSchedulerGroupScore {
   group_id?: number | null

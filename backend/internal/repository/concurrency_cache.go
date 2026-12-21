@@ -632,12 +632,17 @@ func runScriptInt64Pair(ctx context.Context, rdb *redis.Client, script *redis.Sc
 // operation so concurrent schedulers cannot all observe the same empty slot.
 // KEYS holds (regular, live) pairs. ARGV holds TTLs, request ID, the
 // preferred child position (zero for strict balancing), then hard limits.
+// Observation adds a trailing marker and optionally an owner wait key. Both
+// are ignored by selection, including child affinity and idempotent retries.
 var acquireLeastBusyScript = redis.NewScript(`
+	local slots = math.floor(#KEYS/2)
+	local observe = #ARGV == 5+slots
+	local sample = observe and {0,0,0} or nil
 	local now = tonumber(redis.call('TIME')[1])
 	local ttl, liveTTL, requestID = tonumber(ARGV[1]), tonumber(ARGV[2]), ARGV[3]
 	local best, minimum = 0, nil
 	local preferred, affinity = tonumber(ARGV[4]), 0
-	for i = 1, #KEYS, 2 do
+	for i = 1, 2*slots, 2 do
 		local key, live = KEYS[i], KEYS[i+1]
 		local pos = (i+1)/2
 		redis.call('ZREMRANGEBYSCORE', key, '-inf', now-ttl)
@@ -649,6 +654,7 @@ var acquireLeastBusyScript = redis.NewScript(`
 		end
 		local limit = tonumber(ARGV[4+pos])
 		local count = redis.call('ZCARD', key) + redis.call('ZCARD', live)
+		if observe then sample[3+pos] = count end
 		if preferred == pos and limit == 0 and count == 1 then
 			affinity = pos
 		end
@@ -665,15 +671,51 @@ var acquireLeastBusyScript = redis.NewScript(`
 		redis.call('ZADD', key, now, requestID)
 		redis.call('EXPIRE', key, ttl)
 	end
+	if observe then
+		sample[1], sample[2] = best, now
+		if #KEYS > 2*slots then
+			local waiting = redis.pcall('GET', KEYS[#KEYS])
+			if type(waiting) == 'string' and #waiting <= 9 and string.match(waiting, '^%d+$') then
+				sample[3] = tonumber(waiting)
+			elseif waiting ~= false then
+				sample[3] = -1
+			end
+		end
+		return sample
+	end
 	return {best, now}
 `)
+
+// Optional telemetry is best-effort. An incomplete response (e.g. an idempotent
+// Redis retry) must never invalidate an acquired slot or cause a second attempt.
+func decodePoolLoads(snapshot *service.PoolLoadSnapshot, raw any, n int) {
+	values, ok := raw.([]any)
+	if !ok || len(values) != 3+n {
+		return
+	}
+	waiting, ok := values[2].(int64)
+	if !ok || waiting < 0 {
+		return
+	}
+	loads := make([]int, n)
+	for i := range loads {
+		count, ok := values[i+3].(int64)
+		if !ok || count < 0 {
+			return
+		}
+		loads[i] = int(count)
+	}
+	snapshot.InFlight, snapshot.OwnerWaiting = loads, int(waiting)
+}
 
 func (c *concurrencyCache) AcquireLeastBusyAccount(ctx context.Context, candidates []service.AccountWithConcurrency, requestID string) (int64, error) {
 	if len(candidates) == 0 {
 		return 0, nil
 	}
-	keys := make([]string, 0, 2*len(candidates))
-	args := make([]any, 0, 4+len(candidates))
+	snapshot := service.PoolLoadsForObservation(ctx, len(candidates))
+	ownerInPool := false
+	keys := make([]string, 0, 2*len(candidates)+1)
+	args := make([]any, 0, 5+len(candidates))
 	args = append(args, c.slotTTLSeconds, liveLeaseTTLSeconds, requestID, 0)
 	for i, candidate := range candidates {
 		if candidate.ChildAffinity {
@@ -681,8 +723,28 @@ func (c *concurrencyCache) AcquireLeastBusyAccount(ctx context.Context, candidat
 		}
 		keys = append(keys, accountSlotKey(candidate.ID), liveAccountSlotKey(candidate.ID))
 		args = append(args, candidate.MaxConcurrency)
+		if snapshot != nil && candidate.ID == snapshot.OwnerID {
+			ownerInPool = true
+		}
 	}
-	pos, now, err := runScriptInt64Pair(ctx, c.rdb, acquireLeastBusyScript, keys, args...)
+	if snapshot != nil {
+		args = append(args, 1)
+		if ownerInPool {
+			keys = append(keys, accountWaitKey(snapshot.OwnerID))
+		}
+	}
+	raw, err := acquireLeastBusyScript.Run(ctx, c.rdb, keys, args...).Result()
+	if err != nil {
+		return 0, err
+	}
+	pos, err := redisScriptInt64At(raw, 0)
+	if err != nil || pos < 0 || pos > int64(len(candidates)) {
+		return 0, fmt.Errorf("invalid account selection position")
+	}
+	now, err := redisScriptInt64At(raw, 1)
+	if snapshot != nil {
+		decodePoolLoads(snapshot, raw, len(candidates))
+	}
 	if err != nil || pos == 0 {
 		return 0, err
 	}

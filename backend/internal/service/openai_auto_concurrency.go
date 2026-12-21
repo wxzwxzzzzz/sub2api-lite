@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"math"
 	"sort"
 	"strings"
@@ -116,7 +117,15 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 	}
 	scheduler := &defaultOpenAIAccountScheduler{service: s}
 	if req.SessionHash != "" && s.cache != nil {
-		req.StickyAccountID, _ = s.getStickySessionAccountID(ctx, req.GroupID, req.SessionHash)
+		var stickyErr error
+		req.StickyAccountID, stickyErr = s.getStickySessionAccountID(ctx, req.GroupID, req.SessionHash)
+		if obs, _ := ctx.Value(poolObservationContextKey{}).(*PoolObservation); obs != nil && !obs.selected && !obs.finished {
+			obs.bindingID = req.StickyAccountID
+			obs.ambiguous = stickyErr != nil && !errors.Is(stickyErr, ErrStickySessionNotFound)
+			if obs.ambiguous {
+				obs.row.Signal = "unverified"
+			}
+		}
 		ctx = withOpenAIImageSizeStickyAccount(ctx, req.StickyAccountID)
 	}
 	req.RequirePrivacySet = s.openAIGroupRequiresPrivacySet(ctx, req.GroupID)
@@ -265,6 +274,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		if req.SessionHash != "" && !req.PreserveStickyBinding && !spillover {
 			_ = s.bindOpenAIStickySessionDuringSelection(ctx, req.GroupID, req.SessionHash, id)
 		}
+		recordPoolSnapshot(ctx, req, candidates, fresh.ID)
 		decision.SelectedAccountID, decision.SelectedAccountType = fresh.ID, fresh.Type
 		decision.StickySessionHit = id == req.StickyAccountID
 		// The DB recheck has already returned the full, current account.
@@ -272,6 +282,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			Account: fresh, Acquired: true, ReleaseFunc: release,
 			stickySpillover: spillover,
 			liteAutomatic:   true,
+			litePoolStats:   s.poolObserver.statsFor(derefGroupID(req.GroupID)),
 		})
 		return
 	}

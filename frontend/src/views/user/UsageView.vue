@@ -258,7 +258,7 @@ const dateParams = computed(() => ({
 }))
 
 const activeTab = ref<'usage' | 'errors'>('usage')
-const excludeFirstTokenTime = useStorage('lite.usage.tpsExcludeFirstToken', true)
+const excludeFirstTokenTime = useStorage('lite.usage.tpsExcludeFirstToken', false)
 const errorViewEnabled = computed(() => appStore.cachedPublicSettings?.allow_user_view_error_requests ?? false)
 
 const filters = ref<UsageQueryParams>({

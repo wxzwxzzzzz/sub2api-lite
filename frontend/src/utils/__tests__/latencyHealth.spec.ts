@@ -47,9 +47,10 @@ describe('formatUsageOutputRate', () => {
     }
   )
 
-  it('excludes only the first-token wait by default and can include it again', () => {
+  it('includes first-token wait by default and can exclude it on request', () => {
     const timed = { ...row, first_token_ms: 7500 }
-    expect(formatUsageOutputRate(usageOutputRate(timed))).toBe('80.0 tok/s')
+    expect(formatUsageOutputRate(usageOutputRate(timed))).toBe('50.0 tok/s')
+    expect(formatUsageOutputRate(usageOutputRate(timed, true))).toBe('80.0 tok/s')
     expect(formatUsageOutputRate(usageOutputRate(timed, false))).toBe('50.0 tok/s')
     expect(formatUsageOutputRate(usageOutputRate({ ...row, first_token_ms: 0 }))).toBe('50.0 tok/s')
   })

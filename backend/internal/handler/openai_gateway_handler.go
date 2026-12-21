@@ -762,6 +762,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	poolDenials := newCompositePoolPlatformDenials()
 	var lastPolicyFailure compositePoolAttemptPolicyFailure
 	selectionCtx := c.Request.Context()
+	var observation *service.PoolObservation
+	if reqStream && requestPlatform == service.PlatformOpenAI && !imageIntent && !videoRead && !legacyCompact && !nativeV2 {
+		selectionCtx, observation = h.gatewayService.StartPoolObservation(selectionCtx, apiKey.GroupID, forwardModel, "responses", service.LiteHasSessionHeader(c), previousResponseID != "")
+	}
 	var (
 		requestPayloadHashComputed bool
 		requestPayloadHashValue    string
@@ -1070,6 +1074,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			h.recordCyberPolicyIfMarked(c, apiKey, account, subscription, reqModel, err != nil && result == nil, sessionHashBody, clientRequestedUsageFields(c, attemptPolicy.Mapping, reqModel, ""), getRequestPayloadHash())
 		}
 		forwardDurationMs := time.Since(forwardStart).Milliseconds()
+		if observation != nil {
+			observation.Finish(c.Request.Context(), account.ID, result, err, c.Writer.Status() >= 400 && err == nil || service.GetOpsCyberPolicy(c) != nil)
+		}
 		// A stateless video turn can prefer the current owner, but must never
 		// replace the text conversation's binding when that owner lacks video.
 		if !videoRead {

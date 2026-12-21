@@ -10,7 +10,7 @@
       <span class="font-medium tabular-nums" :class="duration && LATENCY_TEXT_CLASSES[duration]">
         {{ formatDuration(row.duration_ms) }}
       </span>
-      <span>{{ t('usage.outputTps') }}</span>
+      <span>{{ excludeFirstTokenTime ? t('usage.outputTps') : '平均 TPS' }}</span>
       <span
         data-testid="latency-tps" class="font-medium tabular-nums"
         :class="speed && LATENCY_TEXT_CLASSES[speed]" :title="t(excludeFirstTokenTime ? 'usage.outputTpsExcludingFirstTokenHint' : 'usage.outputTpsHint')"
@@ -40,7 +40,7 @@ import {
   usageOutputRate,
 } from '@/utils/latencyHealth'
 
-const { row, excludeFirstTokenTime = true } = defineProps<{ row: UsageLog, excludeFirstTokenTime?: boolean }>()
+const { row, excludeFirstTokenTime = false } = defineProps<{ row: UsageLog, excludeFirstTokenTime?: boolean }>()
 const first = computed(() => row.first_token_ms == null ? null : firstTokenSeverity(row.first_token_ms))
 const duration = computed(() => row.duration_ms == null ? null : durationSeverity(row.duration_ms))
 const tps = computed(() => usageOutputRate(row, excludeFirstTokenTime))

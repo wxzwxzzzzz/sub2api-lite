@@ -1,3 +1,4 @@
+import type { ObservationConfig } from './poolObservation'
 import type { LiteRoutingStats } from './admin/ops'
 import { apiClient } from './client'
 
@@ -16,6 +17,7 @@ export interface ChannelConfig {
 export interface Channel extends ChannelConfig {
   id: number
   is_default: boolean
+  observation?: ObservationConfig
   masked_key: string
   last_used_at: string | null
 }
@@ -39,6 +41,9 @@ export interface PreviewMember {
   limit: number
   local_bindings: number | null
   recent_use: boolean
+  recent_turns: number
+  recent_known_reads: number
+  recent_reads: number
   recovering: boolean
   low_reserve: boolean
   exit_risk?: string
@@ -58,6 +63,8 @@ export interface PoolPreview {
   waiting: number
   load_known: boolean
   full_pool: boolean
+  trial_batch: number
+  min_new_sessions: number
   observed: (LiteRoutingStats & { since: string; read: CacheVolume; write: CacheVolume }) | null
 }
 

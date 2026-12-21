@@ -31,6 +31,7 @@ type LiteChannelConfig struct {
 }
 
 type LiteChannel struct {
+	Observation *PoolObservationConfig `json:"observation,omitempty"`
 	LiteChannelConfig
 	ID         int64      `json:"id"`
 	Default    bool       `json:"is_default"`

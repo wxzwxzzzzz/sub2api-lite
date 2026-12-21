@@ -77,6 +77,8 @@ func TestLitePoolPreviewReadOnly(t *testing.T) {
 	require.Equal(t, []int64{30}, preview.Following)
 	require.Equal(t, 1, preview.RemainingReady)
 	require.Equal(t, 2, preview.ReadyAdditions)
+	require.Equal(t, 2, preview.TrialBatch)
+	require.Equal(t, 20, preview.MinNewSessions)
 	require.Equal(t, 3, preview.ReadyAfter)
 	require.True(t, preview.BelowFloor)
 	input.Template = "rotation"
@@ -117,6 +119,9 @@ func TestLitePoolPreviewReadOnly(t *testing.T) {
 func TestLitePoolStatsSeparateReportedZeroAndUnknown(t *testing.T) {
 	s := &OpenAIGatewayService{cache: &liteStickyCache{}}
 	a, b := int64(8), int64(9)
+	for _, group := range []int64{a, b} {
+		require.NoError(t, s.SetPoolObservation(group, PoolObservationConfig{Mode: "observe", Template: "stable", MinimumReady: 1}))
+	}
 	record := func(group int64, raw string, canceled bool) {
 		t.Helper()
 		usage, ok := openAIUsageFromGJSON(gjson.Parse(raw))
@@ -127,7 +132,7 @@ func TestLitePoolStatsSeparateReportedZeroAndUnknown(t *testing.T) {
 			cancel()
 			ctx = c
 		}
-		sel := &AccountSelectionResult{Account: &Account{ID: 7}, liteAutomatic: true}
+		sel := &AccountSelectionResult{Account: &Account{ID: 7}, liteAutomatic: true, litePoolStats: s.poolObserver.statsFor(group)}
 		require.NoError(t, s.CommitOpenAIForward(ctx, &group, "same-signal", sel, &OpenAIForwardResult{Usage: usage}, nil))
 	}
 	record(a, `{"input_tokens":100,"input_tokens_details":{"cached_tokens":40},"cache_creation_input_tokens":10}`, false)
@@ -135,7 +140,7 @@ func TestLitePoolStatsSeparateReportedZeroAndUnknown(t *testing.T) {
 	record(a, `{"input_tokens":100,"cached_tokens":null}`, false)
 	record(b, `{"input_tokens":100,"cache_read_tokens":20}`, false)
 	record(b, `{"input_tokens":100,"cached_tokens":10}`, true)
-	one, two := s.liteRouting.snapshot(a), s.liteRouting.snapshot(b)
+	one, two := s.poolStatsSnapshot(a), s.poolStatsSnapshot(b)
 	require.NotNil(t, one)
 	require.NotNil(t, two)
 	require.EqualValues(t, 3, one.Turns)
@@ -144,29 +149,38 @@ func TestLitePoolStatsSeparateReportedZeroAndUnknown(t *testing.T) {
 	require.EqualValues(t, 1, two.Turns)
 	require.Equal(t, liteCacheVolume{Tokens: 20}, two.Read)
 	require.Equal(t, liteCacheVolume{Unknown: 1}, two.Write)
-	require.Nil(t, s.liteRouting.snapshot(10))
+	require.Nil(t, s.poolStatsSnapshot(10))
 	require.EqualValues(t, 4, s.liteRouting.stats.Turns)
 }
 
 func TestLitePoolConcurrentSnapshots(t *testing.T) {
 	s := &OpenAIGatewayService{}
-	sel := &AccountSelectionResult{Account: &Account{ID: 8}}
+	cfg := PoolObservationConfig{Mode: "observe", Template: "stable", MinimumReady: 1}
 	var wg sync.WaitGroup
 	for group := int64(1); group <= 4; group++ {
+		require.NoError(t, s.SetPoolObservation(group, cfg))
+		sel := &AccountSelectionResult{Account: &Account{ID: 8}, litePoolStats: s.poolObserver.statsFor(group)}
 		wg.Go(func() {
 			for range 100 {
 				s.recordLiteRoute(t.Context(), group, 8, false, sel, OpenAIUsage{})
-				_ = s.liteRouting.snapshot(1)
+				_ = s.poolStatsSnapshot(1)
 			}
 		})
 	}
 	wg.Wait()
 	require.EqualValues(t, 400, s.liteRouting.stats.StickyHits)
-	require.EqualValues(t, 100, s.liteRouting.snapshot(1).StickyHits)
-	for i := range litePoolStatsLimit {
-		s.recordLiteRoute(t.Context(), int64(5+i), 8, false, sel, OpenAIUsage{})
+	require.EqualValues(t, 100, s.poolStatsSnapshot(1).StickyHits)
+	for group := int64(5); group <= maxObservedPools; group++ {
+		require.NoError(t, s.SetPoolObservation(group, cfg))
 	}
-	require.Len(t, s.liteRouting.pools, litePoolStatsLimit)
+	require.Error(t, s.SetPoolObservation(maxObservedPools+1, cfg))
+	stale := &AccountSelectionResult{Account: &Account{ID: 8}, litePoolStats: s.poolObserver.statsFor(1)}
+	s.ResetPoolObservation(1)
+	require.Nil(t, s.poolStatsSnapshot(1))
+	require.NoError(t, s.SetPoolObservation(1, cfg))
+	s.recordLiteRoute(t.Context(), 1, 8, false, stale, OpenAIUsage{})
+	require.Nil(t, s.poolStatsSnapshot(1))
+	require.EqualValues(t, 401, s.liteRouting.stats.StickyHits)
 }
 
 func TestLitePreviewDoesNotClearCooldownOrNotifyWorkers(t *testing.T) {
@@ -180,4 +194,26 @@ func TestLitePreviewDoesNotClearCooldownOrNotifyWorkers(t *testing.T) {
 	s.openaiAccountRuntimeBlockUntil.Delete(a.ID)
 	a.Extra = map[string]any{LiteProxyChoiceKey: 42}
 	require.Equal(t, "proxy", s.previewEligibility(t.Context(), automaticCandidateAt(a, now), nil, "", now))
+}
+
+func TestLitePoolObservationConcurrentReads(t *testing.T) {
+	svc := &OpenAIGatewayService{}
+	var group int64 = 80
+	cfg := PoolObservationConfig{Mode: "observe", Template: "stable", MinimumReady: 1}
+	require.NoError(t, svc.SetPoolObservation(group, cfg))
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			for range 75 {
+				ctx, obs := svc.StartPoolObservation(t.Context(), &group, "model", "chat", true, false)
+				obs.Finish(ctx, 7, &OpenAIForwardResult{}, nil, false)
+			}
+		})
+	}
+	for range 20 {
+		svc.PoolReport(group, time.Now())
+	}
+	wg.Wait()
+	report := svc.PoolReport(group, time.Now())
+	require.EqualValues(t, 750, report.Count+int(report.Dropped))
 }
