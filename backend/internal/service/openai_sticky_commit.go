@@ -13,6 +13,7 @@ type pendingBinding struct {
 	hash     string
 	previous atomic.Int64
 	subagent *codexSubagentRoute
+	large    bool
 }
 
 // WithDeferredOpenAIBinding keeps the scheduler read-only until a turn succeeds.
@@ -47,12 +48,19 @@ func (s *OpenAIGatewayService) CommitOpenAIForward(ctx context.Context, groupID 
 	p := pendingOpenAIBinding(ctx, hash)
 	if p == nil || s == nil || s.cache == nil || forwardErr != nil || ctx.Err() != nil ||
 		result == nil || result.ClientDisconnect || !result.SucceededForScheduling() ||
-		selection == nil || selection.Account == nil || selection.stickySpillover ||
-		preserveOpenAIGuardianParentBinding(ctx, hash) {
+		selection == nil || selection.Account == nil || preserveOpenAIGuardianParentBinding(ctx, hash) {
 		return nil
 	}
 	accountID := selection.Account.ID
 	if accountID <= 0 {
+		return nil
+	}
+	if selection.liteAutomatic {
+		// Capture the original owner before binding. Classify any switch only
+		// after the binding attempt, so a status lookup cannot delay it.
+		defer s.recordLiteRoute(ctx, p.previous.Load(), p.subagent != nil, selection, result.Usage)
+	}
+	if selection.stickySpillover {
 		return nil
 	}
 	var replace []int64

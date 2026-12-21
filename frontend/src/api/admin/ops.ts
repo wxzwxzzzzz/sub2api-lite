@@ -326,6 +326,7 @@ export interface PlatformConcurrencyInfo {
   max_capacity: number
   load_percentage: number
   waiting_in_queue: number
+  automatic_count?: number
 }
 
 export interface GroupConcurrencyInfo {
@@ -336,6 +337,7 @@ export interface GroupConcurrencyInfo {
   max_capacity: number
   load_percentage: number
   waiting_in_queue: number
+  automatic_count?: number
 }
 
 export interface AccountConcurrencyInfo {
@@ -348,6 +350,19 @@ export interface AccountConcurrencyInfo {
   max_capacity: number
   load_percentage: number
   waiting_in_queue: number
+  automatic?: boolean
+}
+
+export interface LiteRoutingStats {
+  turns: number
+  bound_turns: number
+  sticky_hits: number
+  child_assignments: number
+  spillovers: number
+  quota_switches: number
+  degraded_switches: number
+  other_switches: number
+  switch_miss_tokens: number
 }
 
 export interface OpsConcurrencyStatsResponse {
@@ -356,6 +371,7 @@ export interface OpsConcurrencyStatsResponse {
   group: Record<string, GroupConcurrencyInfo>
   account: Record<string, AccountConcurrencyInfo>
   timestamp?: string
+  routing?: LiteRoutingStats | null
 }
 
 export async function getConcurrencyStats(platform?: string, groupId?: number | null): Promise<OpsConcurrencyStatsResponse> {
@@ -405,6 +421,7 @@ export interface AccountAvailability {
   overload_remaining_sec?: number
   has_error: boolean
   error_message?: string
+  category?: string
 }
 
 export interface OpsAccountAvailabilityStatsResponse {

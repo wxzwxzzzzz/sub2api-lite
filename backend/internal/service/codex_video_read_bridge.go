@@ -779,6 +779,8 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 			return nil, openaivideo.NewPostUploadStatusError(resp.StatusCode)
 		}
 
+		s.observeCodexHeaders(turnReqCtx, account, resp.Header)
+
 		rawRespBody, readErr := readOpenAIVideoTurnResponseBody(
 			resp.Body,
 			isEventStreamResponse(resp.Header),
@@ -792,12 +794,6 @@ func (s *OpenAIGatewayService) forwardOpenAICodexVideoRead(
 				recordTurnUsage(partialUsage, serviceTier, observedTier)
 			}
 			return nil, readErr
-		}
-
-		if account.UsesOpenAICodexProtocol() && !account.IsShadow() {
-			if snapshot := ParseCodexRateLimitHeaders(resp.Header); snapshot != nil {
-				s.updateCodexUsageSnapshot(turnReqCtx, account.ID, snapshot)
-			}
 		}
 
 		if workingLease != nil && len(rawRespBody) > 0 {

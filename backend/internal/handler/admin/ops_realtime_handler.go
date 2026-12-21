@@ -65,6 +65,9 @@ func (h *OpsHandler) GetConcurrencyStats(c *gin.Context) {
 	if collectedAt != nil {
 		payload["timestamp"] = collectedAt.UTC()
 	}
+	if (platformFilter == "" || platformFilter == service.PlatformOpenAI) && groupID == nil {
+		payload["routing"] = h.opsService.LiteRoutingStats()
+	}
 	response.Success(c, payload)
 }
 

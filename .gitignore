@@ -147,6 +147,11 @@ docs/*
 docs/screenshots/*
 !docs/screenshots/lite-accounts.png
 !docs/screenshots/lite-inventory.png
+!docs/screenshots/lite-home.png
+!docs/screenshots/lite-operations.png
+!docs/screenshots/lite-usage.png
+!docs/screenshots/lite-merchants.png
+!docs/screenshots/lite-routing.svg
 .serena/
 .codex/
 frontend/coverage/

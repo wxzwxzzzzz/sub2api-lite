@@ -208,3 +208,74 @@ func TestCodexSubagentIndexBound(t *testing.T) {
 	require.ErrorIs(t, h.db.ZScore(ctx, key, "0").Err(), redis.Nil)
 	require.NoError(t, h.db.ZScore(ctx, key, "latest").Err())
 }
+
+func TestLiteSubagentAffinity(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		fixed int
+		share bool
+	}{
+		{"light", 0, true}, {"fixed", 2, false}, {"low reserve", 0, false},
+		{"recovering", 0, false}, {"recent work", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := liteAccount(1, tc.fixed)
+			switch tc.name {
+			case "low reserve":
+				a.Extra = map[string]any{"codex_7d_used_percent": 90, "codex_7d_reset_at": time.Now().Add(time.Hour).Format(time.RFC3339)}
+			case "recovering":
+				a.Extra = map[string]any{service.LiteRecoveredAtKey: time.Now().Add(-time.Minute).Format(time.RFC3339)}
+			}
+			h := newSubagentRoutingTest(t, a, liteAccount(2, 0))
+			start := func(want int64) childTurn {
+				t.Helper()
+				turn, err := h.childTurn(t.Context(), "child", "")
+				require.NoError(t, err)
+				require.Equal(t, want, turn.sel.Account.ID)
+				return turn
+			}
+			h.finishChild(t, start(1), nil)
+			if tc.name == "recent work" {
+				for range 3 {
+					turn := start(1)
+					result := &service.OpenAIForwardResult{Usage: service.OpenAIUsage{InputTokens: 2000, CacheReadInputTokens: 1000}}
+					require.NoError(t, h.gateway.CommitOpenAIForward(turn.ctx, nil, turn.hash, turn.sel, result, nil))
+					turn.sel.ReleaseFunc()
+				}
+			}
+			busy := start(1)
+			if tc.share {
+				second := start(1)
+				h.finishChild(t, start(2), nil)
+				h.finishChild(t, second, nil)
+			} else {
+				h.finishChild(t, start(2), nil)
+			}
+			h.finishChild(t, busy, nil)
+			h.finishChild(t, start(1), nil)
+			h.counts(t, 0, 0)
+		})
+	}
+}
+
+func TestLiteSubagentAffinityRetry(t *testing.T) {
+	h := newLiteConcurrencyTest(t, liteAccount(1, 0), liteAccount(2, 0), liteAccount(3, 0))
+	cache, ok := h.cache.(service.LeastBusyAccountCache)
+	require.True(t, ok)
+	take := func(id int64, key string, candidates ...service.AccountWithConcurrency) {
+		t.Helper()
+		got, err := cache.AcquireLeastBusyAccount(t.Context(), candidates, key)
+		require.NoError(t, err)
+		require.Equal(t, id, got)
+	}
+	one := service.AccountWithConcurrency{ID: 1, ChildAffinity: true}
+	two := service.AccountWithConcurrency{ID: 2}
+	three := service.AccountWithConcurrency{ID: 3}
+	take(1, "busy", one)
+	take(3, "retry", three)
+	take(3, "retry", one, two, three)
+	h.counts(t, 1, 0, 1)
+	one.MaxConcurrency = 1
+	take(2, "fixed", one, two, three)
+	h.counts(t, 1, 1, 1)
+}

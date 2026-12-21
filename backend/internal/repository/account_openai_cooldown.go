@@ -41,6 +41,7 @@ func (r *accountRepository) SaveOpenAIQuotaWindows(ctx context.Context, a *servi
  WHERE a.id=$1 AND a.deleted_at IS NULL AND a.platform='openai' AND a.type='oauth'
    AND a.parent_account_id IS NULL AND a.rate_limited_at IS NOT DISTINCT FROM $2
    AND a.rate_limit_reset_at IS NOT DISTINCT FROM $3 AND a.proxy_id IS NOT DISTINCT FROM $4
+   AND COALESCE(lite_observed_time(a.extra->>'codex_usage_updated_at'),'-infinity') <= lite_observed_time(($7::jsonb)->>'codex_usage_updated_at')
    AND sha256(convert_to(a.credentials->>'access_token','UTF8'))=$5
    AND COALESCE(NULLIF(a.credentials->>'chatgpt_account_id',''),a.credentials->>'organization_id','')=$9
    AND NOT EXISTS (SELECT FROM lite_current_access c WHERE c.account_id=a.id)
@@ -61,4 +62,16 @@ FROM observed o WHERE a.id=o.id`,
 		r.syncSchedulerAccountSnapshotDetached(ctx, a.ID)
 	}
 	return n > 0, err
+}
+
+// LiteSwitchStatus reads only the old account's scheduling state. Failure to
+// classify a handoff must not affect forwarding or its sticky binding.
+func (r *accountRepository) LiteSwitchStatus(ctx context.Context, id int64) (bool, bool, error) {
+	var exhausted, degraded bool
+	err := scanSingleRow(ctx, r.sql, `SELECT COALESCE(
+ (lite_used_percent(extra->>'codex_5h_used_percent')>=100 AND lite_observed_time(extra->>'codex_5h_reset_at')>now()) OR
+ (lite_used_percent(extra->>'codex_7d_used_percent')>=100 AND lite_observed_time(extra->>'codex_7d_reset_at')>now()),false),
+ NOT schedulable AND COALESCE(disable_reason='degraded',false)
+ FROM accounts WHERE id=$1 AND deleted_at IS NULL`, []any{id}, &exhausted, &degraded)
+	return exhausted, degraded, err
 }

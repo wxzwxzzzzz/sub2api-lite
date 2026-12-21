@@ -630,11 +630,13 @@ func runScriptInt64Pair(ctx context.Context, rdb *redis.Client, script *redis.Sc
 
 // Candidates arrive in tie-break order. Count and reserve in one Redis
 // operation so concurrent schedulers cannot all observe the same empty slot.
-// KEYS holds (regular, live) pairs. ARGV holds TTLs, request ID and limits.
+// KEYS holds (regular, live) pairs. ARGV holds TTLs, request ID, the
+// preferred child position (zero for strict balancing), then hard limits.
 var acquireLeastBusyScript = redis.NewScript(`
 	local now = tonumber(redis.call('TIME')[1])
 	local ttl, liveTTL, requestID = tonumber(ARGV[1]), tonumber(ARGV[2]), ARGV[3]
 	local best, minimum = 0, nil
+	local preferred, affinity = tonumber(ARGV[4]), 0
 	for i = 1, #KEYS, 2 do
 		local key, live = KEYS[i], KEYS[i+1]
 		local pos = (i+1)/2
@@ -642,14 +644,21 @@ var acquireLeastBusyScript = redis.NewScript(`
 		redis.call('ZREMRANGEBYSCORE', live, '-inf', now-liveTTL)
 		-- A retried command must never put the same request on two accounts.
 		if redis.call('ZSCORE', key, requestID) then
-			best = pos
+			best, affinity = pos, 0
 			break
 		end
-		local limit = tonumber(ARGV[3+pos])
+		local limit = tonumber(ARGV[4+pos])
 		local count = redis.call('ZCARD', key) + redis.call('ZCARD', live)
+		if preferred == pos and limit == 0 and count == 1 then
+			affinity = pos
+		end
 		if (limit == 0 or count < limit) and (not minimum or count < minimum) then
 			best, minimum = pos, count
 		end
+	end
+	-- Only tolerate one extra live request. A retry always keeps its slot.
+	if affinity > 0 and minimum == 0 then
+		best = affinity
 	end
 	if best > 0 then
 		local key = KEYS[2*best-1]
@@ -664,9 +673,12 @@ func (c *concurrencyCache) AcquireLeastBusyAccount(ctx context.Context, candidat
 		return 0, nil
 	}
 	keys := make([]string, 0, 2*len(candidates))
-	args := make([]any, 0, 3+len(candidates))
-	args = append(args, c.slotTTLSeconds, liveLeaseTTLSeconds, requestID)
-	for _, candidate := range candidates {
+	args := make([]any, 0, 4+len(candidates))
+	args = append(args, c.slotTTLSeconds, liveLeaseTTLSeconds, requestID, 0)
+	for i, candidate := range candidates {
+		if candidate.ChildAffinity {
+			args[3] = i + 1
+		}
 		keys = append(keys, accountSlotKey(candidate.ID), liveAccountSlotKey(candidate.ID))
 		args = append(args, candidate.MaxConcurrency)
 	}

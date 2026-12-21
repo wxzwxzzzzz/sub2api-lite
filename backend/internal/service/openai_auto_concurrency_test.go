@@ -196,3 +196,34 @@ func TestLiteAutomaticResetTiers(t *testing.T) {
 		require.True(t, earlier.before(later, 0))
 	}
 }
+
+func TestLiteAutomaticLargeContext(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	early := &Account{ID: 1, Extra: map[string]any{
+		"codex_5h_used_percent": 90, "codex_5h_reset_at": now.Add(time.Minute).Format(time.RFC3339),
+	}}
+	other := automaticCandidateAt(&Account{ID: 2}, now)
+	first := automaticCandidateAt(early, now)
+	require.True(t, first.before(other, 0))
+	require.False(t, first.beforeForRequest(other, 0, true))
+	require.True(t, first.beforeForRequest(other, 1, true))
+	early.Extra["codex_5h_used_percent"] = 89
+	require.True(t, automaticCandidateAt(early, now).beforeForRequest(other, 0, true))
+	early.Extra[LiteRecoveredAtKey] = now.Add(-14 * time.Minute).Format(time.RFC3339)
+	first = automaticCandidateAt(early, now)
+	require.True(t, first.recovering)
+	require.False(t, first.exhausted)
+	require.False(t, first.beforeForRequest(other, 0, true))
+	require.True(t, first.beforeForRequest(other, 1, true))
+	require.False(t, automaticCandidateAt(early, now.Add(time.Minute)).recovering)
+	other.Priority = 1
+	require.True(t, first.beforeForRequest(other, 0, true))
+
+	svc := &OpenAIGatewayService{}
+	for _, size := range []int{256<<10 - 1, 256 << 10} {
+		ctx, hash := svc.WithOpenAIThreadBinding(t.Context(), nil, make([]byte, size), "root", "model", PlatformOpenAI)
+		pending := pendingOpenAIBinding(ctx, hash)
+		require.NotNil(t, pending)
+		require.Equal(t, size >= 256<<10, pending.large)
+	}
+}

@@ -1141,6 +1141,11 @@ func (r *accountRepository) ListOpsAccountsForStats(ctx context.Context, platfor
 			dbaccount.FieldID,
 			dbaccount.FieldName,
 			dbaccount.FieldPlatform,
+			dbaccount.FieldType,
+			dbaccount.FieldExtra,
+			dbaccount.FieldParentAccountID,
+			dbaccount.FieldExpiresAt,
+			dbaccount.FieldAutoPauseOnExpired,
 			dbaccount.FieldConcurrency,
 			dbaccount.FieldLoadFactor,
 			dbaccount.FieldStatus,
@@ -2741,7 +2746,29 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 			client = tx.Client()
 		}
 	}
-	extraExpression := "COALESCE(extra, '{}'::jsonb) || $1::jsonb"
+	// An older response may still contain independent credit or settings
+	// changes. Compare timestamps under the row lock and omit only its windows.
+	args := []any{string(payload), id}
+	patch := "$1::jsonb"
+	if _, sampled := updates["codex_usage_updated_at"]; sampled {
+		keep := make(map[string]any)
+		for key, value := range updates {
+			if key != "codex_usage_updated_at" && key != "codex_usage_source" &&
+				!strings.HasPrefix(key, "codex_primary_") && !strings.HasPrefix(key, "codex_secondary_") &&
+				!strings.HasPrefix(key, "codex_5h_") && !strings.HasPrefix(key, "codex_7d_") {
+				keep[key] = value
+			}
+		}
+		other, err := json.Marshal(keep)
+		if err != nil {
+			return err
+		}
+		args = append(args, string(other))
+		patch = `CASE WHEN lite_observed_time(extra->>'codex_usage_updated_at') >
+			COALESCE(lite_observed_time(($1::jsonb)->>'codex_usage_updated_at'), '-infinity')
+			THEN $3::jsonb ELSE $1::jsonb END`
+	}
+	extraExpression := "COALESCE(extra, '{}'::jsonb) || " + patch
 	if service.ShouldEnsureCodexFingerprintSeedForExtraUpdates(updates) {
 		extraExpression = ensureCodexFingerprintSeedSQL(extraExpression)
 	}
@@ -2753,7 +2780,7 @@ func (r *accountRepository) UpdateExtra(ctx context.Context, id int64, updates m
 	result, err := client.ExecContext(
 		ctx,
 		"UPDATE accounts SET extra = "+extraExpression+", updated_at = NOW()"+where,
-		string(payload), id,
+		args...,
 	)
 
 	if err != nil {

@@ -157,6 +157,11 @@ func (s *OpsService) GetConcurrencyStats(
 			}
 		}
 
+		capacity := int64(acc.ConcurrencyLimit())
+		var automatic int64
+		if acc.AutomaticConcurrency() {
+			automatic = 1
+		}
 		load := loadMap[acc.ID]
 		currentInUse := int64(0)
 		waiting := int64(0)
@@ -184,7 +189,8 @@ func (s *OpsService) GetConcurrencyStats(
 				GroupID:        displayGroupID,
 				GroupName:      displayGroupName,
 				CurrentInUse:   currentInUse,
-				MaxCapacity:    int64(acc.Concurrency),
+				MaxCapacity:    capacity,
+				Automatic:      automatic == 1,
 				WaitingInQueue: waiting,
 			}
 			if info.MaxCapacity > 0 {
@@ -201,7 +207,8 @@ func (s *OpsService) GetConcurrencyStats(
 				}
 			}
 			p := platform[acc.Platform]
-			p.MaxCapacity += int64(acc.Concurrency)
+			p.MaxCapacity += capacity
+			p.AutomaticCount += automatic
 			p.CurrentInUse += currentInUse
 			p.WaitingInQueue += waiting
 		}
@@ -224,7 +231,8 @@ func (s *OpsService) GetConcurrencyStats(
 				// Groups are expected to be platform-scoped. If mismatch is observed, avoid misleading labels.
 				g.Platform = ""
 			}
-			g.MaxCapacity += int64(acc.Concurrency)
+			g.MaxCapacity += capacity
+			g.AutomaticCount += automatic
 			g.CurrentInUse += currentInUse
 			g.WaitingInQueue += waiting
 		} else {
@@ -247,7 +255,8 @@ func (s *OpsService) GetConcurrencyStats(
 					// Groups are expected to be platform-scoped. If mismatch is observed, avoid misleading labels.
 					g.Platform = ""
 				}
-				g.MaxCapacity += int64(acc.Concurrency)
+				g.MaxCapacity += capacity
+				g.AutomaticCount += automatic
 				g.CurrentInUse += currentInUse
 				g.WaitingInQueue += waiting
 			}
@@ -255,12 +264,12 @@ func (s *OpsService) GetConcurrencyStats(
 	}
 
 	for _, info := range platform {
-		if info.MaxCapacity > 0 {
+		if info.AutomaticCount == 0 && info.MaxCapacity > 0 {
 			info.LoadPercentage = float64(info.CurrentInUse) / float64(info.MaxCapacity) * 100
 		}
 	}
 	for _, info := range group {
-		if info.MaxCapacity > 0 {
+		if info.AutomaticCount == 0 && info.MaxCapacity > 0 {
 			info.LoadPercentage = float64(info.CurrentInUse) / float64(info.MaxCapacity) * 100
 		}
 	}

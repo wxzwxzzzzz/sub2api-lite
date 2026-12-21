@@ -106,9 +106,20 @@ func (a *Account) SubscriptionExpiry() *time.Time {
 
 // Use the same stored readings and reset rules as the card. No upstream calls.
 func AccountOverviewAt(a *Account, now time.Time) AccountOverview {
-	o := AccountOverview{Schedulable: a.Schedulable, Refreshable: a.IsOpenAIOAuth() && !a.IsShadow() && !a.IsSyntheticUITest()}
+	o, limited := accountAvailabilityAt(a, now)
+	o.Refreshable = a.IsOpenAIOAuth() && !a.IsShadow() && !a.IsSyntheticUITest()
 	o.SubscriptionExpiresAt = a.SubscriptionExpiry()
 	o.QuotaUpdated, _ = a.Extra["codex_usage_updated_at"].(string)
+	// A manual scheduling pause alone does not prevent a diagnostic.
+	o.Testable = a.IsOpenAIOAuthLike() && a.IsActive() && !limited && !a.IsSyntheticUITest() &&
+		!a.IsShadow() && !a.IsOpenAIAgentIdentity() && !a.isModelRateLimitedWithContext(context.Background(), AudioModel) && a.IsModelSupported(AudioModel) &&
+		resolveOpenAIAccountUpstreamModelForRequest(a, AudioModel, false) == AudioModel
+	return o
+}
+
+// Ops needs the same classification without credential or model checks.
+func accountAvailabilityAt(a *Account, now time.Time) (AccountOverview, bool) {
+	o := AccountOverview{Schedulable: a.Schedulable}
 	window := func(label string) *UsageProgress {
 		n, ok := resolveAccountExtraNumber(a.Extra, "codex_"+label+"_used_percent")
 		if !ok || n < 0 || math.IsNaN(n) || math.IsInf(n, 0) {
@@ -150,11 +161,7 @@ func AccountOverviewAt(a *Account, now time.Time) AccountOverview {
 	default:
 		o.Category = "available"
 	}
-	// A manual scheduling pause alone does not prevent a diagnostic.
-	o.Testable = a.IsOpenAIOAuthLike() && a.IsActive() && !limited && !a.IsSyntheticUITest() &&
-		!a.IsShadow() && !a.IsOpenAIAgentIdentity() && !a.isModelRateLimitedWithContext(context.Background(), AudioModel) && a.IsModelSupported(AudioModel) &&
-		resolveOpenAIAccountUpstreamModelForRequest(a, AudioModel, false) == AudioModel
-	return o
+	return o, limited
 }
 
 // Sort using the same reset-aware windows that determine the card and category.

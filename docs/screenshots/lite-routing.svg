@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="288" viewBox="0 0 1280 288" role="img" aria-labelledby="title desc">
+  <title id="title">Sub2API Lite · 一把密钥，调度整个 OpenAI 账号池</title>
+  <desc id="desc">分流示例。主会话沿用账号 A，两个子代理分别由账号 B 和账号 C 处理。</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="0.35">
+      <stop stop-color="#08162c"/><stop offset="1" stop-color="#102844"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#168f99" stop-opacity=".32"/><stop offset="1" stop-color="#168f99" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="brand" x1="4" y1="4" x2="20" y2="20" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#79f4bd"/><stop offset=".48" stop-color="#39d9e7"/><stop offset="1" stop-color="#5287ff"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1.2" fill="#8ac6ec" opacity=".19"/>
+    </pattern>
+    <g id="account">
+      <rect width="300" height="58" y="-29" rx="15" fill="#0d2139" stroke="currentColor" stroke-opacity=".5"/>
+      <circle cx="31" r="11" fill="currentColor" opacity=".14"/>
+      <circle cx="31" r="5" fill="currentColor"/>
+      <path d="M163 0h35m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+  </defs>
+  <rect width="1280" height="288" rx="24" fill="url(#bg)"/>
+  <ellipse cx="844" cy="144" rx="412" ry="144" fill="url(#halo)"/>
+  <rect x="528" width="752" height="288" rx="24" fill="url(#grid)"/>
+  <g font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+    <text x="68" y="121" font-size="68" font-weight="700" fill="#f8fafc" letter-spacing="-2">Sub2API<tspan fill="#60ead1"> Lite</tspan></text>
+    <text x="71" y="186" font-size="29" fill="#d7e6f5">一把密钥，调度整个 OpenAI 账号池</text>
+    <g fill="none" stroke-width="3" stroke-linecap="round">
+      <path d="M688 144h80c58 0 54-84 112-84h42" stroke="#5eead4"/>
+      <path d="M688 144h234" stroke="#75c2ff"/>
+      <path d="M688 144h80c58 0 54 84 112 84h42" stroke="#b5a4ff"/>
+    </g>
+    <g fill="#e6faff">
+      <circle cx="823" cy="102" r="4.5"/><circle cx="872" cy="144" r="4.5"/><circle cx="790" cy="149" r="4.5"/>
+    </g>
+    <circle cx="670" cy="144" r="74" stroke="#69dfdf" stroke-opacity=".2" fill="#0d344a"/>
+    <rect x="616" y="90" width="108" height="108" rx="29" fill="#08192f" stroke="#69dfdf" stroke-opacity=".52"/>
+    <g transform="translate(610 84) scale(5)" fill="none" stroke="url(#brand)" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.7">
+      <path d="m19.25 7.65-2.55-3.2a1.33 1.33 0 0 0-1.03-.5H8.58c-.34 0-.67.13-.91.37L4.15 7.65c-.93.88-.6 1.52.65 2.3l9.55 5.97"/>
+      <path d="m4.75 16.35 2.55 3.2c.25.31.63.5 1.03.5h7.09c.34 0 .67-.13.91-.37l3.52-3.33c.93-.88.6-1.52-.65-2.3L9.65 8.08"/>
+    </g>
+    <g transform="translate(920 60)" font-size="22" font-weight="500" fill="#edf6ff">
+      <use href="#account" color="#5eead4"/>
+      <text x="54" y="8">主会话<tspan x="218">账号 A</tspan></text>
+      <use href="#account" color="#75c2ff" y="84"/>
+      <text x="54" y="92">子代理 1<tspan x="218">账号 B</tspan></text>
+      <use href="#account" color="#b5a4ff" y="168"/>
+      <text x="54" y="176">子代理 2<tspan x="218">账号 C</tspan></text>
+    </g>
+  </g>
+</svg>

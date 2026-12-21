@@ -181,6 +181,24 @@ func TestLiteAudioRecovery(t *testing.T) {
 			require.Equal(t, tc.resume, enabled)
 			require.Equal(t, tc.resume, cleared)
 			require.Equal(t, tc.resume, notified)
+			current, err := repo.GetByID(ctx, a.ID)
+			require.NoError(t, err)
+			if tc.resume {
+				require.Contains(t, current.Extra, service.LiteRecoveredAtKey)
+				// A separate healthy check, not the one which resumed the account,
+				// ends observation and refreshes the scheduler snapshot.
+				query("DELETE FROM scheduler_outbox WHERE account_id=$1")
+				result.CheckedAt = time.Now().Add(time.Minute)
+				result.DegradedPauseAt = nil
+				saved, err = repo.SaveAudioResult(ctx, current, result, nil, "test-token")
+				require.NoError(t, err)
+				require.True(t, saved)
+				require.NoError(t, liteDB.QueryRowContext(ctx, `SELECT schedulable, NOT (extra ? 'lite_recovered_at'),
+ EXISTS (SELECT FROM scheduler_outbox WHERE account_id=$1 AND event_type='account_changed') FROM accounts WHERE id=$1`, a.ID).Scan(&enabled, &cleared, &notified))
+				require.True(t, enabled && cleared && notified)
+			} else if tc.name != "new pause" {
+				require.NotContains(t, current.Extra, service.LiteRecoveredAtKey)
+			}
 		})
 	}
 }
@@ -261,4 +279,79 @@ func TestLiteWorkspaceAndUsageAccountNames(t *testing.T) {
 		require.Equal(t, want, logs[i].Account.Name)
 		require.Empty(t, logs[i].Account.Credentials)
 	}
+}
+
+func TestLiteQuotaObservationOrder(t *testing.T) {
+	ctx := t.Context()
+	repo := newAccountRepositoryWithSQL(liteEntClient, liteDB, nil)
+	a := liteRecoveryAccount(t)
+	early := time.Now().UTC().Truncate(time.Second)
+	later := early.Add(10 * time.Millisecond)
+	updates := func(at time.Time, percent int) map[string]any {
+		return map[string]any{
+			"codex_usage_updated_at": at.Format(time.RFC3339Nano), "codex_usage_source": "business",
+			"codex_5h_used_percent": percent, "codex_5h_reset_at": at.Add(time.Hour).Format(time.RFC3339),
+			"codex_secondary_used_percent": percent, "codex_7d_used_percent": 20,
+		}
+	}
+	require.NoError(t, repo.UpdateExtra(ctx, a.ID, updates(later, 100)))
+	older := updates(early, 5)
+	older["codex_usage_source"] = "quota"
+	saved, err := repo.SaveOpenAIQuotaWindows(ctx, a, older, true)
+	require.NoError(t, err)
+	require.False(t, saved)
+	older["codex_credits_snapshot"] = map[string]any{"fetched_at": 123}
+	require.NoError(t, repo.UpdateExtra(ctx, a.ID, older))
+	current, err := repo.GetByID(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, later.Format(time.RFC3339Nano), current.Extra["codex_usage_updated_at"])
+	require.Equal(t, "business", current.Extra["codex_usage_source"])
+	require.EqualValues(t, 100, current.Extra["codex_5h_used_percent"])
+	require.EqualValues(t, 100, current.Extra["codex_secondary_used_percent"])
+	require.Contains(t, current.Extra, "codex_credits_snapshot")
+	full, degraded, err := repo.LiteSwitchStatus(ctx, a.ID)
+	require.NoError(t, err)
+	require.True(t, full)
+	require.False(t, degraded)
+	saved, err = repo.SaveOpenAIQuotaWindows(ctx, a, updates(later.Add(time.Second), 0), true)
+	require.NoError(t, err)
+	require.True(t, saved)
+	require.NoError(t, repo.UpdateExtra(ctx, a.ID, updates(later, 100)))
+	full, degraded, err = repo.LiteSwitchStatus(ctx, a.ID)
+	require.NoError(t, err)
+	require.False(t, full || degraded)
+	require.ErrorIs(t, repo.UpdateExtra(ctx, -1, older), service.ErrAccountNotFound)
+}
+
+func TestLiteRecoveryMarkerAndAccountIdentity(t *testing.T) {
+	ctx := t.Context()
+	a := liteRecoveryAccount(t)
+	repo := newAccountRepositoryWithSQL(liteEntClient, liteDB, nil)
+	query := func(stmt string) {
+		t.Helper()
+		_, err := liteDB.ExecContext(ctx, stmt, a.ID)
+		require.NoError(t, err)
+	}
+	query("UPDATE accounts SET schedulable=false WHERE id=$1")
+	query("UPDATE accounts SET schedulable=true WHERE id=$1")
+	check := func(observing bool) {
+		t.Helper()
+		current, err := repo.GetByID(ctx, a.ID)
+		require.NoError(t, err)
+		require.True(t, current.Schedulable)
+		_, present := current.Extra[service.LiteRecoveredAtKey]
+		require.Equal(t, observing, present)
+	}
+	check(false)
+	query(`UPDATE accounts SET schedulable=false, audio_check='{"verdict":"degraded"}'::jsonb WHERE id=$1`)
+	full, degraded, err := repo.LiteSwitchStatus(ctx, a.ID)
+	require.NoError(t, err)
+	require.True(t, degraded)
+	require.False(t, full)
+	query("UPDATE accounts SET schedulable=true WHERE id=$1")
+	check(true)
+	query(`UPDATE accounts SET credentials=credentials||'{"access_token":"refreshed"}'::jsonb WHERE id=$1`)
+	check(true)
+	query(`UPDATE accounts SET credentials=credentials||'{"chatgpt_account_id":"changed"}'::jsonb WHERE id=$1`)
+	check(false)
 }

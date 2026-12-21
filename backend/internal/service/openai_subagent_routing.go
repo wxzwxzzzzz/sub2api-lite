@@ -24,22 +24,31 @@ type codexSubagentIndex interface {
 // WithOpenAIThreadBinding checks the switch once per HTTP request or WS
 // connection. If the settings service is unavailable, keep session routing.
 func (s *OpenAIGatewayService) WithOpenAIThreadBinding(ctx context.Context, c *gin.Context, body []byte, sessionHash, model, platform string) (context.Context, string) {
+	// Wire size is a cheap hint for long contexts, not a token count. Never
+	// retain a prompt or parse a second copy of its input to make this choice.
+	bind := func(hash string, route *codexSubagentRoute) (context.Context, string) {
+		bound := withDeferredOpenAIBinding(ctx, hash, route)
+		if p := pendingOpenAIBinding(bound, hash); p != nil {
+			p.large = len(body) >= 256<<10
+		}
+		return bound, hash
+	}
 	if platform != PlatformOpenAI || c == nil || c.Request == nil || strings.EqualFold(strings.TrimSpace(model), codexAutoReviewModel) ||
 		s == nil || s.settingService == nil || s.settingService.settingRepo == nil {
-		return WithDeferredOpenAIBinding(ctx, sessionHash), sessionHash
+		return bind(sessionHash, nil)
 	}
 	if enabled, err := s.settingService.SubagentRoutingEnabled(ctx); err != nil || !enabled {
-		return WithDeferredOpenAIBinding(ctx, sessionHash), sessionHash
+		return bind(sessionHash, nil)
 	}
 	root, thread := codexSubagentIdentity(c, body)
 	if thread == "" {
-		return WithDeferredOpenAIBinding(ctx, sessionHash), sessionHash
+		return bind(sessionHash, nil)
 	}
 	parent := DeriveSessionHashFromSeed(root)
 	family := isolateOpenAISessionID(getAPIKeyIDFromContext(c), parent)
 	hash := DeriveSessionHashFromSeed("codex-child:" + family + ":" + thread)
 	route := &codexSubagentRoute{family: family, parent: parent}
-	return withDeferredOpenAIBinding(ctx, hash, route), hash
+	return bind(hash, route)
 }
 
 func codexSubagentIdentity(c *gin.Context, body []byte) (string, string) {

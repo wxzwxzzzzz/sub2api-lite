@@ -1296,7 +1296,7 @@ export default {
       autoConcurrency: '自动并发',
       fixedConcurrency: '固定并发',
       concurrencyLimit: '并发上限',
-      autoConcurrencyHint: '新会话和可切换账号的续聊都先选当前并发最少的可用账号。并发相同时，依次考虑优先级、原会话绑定、7d 和 5h 重置时间（越早越优先）、最久未使用。临时分流保留原绑定。',
+      autoConcurrencyHint: '普通会话优先选择并发较少的账号，同并发时先看优先级和会话绑定。长请求还会优先选择状态稳定、额度充足的账号。开启子代理自动分流后，负载较低时子代理可复用原账号。临时分流保留原绑定。',
       concurrency: '并发数',
       loadFactor: '负载因子',
       loadFactorHint: '提高负载因子可以提高对账号的调度频率',

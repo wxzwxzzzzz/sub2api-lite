@@ -173,7 +173,9 @@ func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Acco
 			return false, err
 		}
 	}
-	if pause || resumeAt != nil {
+	_, observing := a.Extra[service.LiteRecoveredAtKey]
+	refresh := pause || resumeAt != nil || (observing && result.Verdict == service.AudioHealthy)
+	if refresh {
 		if err := enqueueSchedulerOutbox(ctx, tx, service.SchedulerOutboxEventAccountChanged, &a.ID, nil, nil); err != nil {
 			return false, err
 		}
@@ -181,7 +183,7 @@ func (r *accountRepository) SaveAudioResult(ctx context.Context, a *service.Acco
 	if err = tx.Commit(); err != nil {
 		return false, err
 	}
-	if pause || resumeAt != nil || authChanged {
+	if refresh || authChanged {
 		r.syncSchedulerAccountSnapshotDetached(ctx, a.ID)
 	}
 	return true, nil

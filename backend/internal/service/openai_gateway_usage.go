@@ -1315,7 +1315,7 @@ func ParseCodexRateLimitHeaders(headers http.Header) *OpenAICodexUsageSnapshot {
 		return nil
 	}
 
-	snapshot.UpdatedAt = time.Now().Format(time.RFC3339)
+	snapshot.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	return snapshot
 }
 
@@ -1375,7 +1375,7 @@ func buildCodexUsageExtraUpdates(snapshot *OpenAICodexUsageSnapshot, fallbackNow
 	if snapshot.PrimaryOverSecondaryPercent != nil {
 		updates["codex_primary_over_secondary_percent"] = *snapshot.PrimaryOverSecondaryPercent
 	}
-	updates["codex_usage_updated_at"] = baseTime.Format(time.RFC3339)
+	updates["codex_usage_updated_at"] = baseTime.Format(time.RFC3339Nano)
 	updates["codex_usage_source"] = "business"
 
 	// 归一化到 5h/7d 规范字段
@@ -1423,21 +1423,28 @@ func (s *OpenAIGatewayService) updateCodexUsageSnapshot(ctx context.Context, acc
 	}
 
 	now := time.Now()
+	throttle := s.getCodexSnapshotThrottle()
+	if !throttle.observeCodex(accountID, now, snapshot) {
+		return
+	}
 	updates := buildCodexUsageExtraUpdates(snapshot, now)
-	if len(updates) == 0 {
-		return
-	}
-	if !s.getCodexSnapshotThrottle().Allow(accountID, now) {
-		return
-	}
-
 	go func() {
 		updateCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := s.accountRepo.UpdateExtra(updateCtx, accountID, updates); err == nil {
-			notifyOpenAIAutoReset(accountID)
+		if err := s.accountRepo.UpdateExtra(updateCtx, accountID, updates); err != nil {
+			throttle.retryCodex(accountID, now)
+			return
 		}
+		notifyOpenAIAutoReset(accountID)
 	}()
+}
+
+// Only observe a handshake once. A reused WebSocket carries the original
+// headers on every turn. Spark has separate windows from its parent.
+func (s *OpenAIGatewayService) observeCodexHeaders(ctx context.Context, account *Account, headers http.Header) {
+	if account.UsesOpenAICodexProtocol() && (account.Platform == PlatformOpenAI || account.Platform == "") && !account.IsShadow() {
+		s.UpdateCodexUsageSnapshotFromHeaders(ctx, account.ID, headers)
+	}
 }
 
 func (s *OpenAIGatewayService) UpdateCodexUsageSnapshotFromHeaders(ctx context.Context, accountID int64, headers http.Header) {
