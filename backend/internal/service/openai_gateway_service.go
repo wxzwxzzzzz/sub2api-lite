@@ -530,6 +530,7 @@ type OpenAIGatewayService struct {
 	codexSnapshotThrottle               *accountWriteThrottle
 	liteRouting                         liteRoutingState
 	poolObserver                        poolObserver
+	scheduling                          liteSchedulingCache
 	modelAvailabilityDiagCache          modelAvailabilityDiagnosisCache
 	openAIModelsCache                   openAIModelsCache
 	openaiCompatSessionResponses        sessionMemoryCache
@@ -602,6 +603,7 @@ func NewOpenAIGatewayService(
 		groupRepo:             groupRepo,
 		balanceNotifyService:  balanceNotifyService,
 		settingService:        settingService,
+		openaiAccountStats:    newOpenAIAccountRuntimeStats(),
 		userPlatformQuotaRepo: userPlatformQuotaRepo,
 		liveAttestation:       liveattestation.NewProvider(),
 		liveAttestationCipher: newLiveAttestationCipher(cfg),

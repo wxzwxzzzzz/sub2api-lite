@@ -635,8 +635,28 @@ func runScriptInt64Pair(ctx context.Context, rdb *redis.Client, script *redis.Sc
 // Observation adds a trailing marker and optionally an owner wait key. Both
 // are ignored by selection, including child affinity and idempotent retries.
 var acquireLeastBusyScript = redis.NewScript(`
-	local slots = math.floor(#KEYS/2)
-	local observe = #ARGV == 5+slots
+	local weighted = ARGV[#ARGV] == 'scheduling'
+	local slots = weighted and tonumber(ARGV[#ARGV-1]) or math.floor(#KEYS/2)
+	local observe = (weighted and ARGV[#ARGV-2] == '1') or #ARGV == 5+slots
+	local pin,loadWeight,queueWeight,enforce,softOwner,bonus
+	if weighted then
+		pin = tonumber(ARGV[#ARGV-3])
+		loadWeight = tonumber(ARGV[#ARGV-4])
+		queueWeight = tonumber(ARGV[#ARGV-5])
+		enforce = ARGV[#ARGV-6] == '1'
+		softOwner = tonumber(ARGV[#ARGV-7])
+		bonus = tonumber(ARGV[#ARGV-8])
+	end
+	local selected, waiting, retried = 0,0,false
+	local function better(old, candidate)
+		if not old then return true end
+		if candidate.priority ~= old.priority then return candidate.priority < old.priority end
+		if candidate.protection ~= old.protection then return candidate.protection < old.protection end
+		if candidate.cost ~= old.cost then return candidate.cost < old.cost end
+		if candidate.count ~= old.count then return candidate.count < old.count end
+		return candidate.tie < old.tie
+	end
+	local availableCost, waitingCost, softCost
 	local sample = observe and {0,0,0} or nil
 	local now = tonumber(redis.call('TIME')[1])
 	local ttl, liveTTL, requestID = tonumber(ARGV[1]), tonumber(ARGV[2]), ARGV[3]
@@ -649,12 +669,34 @@ var acquireLeastBusyScript = redis.NewScript(`
 		redis.call('ZREMRANGEBYSCORE', live, '-inf', now-liveTTL)
 		-- A retried command must never put the same request on two accounts.
 		if redis.call('ZSCORE', key, requestID) then
-			best, affinity = pos, 0
+			best, affinity, retried = pos, 0, true
 			break
 		end
 		local limit = tonumber(ARGV[4+pos])
 		local count = redis.call('ZCARD', key) + redis.call('ZCARD', live)
 		if observe then sample[3+pos] = count end
+		if weighted and (pin==0 or pin==pos) then
+			local offset=4+slots+6*(pos-1)
+			if ARGV[offset+4] == '0' then
+				local cost = tonumber(ARGV[offset+3]) + loadWeight*count
+				if queueWeight>0 then
+					local queued=redis.pcall('GET',KEYS[2*slots+pos])
+					if type(queued)=='string' and #queued<=9 and string.match(queued,'^%d+$') then
+						cost=cost+queueWeight*tonumber(queued)
+					end
+				end
+				local item={priority=tonumber(ARGV[offset+1]),protection=tonumber(ARGV[offset+2]),
+					cost=cost,count=count,tier=tonumber(ARGV[offset+5]),tie=tonumber(ARGV[offset+6])}
+				if limit==0 or count<limit then
+					if pos==softOwner then softCost=item end
+					if better(availableCost,item) then
+						selected,availableCost=pos,item
+					end
+				elseif better(waitingCost,item) then
+					waiting,waitingCost=pos,item
+				end
+			end
+		end
 		if preferred == pos and limit == 0 and count == 1 then
 			affinity = pos
 		end
@@ -666,6 +708,22 @@ var acquireLeastBusyScript = redis.NewScript(`
 	if affinity > 0 and minimum == 0 then
 		best = affinity
 	end
+	local baseline=best
+	if weighted then
+		if retried then
+			selected=best
+		elseif affinity>0 and minimum==0 and pin==0 and ARGV[4+slots+6*(affinity-1)+4]=='0' then
+			-- Preserve the existing verified child affinity exception only.
+			selected=affinity
+		end
+		if not retried and softCost and availableCost and softCost.priority==availableCost.priority
+			and softCost.protection==availableCost.protection and softCost.tier==availableCost.tier
+			and softCost.tier>=0 and softCost.count==availableCost.count
+			and (bonus<0 or softCost.cost<=availableCost.cost+bonus) then
+			selected=softOwner
+		end
+		if enforce then best=selected end
+	end
 	if best > 0 then
 		local key = KEYS[2*best-1]
 		redis.call('ZADD', key, now, requestID)
@@ -673,7 +731,7 @@ var acquireLeastBusyScript = redis.NewScript(`
 	end
 	if observe then
 		sample[1], sample[2] = best, now
-		if #KEYS > 2*slots then
+		if #KEYS > (weighted and 3*slots or 2*slots) then
 			local waiting = redis.pcall('GET', KEYS[#KEYS])
 			if type(waiting) == 'string' and #waiting <= 9 and string.match(waiting, '^%d+$') then
 				sample[3] = tonumber(waiting)
@@ -681,9 +739,11 @@ var acquireLeastBusyScript = redis.NewScript(`
 				sample[3] = -1
 			end
 		end
-		return sample
 	end
-	return {best, now}
+	if weighted then
+		return {best,now,baseline,selected,waiting,sample or false}
+	end
+	return sample or {best, now}
 `)
 
 // Optional telemetry is best-effort. An incomplete response (e.g. an idempotent
@@ -727,14 +787,31 @@ func (c *concurrencyCache) AcquireLeastBusyAccount(ctx context.Context, candidat
 			ownerInPool = true
 		}
 	}
+	choice := service.LiteChoiceForReservation(ctx)
+	if choice != nil {
+		if len(choice.Scores) != len(candidates) {
+			return 0, fmt.Errorf("scheduling candidate count mismatch")
+		}
+		for i, candidate := range candidates {
+			score := choice.Scores[i]
+			keys = append(keys, accountWaitKey(candidate.ID))
+			args = append(args, score.Priority, score.Protection, score.Cost, score.Excluded, score.Tier, score.Tie)
+		}
+		args = append(args, choice.SoftBonus, choice.SoftOwner, choice.Enforce, choice.QueueWeight, choice.LoadWeight, choice.Pin, snapshot != nil, len(candidates), "scheduling")
+	}
 	if snapshot != nil {
-		args = append(args, 1)
+		if choice == nil {
+			args = append(args, 1)
+		}
 		if ownerInPool {
 			keys = append(keys, accountWaitKey(snapshot.OwnerID))
 		}
 	}
 	raw, err := acquireLeastBusyScript.Run(ctx, c.rdb, keys, args...).Result()
 	if err != nil {
+		if choice != nil && choice.Enforce {
+			c.releaseUnconfirmedSlot(candidates, requestID)
+		}
 		return 0, err
 	}
 	pos, err := redisScriptInt64At(raw, 0)
@@ -742,6 +819,20 @@ func (c *concurrencyCache) AcquireLeastBusyAccount(ctx context.Context, candidat
 		return 0, fmt.Errorf("invalid account selection position")
 	}
 	now, err := redisScriptInt64At(raw, 1)
+	if choice != nil {
+		// An absent optional sample must not discard a successful reservation.
+		at := func(index int) int64 {
+			n, e := redisScriptInt64At(raw, index)
+			if e != nil || n < 1 || n > int64(len(candidates)) {
+				return 0
+			}
+			return candidates[n-1].ID
+		}
+		choice.Baseline, choice.Suggested, choice.WaitID = at(2), at(3), at(4)
+		if values, ok := raw.([]any); ok && len(values) == 6 {
+			raw = values[5]
+		}
+	}
 	if snapshot != nil {
 		decodePoolLoads(snapshot, raw, len(candidates))
 	}

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -62,6 +63,9 @@ func classifySelectionFailureError(err error, fallback noAccountErrorClassificat
 	// sites gate markOpsRoutingCapacityLimitedIfNoAvailable on ModelNotFound.
 	if fallback.ModelNotFound {
 		return fallback
+	}
+	if errors.Is(err, service.ErrLiteQueueFull) || errors.Is(err, service.ErrLiteWaitTimeout) {
+		return noAccountErrorClassification{Status: http.StatusTooManyRequests, ErrType: "rate_limit_error", Message: "Account pool busy, please retry later"}
 	}
 	match := selectionModelRateLimitedPattern.FindStringSubmatch(strings.ToLower(err.Error()))
 	if len(match) != 2 {

@@ -2624,6 +2624,11 @@ func (s *OpenAIGatewayService) ReportOpenAIAccountScheduleResult(account *Accoun
 	}
 	scheduler := s.getOpenAIAccountScheduler(context.Background())
 	if scheduler == nil {
+		// The Lite atomic selector also needs measured health and first-token
+		// latency when the optional advanced scheduler is disabled.
+		if s != nil && s.scheduling.active.Load() > 0 {
+			s.openaiAccountStats.report(accountID, success, firstTokenMs)
+		}
 		return healthTripped
 	}
 	scheduler.ReportResult(accountID, success, firstTokenMs)

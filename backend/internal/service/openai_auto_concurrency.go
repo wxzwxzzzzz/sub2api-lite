@@ -111,6 +111,18 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		return
 	}
 	start := time.Now()
+	state, policyErr := s.loadLitePolicy(ctx, derefGroupID(req.GroupID), false)
+	if policyErr != nil {
+		return nil, decision, true, policyErr
+	}
+	reservation := liteReservation{state: state}
+	if reservation.enforce() {
+		defer func() {
+			if selection == nil && ctx.Err() == nil {
+				state.blocked.Add(1)
+			}
+		}()
+	}
 	accounts, err := s.listSchedulableAccounts(ctx, req.GroupID, req.Platform)
 	if err != nil {
 		return nil, decision, true, err
@@ -125,6 +137,10 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			if obs.ambiguous {
 				obs.row.Signal = "unverified"
 			}
+		}
+		if reservation.enforce() && stickyErr != nil && !errors.Is(stickyErr, ErrStickySessionNotFound) &&
+			state.policy.Affinity == "strict" && (s.cfg == nil || !s.cfg.SimpleMode.SharedGateway) {
+			return nil, decision, true, errLiteSchedulingBlocked
 		}
 		ctx = withOpenAIImageSizeStickyAccount(ctx, req.StickyAccountID)
 	}
@@ -153,15 +169,25 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			}
 		}
 	}
-	if fixedOnly && len(candidates) < 2 {
+	if fixedOnly && len(candidates) < 2 && !reservation.enforce() {
+		// There is no alternative to rank. Leave the legacy admission
+		// (including its queue) completely intact in observation mode.
+		if len(candidates) == 1 && state != nil && state.policy.Mode == "observe" {
+			state.evaluated.Add(1)
+		}
 		return
 	}
 	handled = true
 	defer func() { decision.LatencyMs = time.Since(start).Milliseconds() }()
 	// A continuation which needs the original response must never be moved to
 	// a less busy account. Use the normal owner checks and fixed-owner wait plan.
-	if !req.PreviousResponseCanMove && strings.TrimSpace(req.PreviousResponseID) != "" &&
-		s.HasPreviousResponseBinding(ctx, req.GroupID, req.PreviousResponseID) {
+	hardResponse := !req.PreviousResponseCanMove && strings.TrimSpace(req.PreviousResponseID) != ""
+	if hardResponse && reservation.enforce() {
+		reservation.hardOwner = s.ResolveAccountIDByPreviousResponseIDForScheduler(ctx, req.GroupID, req.PreviousResponseID, req.RequestedModel, req.ExcludedIDs, req.RequiredCapability, req.RequireCompact)
+		if reservation.hardOwner <= 0 {
+			return nil, decision, true, errLiteSchedulingBlocked
+		}
+	} else if hardResponse && s.HasPreviousResponseBinding(ctx, req.GroupID, req.PreviousResponseID) {
 		// A response produced during spillover still belongs to its serving
 		// account, independently of the conversation's healthy binding.
 		req.PreserveStickyBinding = req.PreserveStickyBinding || sticky != nil
@@ -177,6 +203,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 	pending := pendingOpenAIBinding(ctx, req.SessionHash)
 	child := pending != nil && pending.subagent != nil
 	large := pending != nil && pending.large
+	reservation.large = large
 	var parentID int64
 	var siblings map[int64]int
 	if child && sticky == nil && len(candidates) > 1 {
@@ -212,6 +239,9 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 	affinity := !shared && child && sticky != nil && len(candidates) > 1 &&
 		sticky.AutomaticConcurrency() && !candidates[0].lowReserve && !candidates[0].recovering &&
 		s.liteRouting.canShare(sticky.ID, candidates, start)
+	if reservation.enforce() && !shared && state.policy.Affinity == "strict" && req.StickyAccountID > 0 && !hardResponse {
+		reservation.hardOwner = req.StickyAccountID
+	}
 	for _, a := range candidates {
 		limits = append(limits, AccountWithConcurrency{
 			ID: a.ID, MaxConcurrency: a.ConcurrencyLimit(),
@@ -219,13 +249,16 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		})
 	}
 	for len(limits) > 0 {
-		id, release, acquireErr := s.concurrencyService.acquireLeastBusy(ctx, cache, limits)
+		if err := ctx.Err(); err != nil {
+			return nil, decision, true, err
+		}
+		id, release, acquireErr := reservation.acquire(ctx, s, cache, req, candidates, limits)
 		if acquireErr != nil {
 			return nil, decision, true, acquireErr
 		}
 		if id == 0 {
 			// No fixed account has a free slot. Keep the existing queue policy.
-			if fixedOnly {
+			if fixedOnly && !reservation.enforce() {
 				return nil, decision, false, nil
 			}
 			break
@@ -238,8 +271,13 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			release()
 			return nil, decision, true, ErrNoAvailableAccounts
 		}
-		fresh := s.resolveFreshSchedulableOpenAIAccount(ctx, candidates[i].Account, req.Platform, req.RequestedModel, req.RequireCompact, req.RequiredCapability)
-		fresh = s.recheckSelectedOpenAIAccountFromDB(ctx, fresh, req.GroupID, req.Platform, req.RequestedModel, req.RequireCompact, req.RequiredCapability)
+		var fresh *Account
+		if reservation.enforce() {
+			fresh = s.checkLiteAdmission(ctx, req, candidates[i].Account)
+		} else {
+			fresh = s.resolveFreshSchedulableOpenAIAccount(ctx, candidates[i].Account, req.Platform, req.RequestedModel, req.RequireCompact, req.RequiredCapability)
+			fresh = s.recheckSelectedOpenAIAccountFromDB(ctx, fresh, req.GroupID, req.Platform, req.RequestedModel, req.RequireCompact, req.RequiredCapability)
+		}
 		if ctx.Err() != nil {
 			release()
 			return nil, decision, true, ctx.Err()
@@ -253,6 +291,9 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			!scheduler.isAccountRequestCompatible(ctx, fresh, req) || (req.RequireCompact && openAICompactSupportTier(fresh) == 0) {
 			// The snapshot may lag a manual pause or a new upstream rate limit.
 			release()
+			if reservation.waited || reservation.hardOwner > 0 {
+				return nil, decision, true, errLiteSchedulingBlocked
+			}
 			if id == req.StickyAccountID {
 				sticky = nil
 			}
@@ -264,6 +305,9 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		unsafeAffinity := limits[i].ChildAffinity && (checked.lowReserve || checked.recovering)
 		if limit := fresh.ConcurrencyLimit(); limit != limits[i].MaxConcurrency || unsafeAffinity {
 			release()
+			if reservation.waited {
+				return nil, decision, true, errLiteSchedulingBlocked
+			}
 			limits[i].MaxConcurrency = limit
 			limits[i].ChildAffinity = false
 			continue
@@ -271,6 +315,35 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 		// An eligible owner with equal or better priority could only lose on
 		// live load or capacity. Keep its binding for the next turn.
 		spillover := sticky != nil && id != sticky.ID && (child || sticky.Priority <= fresh.Priority)
+		if reservation.enforce() {
+			if reservation.hardOwner > 0 && reservation.hardOwner != id {
+				release()
+				return nil, decision, true, errLiteSchedulingBlocked
+			}
+			if reservation.waited {
+				current, loadErr := s.loadLitePolicy(ctx, derefGroupID(req.GroupID), false)
+				if loadErr != nil || current == nil || current.policy.Generation != state.policy.Generation || ctx.Err() != nil {
+					release()
+					return nil, decision, true, errLiteSchedulingBlocked
+				}
+			}
+			if hardResponse {
+				store := s.getOpenAIWSStateStore()
+				owner, ownerErr := store.GetResponseAccount(ctx, derefGroupID(req.GroupID), req.PreviousResponseID)
+				if ownerErr != nil || owner != id {
+					release()
+					return nil, decision, true, errLiteSchedulingBlocked
+				}
+				logOpenAIWSBindResponseAccountWarn(derefGroupID(req.GroupID), id, req.PreviousResponseID,
+					store.BindResponseAccount(ctx, derefGroupID(req.GroupID), req.PreviousResponseID, id, s.openAIWSResponseStickyTTL()))
+				decision.Layer = openAIAccountScheduleLayerPreviousResponse
+				decision.StickyPreviousHit = true
+			}
+			spillover = req.StickyAccountID > 0 && req.StickyAccountID != id
+			if reservation.spilled {
+				state.spilled.Add(1)
+			}
+		}
 		if req.SessionHash != "" && !req.PreserveStickyBinding && !spillover {
 			_ = s.bindOpenAIStickySessionDuringSelection(ctx, req.GroupID, req.SessionHash, id)
 		}

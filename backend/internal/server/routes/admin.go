@@ -33,6 +33,8 @@ func RegisterAdminRoutes(
 	channels.POST("/:id/copy", h.Workspace.CopyChannelKey)
 	channels.POST("/:id/reset", h.Workspace.ResetChannelKey)
 	channels.POST("/:id/preview", h.Workspace.PreviewPool)
+	channels.GET("/:id/scheduling", h.Workspace.PoolScheduling)
+	channels.PUT("/:id/scheduling", h.Workspace.PoolScheduling)
 	channels.GET("/:id/observation", h.Workspace.PoolObservation)
 	channels.PUT("/:id/observation", h.Workspace.PoolObservation)
 	channels.POST("/:id/observation/preview", h.Workspace.PreviewPool)

@@ -26,6 +26,7 @@ type codexSubagentIndex interface {
 func (s *OpenAIGatewayService) WithOpenAIThreadBinding(ctx context.Context, c *gin.Context, body []byte, sessionHash, model, platform string) (context.Context, string) {
 	// Wire size is a cheap hint for long contexts, not a token count. Never
 	// retain a prompt or parse a second copy of its input to make this choice.
+	ctx = withLiteWaitBudget(ctx)
 	bind := func(hash string, route *codexSubagentRoute) (context.Context, string) {
 		bound := withDeferredOpenAIBinding(ctx, hash, route)
 		if p := pendingOpenAIBinding(bound, hash); p != nil {

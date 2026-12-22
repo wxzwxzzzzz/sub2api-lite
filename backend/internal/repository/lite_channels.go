@@ -206,6 +206,9 @@ func (r *personalRepository) DeleteChannel(ctx context.Context, ownerID, id, rev
 	if _, err = tx.ExecContext(ctx, `UPDATE groups SET deleted_at=now(),updated_at=now(),status='disabled' WHERE id=$1`, id); err != nil {
 		return "", err
 	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM settings WHERE key=$1`, service.LiteSchedulingKey(id)); err != nil {
+		return "", err
+	}
 	changed, err := replaceChannelAccounts(ctx, tx, id, false, []int64{})
 	if err != nil {
 		return "", err
