@@ -3,10 +3,12 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -16,6 +18,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+// Keep the expected wire contract independent of the production catalog.
+var expectedProcurementSlugs = []string{
+	"chatgpt-plus", "chatgpt-plus-recharge", "chatgpt-pro-5x", "chatgpt-pro-20x",
+	"chatgpt-pro-5x-account", "chatgpt-pro-20x-account", "openai-phone-verification",
+}
 
 type offerTransport func(*http.Request) (*http.Response, error)
 
@@ -88,18 +96,18 @@ func TestProcurementOffers(t *testing.T) {
 }
 
 type historyStub struct {
-	service.PersonalRepository
-	since, until time.Time
-	link         string
+	merchantNamesStub
+	since, until  time.Time
+	product, link string
 }
 
-func (s *historyStub) MarketHistory(_ context.Context, _ string, since, until time.Time) ([]service.MarketPoint, error) {
-	s.since, s.until = since, until
+func (s *historyStub) MarketHistory(_ context.Context, product string, since, until time.Time) ([]service.MarketPoint, error) {
+	s.product, s.link, s.since, s.until = product, "", since, until
 	return []service.MarketPoint{}, nil
 }
 
-func (s *historyStub) PriceHistory(_ context.Context, _, link string, since, until time.Time) ([]service.PricePoint, error) {
-	s.since, s.until, s.link = since, until, link
+func (s *historyStub) PriceHistory(_ context.Context, product, link string, since, until time.Time) ([]service.PricePoint, error) {
+	s.product, s.link, s.since, s.until = product, link, since, until
 	return []service.PricePoint{}, nil
 }
 
@@ -149,20 +157,23 @@ func TestProcurementSnapshots(t *testing.T) {
 	})
 	ctx := context.Background()
 	feed.refresh(ctx)
-	require.Equal(t, []string{"chatgpt-plus:https://example.com/1", "openai-phone-verification:https://example.com/1"}, store.saved)
+	require.Len(t, store.saved, len(expectedProcurementSlugs))
+	for i, slug := range expectedProcurementSlugs {
+		require.Equal(t, slug+":https://example.com/1", store.saved[i])
+	}
 	stock = "0"
 	for _, force := range []bool{false, true} {
 		_, err := feed.load(ctx, "chatgpt-plus", 0, force)
 		require.NoError(t, err)
 	}
-	require.Len(t, store.saved, 3)
+	require.Len(t, store.saved, len(expectedProcurementSlugs)+1)
 	require.Equal(t, 9, *store.stocks[0])
-	require.Equal(t, 0, *store.stocks[2])
+	require.Equal(t, 0, *store.stocks[len(expectedProcurementSlugs)])
 	stock = "null"
 	_, err := feed.load(ctx, "chatgpt-plus", 0, true)
 	require.NoError(t, err)
-	require.Len(t, store.saved, 4)
-	require.Nil(t, store.stocks[3])
+	require.Len(t, store.saved, len(expectedProcurementSlugs)+2)
+	require.Nil(t, store.stocks[len(expectedProcurementSlugs)+1])
 }
 
 func TestProcurementRetriesBeforeCacheFallback(t *testing.T) {
@@ -343,19 +354,19 @@ func TestProcurementSamplingLifecycle(t *testing.T) {
 	h := NewWorkspaceHandler(nil, store, nil, nil)
 	synctest.Test(t, func(t *testing.T) {
 		h.offers.changed = make(chan struct{}, 1)
-		calls := 0
+		var calls atomic.Int32
 		h.offers.client.Transport = offerTransport(func(req *http.Request) (*http.Response, error) {
-			calls++
+			calls.Add(1)
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"offers":[],"total":0}`))}, nil
 		})
 		stop := h.StartProcurement()
 		defer stop()
 		synctest.Wait()
 		require.Equal(t, 23*time.Minute, h.offers.interval())
-		require.Equal(t, 2, calls)
+		require.EqualValues(t, len(expectedProcurementSlugs), calls.Load())
 		time.Sleep(23 * time.Minute)
 		synctest.Wait()
-		require.Equal(t, 4, calls)
+		require.EqualValues(t, 2*len(expectedProcurementSlugs), calls.Load())
 
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
@@ -364,9 +375,155 @@ func TestProcurementSamplingLifecycle(t *testing.T) {
 		require.Equal(t, 200, w.Code)
 		synctest.Wait()
 		time.Sleep(59 * time.Second)
-		require.Equal(t, 4, calls)
+		require.EqualValues(t, 2*len(expectedProcurementSlugs), calls.Load())
 		time.Sleep(time.Second)
 		synctest.Wait()
-		require.Equal(t, 6, calls)
+		require.EqualValues(t, 3*len(expectedProcurementSlugs), calls.Load())
+	})
+}
+
+func TestProcurementCatalogAndPageIsolation(t *testing.T) {
+	t.Setenv("LITE_PRICEAI_PROXY", "")
+	store := &historyStub{}
+	h := NewWorkspaceHandler(nil, store, nil, nil)
+	journal := &liteAuthJournalStub{}
+	h.offers.journal = journal
+	var requests []string
+	h.offers.client.Transport = offerTransport(func(req *http.Request) (*http.Response, error) {
+		require.Equal(t, http.MethodGet, req.Method)
+		require.Equal(t, "https://priceai.cc", req.URL.Scheme+"://"+req.URL.Host)
+		require.Empty(t, req.Header.Get("Authorization"))
+		require.Empty(t, req.Header.Get("Cookie"))
+		slug := strings.TrimSuffix(strings.TrimPrefix(req.URL.Path, "/api/products/"), "/offers")
+		require.Contains(t, expectedProcurementSlugs, slug)
+		offset := req.URL.Query().Get("offset")
+		tags := ""
+		if slug == "chatgpt-plus" {
+			tags = "&tags=account_unverified"
+		}
+		require.Equal(t, "/api/products/"+slug+"/offers?limit=30&offset="+offset+tags+"&collectors=third_party", req.URL.RequestURI())
+		requests = append(requests, slug+":"+offset)
+		body := fmt.Sprintf(`{"offers":[{"id":"%s:%s","price":9.5,"stockCount":4,
+			"sourceId":"same-shop","sourceStoreName":"Demo","url":"https://example.invalid/item/1",
+			"shopUrl":"https://example.invalid/shop/1"}],"total":301}`, slug, offset)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	router := gin.New()
+	router.GET("/offers", h.ProcurementOffers)
+	router.GET("/history", h.ProcurementHistory)
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "fixture")
+		req.Header.Set("Cookie", "fixture")
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	for _, slug := range expectedProcurementSlugs {
+		w := get("/offers?product=" + slug + "&tags=forged&collectors=all&limit=1")
+		require.Equal(t, 200, w.Code)
+		require.Contains(t, w.Body.String(), `"id":"`+slug+`:0"`)
+		for _, field := range []string{
+			`"price":9.5`, `"stockCount":4`, `"sourceStoreName":"Demo"`,
+			`"shopUrl":"https://example.invalid/shop/1"`, `"url":"https://example.invalid/item/1"`,
+		} {
+			require.Contains(t, w.Body.String(), field)
+		}
+		require.Equal(t, w.Body.String(), get("/offers?product="+slug).Body.String())
+		require.Equal(t, 200, get("/history?hours=1&product="+slug).Code)
+		require.Equal(t, slug, store.product)
+		require.Empty(t, store.link)
+		require.Equal(t, 200, get("/history?product="+slug+"&url=https://example.invalid/item/1").Code)
+		require.Equal(t, slug, store.product)
+		require.Equal(t, "https://example.invalid/item/1", store.link)
+	}
+	require.Len(t, requests, 7)
+	require.Len(t, journal.events, 7)
+	for i, slug := range expectedProcurementSlugs {
+		require.Equal(t, slug, journal.events[i].Info.Source)
+		require.Equal(t, "market_offers", journal.events[i].Step)
+		require.Equal(t, "market", journal.events[i].Scope)
+	}
+	for _, bad := range []string{
+		"", "phone", "account", "chatgpt-pro-20x%2Foffers", "chatgpt-plus%3Ftags%3Dother",
+		"chatgpt-plus%3A0", "last%3Achatgpt-plus", "CHATGPT-PRO-5X",
+	} {
+		require.Equal(t, 400, get("/offers?product="+bad).Code)
+		require.Equal(t, 400, get("/history?product="+bad).Code)
+	}
+	require.Equal(t, 400, get("/offers?product=chatgpt-pro-5x&offset=330").Code)
+	require.Len(t, requests, 7)
+	require.Len(t, journal.events, 7)
+
+	// Only the two requested extension pages are eligible for the next sweep.
+	require.Equal(t, 200, get("/offers?product=chatgpt-pro-20x&offset=300").Code)
+	require.Equal(t, 200, get("/offers?product=chatgpt-plus-recharge&offset=30").Code)
+	requests = nil
+	h.offers.refresh(t.Context())
+	var expected []string
+	for _, slug := range expectedProcurementSlugs {
+		expected = append(expected, slug+":0")
+	}
+	expected = append(expected, "chatgpt-plus-recharge:30", "chatgpt-pro-20x:300")
+	require.Equal(t, expected, requests)
+	eventsBeforeLimit := len(journal.events)
+	h.offers.client.Transport = offerTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"120"}}, Body: http.NoBody}, nil
+	})
+	for _, key := range expected {
+		slug, offset, _ := strings.Cut(key, ":")
+		w := get("/offers?product=" + slug + "&offset=" + offset + "&refresh=1")
+		require.Equal(t, 200, w.Code)
+		require.Contains(t, w.Body.String(), `"id":"`+key+`"`)
+		require.Contains(t, w.Body.String(), `"degraded":true`)
+	}
+	require.Equal(t, 429, get("/offers?product=chatgpt-pro-20x-account&offset=300").Code)
+	require.Len(t, journal.events, eventsBeforeLimit+1)
+	require.Equal(t, "throttled", journal.events[len(journal.events)-1].Reason)
+}
+
+func TestProcurementCoalescesSamePageAndStopsSweep(t *testing.T) {
+	t.Setenv("LITE_PRICEAI_PROXY", "")
+	feed := newProcurementFeed(nil)
+	synctest.Test(t, func(t *testing.T) {
+		hold := make(chan struct{})
+		var calls atomic.Int32
+		feed.client.Transport = offerTransport(func(req *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			<-hold
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"offers":[],"total":0}`))}, nil
+		})
+		errs := make(chan error, 8)
+		for range 8 {
+			go func() {
+				_, err := feed.load(t.Context(), "chatgpt-pro-5x-account", 30, true)
+				errs <- err
+			}()
+		}
+		synctest.Wait()
+		require.EqualValues(t, 1, calls.Load())
+		close(hold)
+		for range 8 {
+			require.NoError(t, <-errs)
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		calls.Store(0)
+		feed.client.Transport = offerTransport(func(req *http.Request) (*http.Response, error) {
+			calls.Add(1)
+			<-req.Context().Done()
+			return nil, req.Context().Err()
+		})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			feed.refresh(ctx)
+		}()
+		synctest.Wait()
+		require.EqualValues(t, 1, calls.Load())
+		cancel()
+		<-done
+		require.EqualValues(t, 1, calls.Load())
 	})
 }

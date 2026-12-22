@@ -175,3 +175,39 @@ func TestProcurementMerchantNameHistory(t *testing.T) {
 	require.NoError(t, integrationDB.QueryRowContext(ctx, "SELECT count(*) FROM procurement_prices WHERE merchant IN ($1,$2)", a, b).Scan(&count))
 	require.Equal(t, 3, count)
 }
+
+func TestProcurementProductHistoryIsolation(t *testing.T) {
+	ctx := t.Context()
+	r := &personalRepository{db: liteDB}
+	const link = "https://example.invalid/item/market-isolation"
+	const merchant = "fixture-market-isolation"
+	t.Cleanup(func() {
+		_, err := liteDB.Exec("DELETE FROM procurement_prices WHERE merchant=$1", merchant)
+		require.NoError(t, err)
+	})
+	at := time.Date(2001, 1, 2, 0, 0, 0, 0, time.UTC)
+	until := at.Add(2 * time.Minute)
+	// One shared shop and URL, simultaneous product observations. An extension
+	// page contributes to its item's own history, never the market median.
+	products := []string{"chatgpt-plus", "chatgpt-plus-recharge", "chatgpt-pro-5x", "chatgpt-pro-20x",
+		"chatgpt-pro-5x-account", "chatgpt-pro-20x-account", "openai-phone-verification"}
+	for i, product := range products {
+		price, stock := float64(i+1), i+2
+		quote := service.PriceQuote{URL: link, Merchant: merchant, Currency: "CNY", Available: true, Price: &price, Stock: &stock}
+		require.NoError(t, r.RecordQuotes(ctx, product, 0, at, 10, []service.PriceQuote{quote}))
+		price += 100
+		require.NoError(t, r.RecordQuotes(ctx, product, 30, at.Add(time.Minute), 10, []service.PriceQuote{quote}))
+	}
+	for i, product := range products {
+		market, err := r.MarketHistory(ctx, product, at, until)
+		require.NoError(t, err)
+		require.Len(t, market, 1)
+		require.Equal(t, float64(i+1), *market[0].Median)
+		require.EqualValues(t, i+2, *market[0].Stock)
+		item, err := r.PriceHistory(ctx, product, link, at, until)
+		require.NoError(t, err)
+		require.Len(t, item, 2)
+		require.Equal(t, float64(i+1), *item[0].Price)
+		require.Equal(t, float64(i+101), *item[1].Price)
+	}
+}

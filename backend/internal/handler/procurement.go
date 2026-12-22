@@ -33,9 +33,38 @@ const (
 	defaultProcurementMinutes = 10
 )
 
-var procurementEndpoints = map[string]string{
-	"chatgpt-plus":              "https://priceai.cc/api/products/chatgpt-plus/offers?limit=%d&offset=%d&tags=account_unverified&collectors=third_party",
-	"openai-phone-verification": "https://priceai.cc/api/products/openai-phone-verification/offers?limit=%d&offset=%d&collectors=third_party",
+type procurementProduct struct {
+	slug string
+	tag  string
+}
+
+// The first product is the original default. The same ordered catalog gates
+// offer requests, history lookups, activity sources and background sampling.
+var procurementCatalog = [...]procurementProduct{
+	{slug: "chatgpt-plus", tag: "account_unverified"},
+	{slug: "chatgpt-plus-recharge"},
+	{slug: "chatgpt-pro-5x"},
+	{slug: "chatgpt-pro-20x"},
+	{slug: "chatgpt-pro-5x-account"},
+	{slug: "chatgpt-pro-20x-account"},
+	{slug: "openai-phone-verification"},
+}
+
+func procurementProductBySlug(slug string) (procurementProduct, bool) {
+	for _, product := range procurementCatalog {
+		if product.slug == slug {
+			return product, true
+		}
+	}
+	return procurementProduct{}, false
+}
+
+func (p procurementProduct) endpoint(offset int) string {
+	endpoint := fmt.Sprintf("https://priceai.cc/api/products/%s/offers?limit=%d&offset=%d", p.slug, procurementPageSize, offset)
+	if p.tag != "" {
+		endpoint += "&tags=" + url.QueryEscape(p.tag)
+	}
+	return endpoint + "&collectors=third_party"
 }
 
 type procurementOffer struct {
@@ -154,8 +183,8 @@ func (h *WorkspaceHandler) ProcurementMerchants(c *gin.Context) {
 }
 
 func (h *WorkspaceHandler) ProcurementOffers(c *gin.Context) {
-	product := c.DefaultQuery("product", "chatgpt-plus")
-	_, ok := procurementEndpoints[product]
+	product := c.DefaultQuery("product", procurementCatalog[0].slug)
+	_, ok := procurementProductBySlug(product)
 	if !ok {
 		response.BadRequest(c, "Invalid procurement product")
 		return
@@ -319,7 +348,7 @@ func (f *procurementFeed) record(ctx context.Context, product string, offset int
 }
 
 // Start after Wire has successfully built the application. A single worker
-// services both products and stops before the shared database is closed.
+// services the entire catalog and stops before the shared database is closed.
 func (h *WorkspaceHandler) StartProcurement() func() {
 	if h == nil || h.offers == nil || h.offers.history == nil {
 		return func() {}
@@ -355,9 +384,10 @@ func (h *WorkspaceHandler) StartProcurement() func() {
 }
 
 func (f *procurementFeed) refresh(ctx context.Context) {
-	// Refresh the two main pages first, then only pages actually viewed.
+	// Sample every first page in catalog order before revisiting viewed pages.
 	for offset := 0; offset <= procurementMaxOffset; offset += procurementPageSize {
-		for _, product := range []string{"chatgpt-plus", "openai-phone-verification"} {
+		for _, item := range procurementCatalog {
+			product := item.slug
 			if ctx.Err() != nil {
 				return
 			}
@@ -375,7 +405,7 @@ func (f *procurementFeed) refresh(ctx context.Context) {
 
 func (h *WorkspaceHandler) ProcurementHistory(c *gin.Context) {
 	product := c.Query("product")
-	if _, ok := procurementEndpoints[product]; !ok {
+	if _, ok := procurementProductBySlug(product); !ok {
 		response.BadRequest(c, "Invalid procurement product")
 		return
 	}
@@ -416,7 +446,11 @@ func (h *WorkspaceHandler) ProcurementHistory(c *gin.Context) {
 
 // Retry inside the shared page request, before consulting the last good snapshot.
 func (f *procurementFeed) fetchWithRetry(ctx context.Context, product string, offset int) (*procurementPage, error) {
-	endpoint := fmt.Sprintf(procurementEndpoints[product], procurementPageSize, offset)
+	item, ok := procurementProductBySlug(product)
+	if !ok {
+		return nil, errors.New("invalid procurement product")
+	}
+	endpoint := item.endpoint(offset)
 	trace := uuid.NewString()
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
