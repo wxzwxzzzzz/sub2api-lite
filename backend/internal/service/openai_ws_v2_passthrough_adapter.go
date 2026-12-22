@@ -874,7 +874,8 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 	if buildHdrErr != nil {
 		return fmt.Errorf("build ws headers: %w", buildHdrErr)
 	}
-	proxyURL, proxyErr := liteAccountProxyURL(ctx, s.accountRepo, account)
+	resolveProxy := liteWSProxyResolver(s.accountRepo, account)
+	proxyRoute, proxyErr := resolveProxy(ctx)
 	if proxyErr != nil {
 		return proxyErr
 	}
@@ -894,12 +895,15 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 			return fmt.Errorf("refresh ws authentication headers: %w", err)
 		}
 		dialCtx, cancelDial := context.WithTimeout(ctx, s.openAIWSDialTimeout())
-		upstreamConn, statusCode, handshakeHeaders, err = dialer.Dial(dialCtx, wsURL, headers, proxyURL)
+		upstreamConn, statusCode, handshakeHeaders, err = dialOpenAIWSViaProxy(dialCtx, dialer, wsURL, headers, proxyRoute, resolveProxy)
 		cancelDial()
 		if err == nil {
 			recordOpenAIWSUpstreamMessageLimit(account.ID, handshakeHeaders)
 			s.observeCodexHeaders(ctx, account, handshakeHeaders)
 			break
+		}
+		if errors.Is(err, errLiteProxyWSAtCapacity) {
+			return liteProxyWSCapacityClose(c, err)
 		}
 		var handshakeErr *openAIWSHandshakeError
 		responseBody := []byte(nil)

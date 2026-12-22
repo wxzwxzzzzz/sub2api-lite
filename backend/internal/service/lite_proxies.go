@@ -1,7 +1,9 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net"
 	"strings"
 	"time"
@@ -21,19 +23,21 @@ var (
 	ErrLiteProxyChanged      = infraerrors.Conflict("LITE_PROXY_CHANGED", "代理节点已改变，请刷新后重试")
 	ErrLiteProxyName         = infraerrors.Conflict("LITE_PROXY_NAME", "代理名称已存在")
 	ErrLiteProxyBound        = infraerrors.Conflict("LITE_PROXY_BOUND", "仍有账号使用此代理，请先修改账号的代理设置")
+	ErrLiteProxyWSCapacity   = infraerrors.BadRequest("LITE_PROXY_WS_CAPACITY", "WS 连接上限须为 0 到 1000 的整数 / WS connection limit must be an integer from 0 to 1000")
 )
 
 // Keep credentials out of the response model, including create and update results.
 type LiteProxyNode struct {
-	ID           int64  `json:"id"`
-	Name         string `json:"name"`
-	Protocol     string `json:"protocol"`
-	Host         string `json:"host"`
-	Port         int    `json:"port"`
-	Status       string `json:"status"`
-	HasAuth      bool   `json:"has_auth"`
-	AccountCount int64  `json:"account_count"`
-	Revision     int64  `json:"revision"`
+	ID               int64  `json:"id"`
+	Name             string `json:"name"`
+	Protocol         string `json:"protocol"`
+	Host             string `json:"host"`
+	Port             int    `json:"port"`
+	Status           string `json:"status"`
+	HasAuth          bool   `json:"has_auth"`
+	AccountCount     int64  `json:"account_count"`
+	Revision         int64  `json:"revision"`
+	MaxWSConnections int    `json:"max_ws_connections"`
 }
 
 type LiteProxyInput struct {
@@ -46,6 +50,29 @@ type LiteProxyInput struct {
 	Password  string `json:"password"`
 	ClearAuth bool   `json:"clear_auth"`
 	Revision  int64  `json:"revision"`
+	// nil preserves the saved limit on an update. Zero is an explicit reset.
+	MaxWSConnections *int `json:"max_ws_connections,omitempty"`
+}
+
+func (in *LiteProxyInput) UnmarshalJSON(data []byte) error {
+	type input LiteProxyInput
+	value := input(*in)
+	wire := struct {
+		*input
+		Capacity json.RawMessage `json:"max_ws_connections"`
+	}{input: &value}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	if len(wire.Capacity) > 0 {
+		var limit int
+		if bytes.Equal(wire.Capacity, []byte("null")) || json.Unmarshal(wire.Capacity, &limit) != nil {
+			return ErrLiteProxyWSCapacity
+		}
+		value.MaxWSConnections = &limit
+	}
+	*in = LiteProxyInput(value)
+	return nil
 }
 
 type LiteProxyRepository interface {
@@ -75,6 +102,9 @@ func ValidLiteProxyHost(host string) bool {
 }
 
 func (in *LiteProxyInput) Normalize() error {
+	if in.MaxWSConnections != nil && (*in.MaxWSConnections < 0 || *in.MaxWSConnections > 1000) {
+		return ErrLiteProxyWSCapacity
+	}
 	in.Name = strings.TrimSpace(in.Name)
 	in.Host = strings.ToLower(strings.TrimSpace(in.Host))
 	if ip := net.ParseIP(in.Host); ip != nil {
@@ -138,24 +168,25 @@ func (s *OpenAIOAuthService) LiteProxy(ctx context.Context, choice *int64) (*Pro
 
 // An unresolved binding must never turn into an unproxied request.
 func liteAccountProxyURL(ctx context.Context, repo any, a *Account) (string, error) {
+	p, err := resolveLiteAccountProxy(ctx, repo, a)
+	if err != nil || p == nil {
+		return "", err
+	}
+	return p.URL(), nil
+}
+
+func resolveLiteAccountProxy(ctx context.Context, repo any, a *Account) (*Proxy, error) {
 	if a == nil {
-		return "", ErrLiteProxyUnavailable
+		return nil, ErrLiteProxyUnavailable
 	}
 	if resolver, ok := repo.(LiteProxyResolver); ok && a.ID > 0 {
-		p, err := resolver.ResolveLiteProxy(ctx, a.ID, 0)
-		if err != nil {
-			return "", err
-		}
-		if p == nil {
-			return "", nil
-		}
-		return p.URL(), nil
+		return resolver.ResolveLiteProxy(ctx, a.ID, 0)
 	}
 	if a.ProxyID == nil {
 		if a.LiteProxyChoice() > 0 {
-			return "", ErrLiteProxyUnavailable
+			return nil, ErrLiteProxyUnavailable
 		}
-		return "", nil
+		return nil, nil
 	}
 	p := a.Proxy
 	if p == nil {
@@ -163,14 +194,14 @@ func liteAccountProxyURL(ctx context.Context, repo any, a *Account) (string, err
 			var err error
 			p, err = proxies.GetByID(ctx, *a.ProxyID)
 			if err != nil {
-				return "", ErrLiteProxyUnavailable
+				return nil, ErrLiteProxyUnavailable
 			}
 		}
 	}
 	if !ValidLiteProxy(p) || p.ID != *a.ProxyID {
-		return "", ErrLiteProxyUnavailable
+		return nil, ErrLiteProxyUnavailable
 	}
-	return p.URL(), nil
+	return p, nil
 }
 
 func (a *Account) LiteProxyChoice() int64 {

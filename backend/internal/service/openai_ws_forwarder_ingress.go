@@ -965,9 +965,7 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		HeadersFactory: func(factoryCtx context.Context, headers http.Header) (http.Header, error) {
 			return s.refreshOpenAIAgentIdentityHeaders(factoryCtx, account, headers)
 		},
-		ResolveProxy: func(ctx context.Context) (string, error) {
-			return liteAccountProxyURL(ctx, s.accountRepo, account)
-		},
+		ResolveProxy: liteWSProxyResolver(s.accountRepo, account),
 		ForceNewConn: false,
 	}
 	pool := s.getOpenAIWSConnPool()
@@ -1048,6 +1046,9 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 		if acquireErr != nil {
 			if isOpenAIWSSessionPreempted(ctx) {
 				return nil, errOpenAIWSSessionPreempted
+			}
+			if errors.Is(acquireErr, errLiteProxyWSAtCapacity) {
+				return nil, liteProxyWSCapacityClose(c, acquireErr)
 			}
 			canonicalModel := canonicalOpenAIAccountSchedulingModel(account, ingressSessionOriginalModel)
 			s.handleOpenAIWSDialTransientFailure(ctx, account, canonicalModel, acquireErr)
