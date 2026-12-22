@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -164,16 +165,39 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 		s.rateLimitService.maybeHandleOpenAITeamLinkedError(stateCtx, account, statusCode, responseBody)
 	}
 	stateCtx = withTempUnschedulableModel(stateCtx, canonicalModel)
-	if s.rateLimitService != nil && len(canonicalModel) > 0 && s.rateLimitService.HandleUpstreamModelNotFound(stateCtx, account, canonicalModel[0], statusCode, responseBody) {
-		return true
+	model := firstRequestedModel(canonicalModel)
+	policy := s.openAIModelErrorPolicy(stateCtx, account, model, statusCode, headers, responseBody)
+	if policy == openAIModelErrorLegacy || policy == openAIModelErrorCovered {
+		canonical := policy == openAIModelErrorCovered
+		// A verified missing model or Codex plan rejection retains the
+		// existing 30-minute policy. Bridge snapshot lag locally, but never
+		// turn an adapter's 401 or an image endpoint mismatch into a new block.
+		bridged := false
+		if canonical && statusCode != http.StatusUnauthorized &&
+			!OpenAIImagesEndpointFromContext(stateCtx) && !IsGPTImageGenerationModel(model) {
+			bridged = s.getOpenAIAccountModelTransientState().recordModelRejection(account.ID, model, time.Now())
+		}
+		if s.rateLimitService != nil && len(canonicalModel) > 0 &&
+			s.rateLimitService.handleUpstreamModelNotFound(stateCtx, account, model, statusCode, responseBody, canonical) {
+			return true
+		}
+		if bridged {
+			return s.accountRepo != nil
+		}
 	}
 	// Isolate a custom temporary-unschedulable match to the known upstream
 	// model before entering the generic account error path. This keeps the
 	// account available to other models and avoids the account runtime blocker.
-	if s.rateLimitService != nil && len(canonicalModel) > 0 && strings.TrimSpace(canonicalModel[0]) != "" &&
-		tempUnschedRulesApply(account, statusCode, responseBody, canonicalModel[0]) &&
-		s.rateLimitService.HandleTempUnschedulable(stateCtx, account, statusCode, responseBody, canonicalModel[0]) {
+	if s.rateLimitService != nil && model != "" &&
+		tempUnschedRulesApply(account, statusCode, responseBody, model) &&
+		s.rateLimitService.HandleTempUnschedulable(stateCtx, account, statusCode, responseBody, model) {
 		return true
+	}
+	if policy == openAIModelErrorIsolate {
+		// No generic 403 strike, persisted cooldown, or account-wide block.
+		// Bare forwarders have no owner to consume a secondary failover.
+		recorded := s.getOpenAIAccountModelTransientState().recordModelRejection(account.ID, model, time.Now())
+		return recorded && s.accountRepo != nil
 	}
 	if statusCode == http.StatusTooManyRequests && s.rateLimitService != nil && len(canonicalModel) > 0 &&
 		s.rateLimitService.HandleOpenAICodexSparkRateLimit(stateCtx, account, canonicalModel[0], statusCode, headers, responseBody) {
@@ -198,10 +222,6 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 	poolModeRetryable := account.IsPoolMode() && account.IsPoolModeRetryableStatus(statusCode)
 	if !shouldDisable && account.Platform == PlatformOpenAI && account.Type == AccountTypeAPIKey &&
 		shouldCooldownOpenAITransientUpstreamError(statusCode, responseBody) && !poolModeRetryable {
-		model := ""
-		if len(canonicalModel) > 0 {
-			model = canonicalModel[0]
-		}
 		decision := s.recordOpenAIAccountModelTransientFailure(account, model, time.Now())
 		if decision.FailureStreak > 0 {
 			slog.Warn("openai_model_transient_state",
@@ -438,6 +458,9 @@ func (s *OpenAIGatewayService) getOpenAIAccountModelTransientState() *openAIAcco
 		if s.openaiModelTransient == nil {
 			s.openaiModelTransient = newOpenAIAccountModelTransientState(openAIModelTransientDefaultMax)
 		}
+		// The constructor may have already allocated this state. Read exactly
+		// once per gateway, independently of observation and routing settings.
+		s.openaiModelTransient.isolationEnabled.Store(os.Getenv("GUTSAI_LITE_MODEL_ISOLATION_ENABLED") == "true")
 	})
 	return s.openaiModelTransient
 }

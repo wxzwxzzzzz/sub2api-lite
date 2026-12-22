@@ -2665,6 +2665,12 @@ const tempUnschedMessageMaxBytes = 2048
 // current attempt over, but no cooldown is written: the pool may serve the model
 // again as soon as its members recover, so local state must not lock it out.
 func (s *RateLimitService) HandleUpstreamModelNotFound(ctx context.Context, account *Account, requestedModel string, statusCode int, responseBody []byte) bool {
+	return s.handleUpstreamModelNotFound(ctx, account, requestedModel, statusCode, responseBody, false)
+}
+
+// A dispatched OpenAI attempt has already resolved the outbound model. All
+// legacy callers still pass a requested model and get the original mapping.
+func (s *RateLimitService) handleUpstreamModelNotFound(ctx context.Context, account *Account, requestedModel string, statusCode int, responseBody []byte, canonical bool) bool {
 	if s == nil || account == nil || s.accountRepo == nil {
 		return false
 	}
@@ -2683,7 +2689,10 @@ func (s *RateLimitService) HandleUpstreamModelNotFound(ctx context.Context, acco
 	default:
 		return false
 	}
-	modelKey := modelRateLimitKeyForUpstreamModelNotFound(ctx, account, requestedModel)
+	modelKey := strings.TrimSpace(requestedModel)
+	if !canonical {
+		modelKey = modelRateLimitKeyForUpstreamModelNotFound(ctx, account, requestedModel)
+	}
 	if modelKey == "" {
 		return false
 	}
