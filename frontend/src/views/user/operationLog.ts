@@ -1,5 +1,7 @@
 import { names, phoneDelivery, phoneReason } from '@/api/purchaseBook'
 import type { ProcurementMerchant } from '@/api/workspace'
+import { findProduct } from '@/utils/procurementProducts'
+import { t } from '@/messages'
 
 export interface OperationEntry {
   id: number
@@ -27,8 +29,10 @@ export const outcomes: Record<string, string> = {
 export const labels: Record<string, string> = {
   ...names,
   record_purchase: '登记采购',
-  partial_feed: '部分报价需要更新', quote_total: '查询整单应付', quote_unconfirmed: '暂未确认整单金额', product_detail: '查询商品', payment_methods: '查询支付方式', market_offers: '刷新报价',
-  market_trend: '刷新行情', review: '账号回看', compare: '降智分析', load_gap: '并发采集缺口',
+  partial_feed: '部分报价需要更新', quote_total: '查询整单应付', quote_unconfirmed: '暂未确认整单金额', product_detail: '查询商品', payment_methods: '查询支付方式',
+  get market_offers() { return t('procurement.offerLog') },
+  get market_trend() { return t('procurement.trendLog') },
+  review: '账号回看', compare: '降智分析', load_gap: '并发采集缺口',
   save_lookup: '保存商家询价进度', restore_lookup: '重启后恢复商家询价',
   load_write: '保存并发采样', week_capture: '七日质量采样',
   save_profile: '保存采购资料', quota_write: '保存额度记录',
@@ -67,8 +71,7 @@ export const labels: Record<string, string> = {
   limited: '受限', clear: '已解除', healthy: '正常', degraded: '降智', inconclusive: '待确认',
   active: '正常', error: '异常', added: '已添加', enabled: '可调度', manual: '手动暂停',
   renewed: '已续期', available: '可用', exhausted: '已用尽', reset: '已重置', ok: '正常',
-  '5h': '5h 额度', '7d': '7d 额度', '401': '认证失效 (401)', 'chatgpt-plus': '账号报价',
-  'openai-phone-verification': '接码报价'
+  '5h': '5h 额度', '7d': '7d 额度', '401': '认证失效 (401)'
 }
 export const fieldLabels: Record<string, string> = {
   selected: '所选账号数', skipped: '跳过数',
@@ -94,6 +97,10 @@ export const fieldLabels: Record<string, string> = {
 }
 
 export function displayValue(key: string, value: string | number | string[], step?: string) {
+  if (key === 'source') {
+    const product = findProduct(value)
+    if (product) return t('procurement.quoteSource', { product: t(product.label) })
+  }
   if (key === 'time_source') return ({ paid_at: '付款时间', created_at: '下单时间' } as Record<string, string>)[String(value)] || String(value)
   if (key === 'changed') return String(value) === 'true' ? '是' : '否'
   if (key === 'before' || key === 'after') {

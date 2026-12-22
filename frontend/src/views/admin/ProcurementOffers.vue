@@ -1,18 +1,15 @@
 <template>
   <section class="space-y-4" :aria-busy="loading">
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <div class="flex flex-wrap items-center gap-2">
-        <slot />
-        <span class="inline-flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
-          <Icon name="check" size="sm" />{{ t('procurement.filtered') }}
-        </span>
-      </div>
-      <div class="flex flex-wrap items-center gap-3">
-        <label class="relative">
+      <span class="inline-flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
+        <Icon name="check" size="sm" />{{ t('procurement.filtered') }}
+      </span>
+      <div class="flex min-w-0 basis-full items-center gap-2 sm:flex-1 sm:justify-end">
+        <label class="relative min-w-0 flex-1 sm:max-w-xs">
           <Icon name="search" size="sm" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input v-model="search" type="search" class="input w-60 pl-9" :placeholder="t('procurement.search')" :aria-label="t('procurement.search')" />
+          <input v-model="search" type="search" class="input pl-9" :placeholder="t('procurement.search')" :aria-label="t('procurement.search')" />
         </label>
-        <button class="btn btn-primary" :disabled="loading" :title="t('procurement.refreshHint')" @click="load(0, true)">
+        <button class="btn btn-primary shrink-0" :disabled="loading" :title="t('procurement.refreshHint')" @click="load(0, true)">
           <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading && !requestedOffset }" />
           {{ t('procurement.refresh') }}
         </button>
@@ -24,7 +21,7 @@
     <div v-if="namesFailed" role="alert" class="text-sm text-amber-700 dark:text-amber-300">{{ t('procurement.namesFailed') }}</div>
 
     <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
-      <div class="flex items-center gap-3 tabular-nums" aria-live="polite">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums" aria-live="polite">
         <template v-if="loaded">
           <strong class="text-sm font-semibold text-gray-800 dark:text-gray-100">{{ t('procurement.merchants', { count: merchants.length }) }}</strong>
           <span>{{ t('procurement.loaded', { count: offers.length, total }) }}</span>
@@ -40,6 +37,9 @@
       </div>
     </div>
 
+    <p v-if="product === 'chatgpt-plus' && summaries?.size" class="text-xs text-gray-600 dark:text-gray-300">
+      {{ t('procurement.accountSummary') }}
+    </p>
     <div v-if="error || degraded" role="alert" class="flex items-center gap-2 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:bg-amber-900/30 dark:text-amber-200">
       <Icon name="exclamationTriangle" size="sm" />
       {{ t(error || 'procurement.degraded') }}
@@ -80,18 +80,18 @@
           </button>
         </header>
         <p v-if="shop.summary" class="mt-1 text-xs tabular-nums text-gray-600 dark:text-gray-300 [&>span]:whitespace-nowrap">
-          <span>已购 <Metric :value="shop.summary.purchased" /></span>
+          <span>{{ zh ? '已购' : 'Purchased' }} <Metric :value="shop.summary.purchased" /></span>
           <template v-if="product === 'chatgpt-plus'">
-            · <span>曾降智 <Metric :value="shop.summary.degraded" /></span>
-            · <span>需二验 <Metric :value="shop.summary.verification" /></span>
-            · <span>已封禁 <Metric :value="shop.summary.banned" /></span>
+            · <span>{{ zh ? '曾降智' : 'Degraded' }} <Metric :value="shop.summary.degraded" /></span>
+            · <span>{{ zh ? '需二验' : 'Verification needed' }} <Metric :value="shop.summary.verification" /></span>
+            · <span>{{ zh ? '已封禁' : 'Banned' }} <Metric :value="shop.summary.banned" /></span>
           </template>
-          <template v-else> · <span>已消耗 <Metric :value="shop.summary.consumed" /></span></template>
+          <template v-else> · <span>{{ zh ? '已消耗' : 'Used' }} <Metric :value="shop.summary.consumed" /></span></template>
         </p>
 
         <div v-for="offer in expanded.has(shop.id) ? shop.offers : shop.offers.slice(0, 1)" :key="offer.id"
           class="mt-3 border-gray-100 dark:border-dark-700 [&+div]:border-t [&+div]:pt-3">
-          <div class="flex items-center gap-2 tabular-nums">
+          <div class="flex flex-wrap items-center gap-2 tabular-nums">
             <strong class="text-xl font-semibold leading-6 text-gray-900 dark:text-white">{{ formatQuote(offer.price, offer.currency) }}</strong>
             <span class="rounded-md px-1.5 py-0.5 text-xs font-medium"
               :class="availability(offer) === 'inStock'
@@ -109,13 +109,13 @@
           </p>
           <div class="mt-3 flex items-center gap-2">
             <a v-if="offer.url" :href="offer.url" target="_blank" rel="noopener noreferrer"
-              class="btn btn-secondary btn-sm flex-1 justify-center">
-              前往商品页 <Icon name="externalLink" size="xs" />
+              class="btn btn-secondary btn-sm flex-1 justify-center gap-1">
+              {{ t('procurement.openProduct') }} <Icon name="externalLink" size="xs" />
             </a>
-            <button type="button" class="btn btn-primary btn-sm flex-1"
-              @click="emit('register', offer)">登记采购</button>
+            <button v-if="canRegister" type="button" class="btn btn-primary btn-sm flex-1"
+              @click="emit('register', offer)">{{ t('procurement.register') }}</button>
           </div>
-          <footer class="mt-2.5 flex items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
+          <footer class="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
             <time :datetime="offer.sourceUpdatedAt || offer.capturedAt">
               {{ t('procurement.updated', { time: formatTime(offer.sourceUpdatedAt || offer.capturedAt) }) }}
             </time>
@@ -154,6 +154,8 @@
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onDeactivated, ref, shallowRef, watch } from 'vue'
 import { t } from '@/messages'
+import { zh } from '@/messages/locale'
+import { findProduct } from '@/utils/procurementProducts'
 import { useStorage } from '@vueuse/core'
 import { workspaceAPI, type MerchantNameHistory, type ProcurementOffer, type ProcurementProduct } from '@/api/workspace'
 import Icon from '@/components/icons/Icon.vue'
@@ -172,6 +174,9 @@ const props = defineProps<{
   product: ProcurementProduct
   sourceUrl: string
 }>()
+// The parent keys each cached view by product, including its filters and merchant flags.
+const kind = findProduct(props.product)?.kind
+const canRegister = kind === 'account' || kind === 'phone'
 const search = ref('')
 const { favorites, blocked } = useMerchantFlags(props.product)
 const offers = shallowRef<ProcurementOffer[]>([])
@@ -227,6 +232,7 @@ function stockLabel(offer: ProcurementOffer) {
 }
 
 let active = false
+let readingSummary = false
 let timer: number | undefined
 function schedule() {
   window.clearTimeout(timer)
@@ -296,14 +302,20 @@ watch(intervalMinutes, schedule)
 
 function stop() {
   active = false
+  history.value = null
   window.clearTimeout(timer)
 }
 
 async function refreshSummary() {
+  // The ledger distinguishes accounts from SMS, but stores no Pro tier.
+  if (readingSummary || (props.product !== 'chatgpt-plus' && props.product !== 'openai-phone-verification')) return
+  readingSummary = true
   try {
     summaries.value = offerSummaries(await bookAPI.read(), props.product === 'chatgpt-plus' ? 'account' : 'phone')
   } catch {
     summaries.value = undefined
+  } finally {
+    readingSummary = false
   }
 }
 onActivated(() => {

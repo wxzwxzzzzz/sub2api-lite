@@ -1,9 +1,9 @@
 import { apiClient } from './client'
+import type { ProcurementProduct } from '@/utils/procurementProducts'
+export type { ProcurementProduct } from '@/utils/procurementProducts'
 
 type ProxyEndpoint = { host: string; port: number }
 type Access = { masked_key: string; gateway_url?: string }
-
-export type ProcurementProduct = 'chatgpt-plus' | 'openai-phone-verification'
 
 export interface ProcurementOffer {
   id: string

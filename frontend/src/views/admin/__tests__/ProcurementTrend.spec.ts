@@ -11,6 +11,22 @@ describe('inventory history', () => {
   beforeEach(() => localStorage.clear())
   const at = (i: number) => new Date(1700000000000 + i * 300000).toISOString()
   const props = { product: 'chatgpt-plus' as const, observedAt: at(2), intervalMinutes: 10 }
+  it('keeps the same URL separate for Pro top-ups and accounts even after a late history response', async () => {
+    let resolveOld!: (points: unknown[]) => void
+    api.priceHistory.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+    const link = 'https://market.invalid/item/shared'
+    const wrapper = mount(ProcurementTrend, { props: { ...props, link, product: 'chatgpt-pro-5x' } })
+    api.priceHistory.mockResolvedValueOnce([{ at: at(1), price: 42, currency: 'CNY', stock: 3 }])
+    await wrapper.setProps({ product: 'chatgpt-pro-5x-account' })
+    await flushPromises()
+    resolveOld([{ at: at(1), price: 19, currency: 'CNY', stock: 1 }])
+    await flushPromises()
+    expect(api.priceHistory).toHaveBeenLastCalledWith('chatgpt-pro-5x-account', expect.anything(), link)
+    expect(wrapper.text()).toContain('¥42.00')
+    expect(wrapper.text()).not.toContain('¥19.00')
+    wrapper.unmount()
+  })
+
   it('connects stock across missing values while preserving zero', async () => {
     api.priceHistory.mockResolvedValue([9, null, 0].map((stock, i) => ({
       at: at(i), interval_minutes: 10, price: 3.5, currency: 'CNY', stock, available: stock !== 0
