@@ -922,6 +922,11 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 	if len(requestedModel) > 0 {
 		modelForCooldown = requestedModel[0]
 	}
+	// Some compatibility callers pass the billing alias. For model isolation
+	// prefer the actual attempt, just as the handler does on success.
+	if openAIModelRejectionStatus(resp.StatusCode) && s.openAIModelIsolationApplies(account) {
+		modelForCooldown = resolveOpenAIErrorSchedulingModel(modelForCooldown, c.GetString(OpsUpstreamModelKey))
+	}
 	shouldDisable := s.handleOpenAIAccountUpstreamError(
 		c.Request.Context(), account, resp.StatusCode, resp.Header, body, modelForCooldown,
 	)

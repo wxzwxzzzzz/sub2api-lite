@@ -3,6 +3,7 @@ package service
 import (
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -24,6 +25,7 @@ const (
 	openAIModelTransientLongCooldown  = 45 * time.Second
 	openAIModelTransientDefaultMax    = 4096
 	openAIModelTransientMaxModelBytes = 512
+	openAIModelIsolationCooldown      = 45 * time.Second
 )
 
 type openAIAccountModelKey struct {
@@ -32,10 +34,12 @@ type openAIAccountModelKey struct {
 }
 
 type openAIAccountModelTransientEntry struct {
-	failureStreak int
-	lastFailure   time.Time
-	blockUntil    time.Time
-	lastTouched   time.Time
+	storedModel    string // Owned copy used for every map update, including LRU touches.
+	failureStreak  int
+	lastFailure    time.Time
+	isolationUntil time.Time // Explicit model rejection, independent of the 5xx streak.
+	blockUntil     time.Time // Effective deadline, also read by the pool preview.
+	lastTouched    time.Time
 }
 
 type openAIAccountModelTransientDecision struct {
@@ -45,9 +49,11 @@ type openAIAccountModelTransientDecision struct {
 }
 
 type openAIAccountModelTransientState struct {
-	mu         sync.Mutex
-	entries    map[openAIAccountModelKey]openAIAccountModelTransientEntry
-	maxEntries int
+	mu                 sync.Mutex
+	entries            map[openAIAccountModelKey]openAIAccountModelTransientEntry
+	maxEntries         int
+	isolationEnabled   atomic.Bool
+	nextIsolationSweep time.Time
 }
 
 func newOpenAIAccountModelTransientState(maxEntries int) *openAIAccountModelTransientState {
@@ -60,12 +66,31 @@ func newOpenAIAccountModelTransientState(maxEntries int) *openAIAccountModelTran
 	}
 }
 
+// SetOpenAIModelIsolationEnabled overrides the process environment for this
+// instance. Turning isolation off leaves ordinary transient streaks intact.
+func (s *OpenAIGatewayService) SetOpenAIModelIsolationEnabled(enabled bool) {
+	state := s.getOpenAIAccountModelTransientState()
+	if state == nil {
+		return
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	state.isolationEnabled.Store(enabled)
+	if !enabled {
+		state.sweepIsolationLocked(time.Now())
+	}
+}
+
 func normalizeOpenAIAccountModelTransientModel(model string) string {
 	model = strings.TrimSpace(model)
 	if len(model) > openAIModelTransientMaxModelBytes {
 		return ""
 	}
-	return strings.ToLower(model)
+	model = strings.ToLower(model)
+	if len(model) > openAIModelTransientMaxModelBytes {
+		return ""
+	}
+	return model
 }
 
 func openAIAccountModelTransientKey(accountID int64, model string) (openAIAccountModelKey, bool) {
@@ -74,6 +99,32 @@ func openAIAccountModelTransientKey(accountID int64, model string) (openAIAccoun
 		return openAIAccountModelKey{}, false
 	}
 	return openAIAccountModelKey{AccountID: accountID, Model: model}, true
+}
+
+func (s *openAIAccountModelTransientState) entryForWriteLocked(key openAIAccountModelKey, now time.Time) openAIAccountModelTransientEntry {
+	s.sweepIsolationLocked(now)
+	if s.entries == nil {
+		s.entries = make(map[openAIAccountModelKey]openAIAccountModelTransientEntry)
+	}
+	if s.maxEntries <= 0 {
+		s.maxEntries = openAIModelTransientDefaultMax
+	}
+
+	entry, exists := s.entries[key]
+	if !exists {
+		s.evictOldestLocked()
+		entry.storedModel = strings.Clone(key.Model)
+	} else if !now.Before(entry.isolationUntil) {
+		entry.isolationUntil = time.Time{}
+	}
+	entry.lastTouched = now
+	return entry
+}
+
+// Store only the bounded model name, never the backing string of a request.
+func (s *openAIAccountModelTransientState) storeLocked(key openAIAccountModelKey, entry openAIAccountModelTransientEntry) {
+	key.Model = entry.storedModel
+	s.entries[key] = entry
 }
 
 func (s *openAIAccountModelTransientState) recordFailure(accountID int64, model string, now time.Time) openAIAccountModelTransientDecision {
@@ -87,27 +138,24 @@ func (s *openAIAccountModelTransientState) recordFailure(accountID int64, model 
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.entries == nil {
-		s.entries = make(map[openAIAccountModelKey]openAIAccountModelTransientEntry)
-	}
-	if s.maxEntries <= 0 {
-		s.maxEntries = openAIModelTransientDefaultMax
-	}
-
-	entry, exists := s.entries[key]
-	if !exists {
-		s.evictOldestLocked()
-	}
+	entry := s.entryForWriteLocked(key, now)
 	// The streak is cleared by recordSuccess. Only drop it here when the entry
 	// is stale beyond the TTL, or when the clock moved backwards.
-	if !exists || entry.lastFailure.IsZero() || now.Sub(entry.lastFailure) > openAIModelTransientStreakTTL || now.Before(entry.lastFailure) {
+	if entry.lastFailure.IsZero() || now.Sub(entry.lastFailure) > openAIModelTransientStreakTTL || now.Before(entry.lastFailure) {
 		entry.failureStreak = 0
-		entry.blockUntil = time.Time{}
 	}
 	entry.failureStreak++
 	entry.lastFailure = now
-	entry.lastTouched = now
+	cooldown := entry.refreshDeadline()
+	s.storeLocked(key, entry)
+	return openAIAccountModelTransientDecision{
+		FailureStreak: entry.failureStreak,
+		Cooldown:      cooldown,
+		BlockUntil:    entry.blockUntil,
+	}
+}
 
+func (entry *openAIAccountModelTransientEntry) refreshDeadline() time.Duration {
 	cooldown := time.Duration(0)
 	switch {
 	case entry.failureStreak >= 3:
@@ -115,16 +163,67 @@ func (s *openAIAccountModelTransientState) recordFailure(accountID int64, model 
 	case entry.failureStreak == 2:
 		cooldown = openAIModelTransientShortCooldown
 	}
-	if cooldown > 0 {
-		entry.blockUntil = now.Add(cooldown)
-	} else {
-		entry.blockUntil = time.Time{}
+	entry.blockUntil = entry.isolationUntil
+	if until := entry.lastFailure.Add(cooldown); cooldown > 0 && until.After(entry.blockUntil) {
+		entry.blockUntil = until
 	}
-	s.entries[key] = entry
-	return openAIAccountModelTransientDecision{
-		FailureStreak: entry.failureStreak,
-		Cooldown:      cooldown,
-		BlockUntil:    entry.blockUntil,
+	return cooldown
+}
+
+// One explicit rejection suffices. Duplicate in-flight failures do not
+// extend an active window or count towards a future transient breaker trip.
+func (s *openAIAccountModelTransientState) recordModelRejection(accountID int64, canonicalModel string, now time.Time) bool {
+	key, ok := openAIAccountModelTransientKey(accountID, canonicalModel)
+	if s == nil || !ok {
+		return false
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.isolationEnabled.Load() {
+		return false
+	}
+	entry := s.entryForWriteLocked(key, now)
+	if now.Before(entry.isolationUntil) {
+		return true
+	}
+	entry.isolationUntil = now.Add(openAIModelIsolationCooldown)
+	entry.refreshDeadline()
+	s.storeLocked(key, entry)
+	if s.nextIsolationSweep.IsZero() {
+		s.nextIsolationSweep = entry.isolationUntil
+	}
+	return true
+}
+
+// Any model traffic reclaims abandoned keys; at most one bounded pass per
+// window, without per-key timers or a worker that can outlive the gateway.
+func (s *openAIAccountModelTransientState) sweepIsolationLocked(now time.Time) {
+	if s.nextIsolationSweep.IsZero() {
+		return
+	}
+	enabled := s.isolationEnabled.Load()
+	if enabled && now.Before(s.nextIsolationSweep) {
+		return
+	}
+	s.nextIsolationSweep = time.Time{}
+	for key, entry := range s.entries {
+		if entry.isolationUntil.IsZero() {
+			continue
+		}
+		if enabled && now.Before(entry.isolationUntil) {
+			s.nextIsolationSweep = now.Add(openAIModelIsolationCooldown)
+			continue
+		}
+		if entry.lastFailure.IsZero() || now.Sub(entry.lastFailure) > openAIModelTransientStreakTTL {
+			delete(s.entries, key)
+			continue
+		}
+		entry.isolationUntil = time.Time{}
+		entry.refreshDeadline()
+		s.entries[key] = entry
 	}
 }
 
@@ -135,6 +234,9 @@ func (s *openAIAccountModelTransientState) recordSuccess(accountID int64, model 
 	}
 	s.mu.Lock()
 	delete(s.entries, key)
+	if !s.nextIsolationSweep.IsZero() {
+		s.sweepIsolationLocked(time.Now())
+	}
 	s.mu.Unlock()
 }
 
@@ -149,16 +251,17 @@ func (s *openAIAccountModelTransientState) isBlocked(accountID int64, model stri
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.sweepIsolationLocked(now)
 	entry, exists := s.entries[key]
 	if !exists {
 		return false
 	}
-	if !entry.lastFailure.IsZero() && now.Sub(entry.lastFailure) > openAIModelTransientStreakTTL {
+	if !now.Before(entry.isolationUntil) && (entry.lastFailure.IsZero() || now.Sub(entry.lastFailure) > openAIModelTransientStreakTTL) {
 		delete(s.entries, key)
 		return false
 	}
 	entry.lastTouched = now
-	s.entries[key] = entry
+	s.storeLocked(key, entry)
 	return !entry.blockUntil.IsZero() && now.Before(entry.blockUntil)
 }
 
