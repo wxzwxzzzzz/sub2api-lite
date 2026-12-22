@@ -94,6 +94,45 @@ func TestLiteSchedulingSharedAffinity(t *testing.T) {
 	}
 }
 
+func TestLiteSchedulingBalancedBurst(t *testing.T) {
+	c := schedulingRedis(t)
+	ctx := t.Context()
+	var accounts []service.AccountWithConcurrency
+	for i := range 20 {
+		id := int64(i + 1)
+		accounts = append(accounts, service.AccountWithConcurrency{ID: id, MaxConcurrency: 1})
+		require.NoError(t, c.rdb.ZAdd(ctx, accountSlotKey(id), redis.Z{Score: float64(time.Now().Unix()), Member: "busy"}).Err())
+	}
+	var wg sync.WaitGroup
+	for i := range 40 {
+		wg.Go(func() {
+			ticket := string(rune('A' + i))
+			id, err := c.JoinLiteWait(ctx, 7, accounts, ticket, 100)
+			if err != nil || id == 0 {
+				t.Error("unexpected rejection", err)
+			}
+			again, err := c.JoinLiteWait(ctx, 7, accounts, ticket, 100)
+			if err != nil || again != id {
+				t.Error("ticket lost original target", err)
+			}
+		})
+	}
+	wg.Wait()
+	for _, a := range accounts {
+		n, err := c.GetAccountWaitingCount(ctx, a.ID)
+		require.NoError(t, err)
+		require.Equal(t, 2, n)
+	}
+	for i := range 40 {
+		require.NoError(t, c.LeaveLiteWait(ctx, 7, accounts, string(rune('A'+i))))
+	}
+	for _, a := range accounts {
+		n, err := c.GetAccountWaitingCount(ctx, a.ID)
+		require.NoError(t, err)
+		require.Zero(t, n)
+	}
+}
+
 func TestLiteSchedulingConcurrentWaitTickets(t *testing.T) {
 	c := schedulingRedis(t)
 	ctx := context.Background()
@@ -101,16 +140,16 @@ func TestLiteSchedulingConcurrentWaitTickets(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := range 20 {
 		wg.Go(func() {
-			id := int64(1 + i%2)
+			targets := []service.AccountWithConcurrency{{ID: int64(1 + i%2), MaxConcurrency: 1}}
 			ticket := string(rune('A' + i))
-			ok, err := c.JoinLiteWait(ctx, 3, id, ticket, 3)
+			ok, err := c.JoinLiteWait(ctx, 3, targets, ticket, 3)
 			if err != nil {
 				t.Error(err)
 			}
-			if ok {
+			if ok != 0 {
 				admitted.Add(1)
 			}
-			retry, err := c.JoinLiteWait(ctx, 3, id, ticket, 3)
+			retry, err := c.JoinLiteWait(ctx, 3, targets, ticket, 3)
 			if err != nil || ok != retry {
 				t.Error("non-idempotent queue admission", err)
 			}
@@ -120,7 +159,7 @@ func TestLiteSchedulingConcurrentWaitTickets(t *testing.T) {
 	require.EqualValues(t, 3, admitted.Load())
 	for i := range 20 {
 		for range 2 {
-			require.NoError(t, c.LeaveLiteWait(ctx, 3, int64(1+i%2), string(rune('A'+i))))
+			require.NoError(t, c.LeaveLiteWait(ctx, 3, []service.AccountWithConcurrency{{ID: int64(1 + i%2), MaxConcurrency: 1}}, string(rune('A'+i))))
 		}
 	}
 	for _, id := range []int64{1, 2} {
@@ -128,5 +167,5 @@ func TestLiteSchedulingConcurrentWaitTickets(t *testing.T) {
 		require.NoError(t, err)
 		require.Zero(t, n)
 	}
-	require.Zero(t, c.rdb.ZCard(ctx, schedulingWaitKeys(3, 1)[0]).Val())
+	require.Zero(t, c.rdb.ZCard(ctx, schedulingWaitKeys(3, "", nil)[0]).Val())
 }

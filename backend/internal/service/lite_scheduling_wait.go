@@ -11,8 +11,8 @@ import (
 )
 
 type liteWaitCache interface {
-	JoinLiteWait(ctx context.Context, group, id int64, ticket string, limit int) (bool, error)
-	LeaveLiteWait(ctx context.Context, group, id int64, ticket string) error
+	JoinLiteWait(ctx context.Context, group int64, accounts []AccountWithConcurrency, ticket string, limit int) (int64, error)
+	LeaveLiteWait(ctx context.Context, group int64, accounts []AccountWithConcurrency, ticket string) error
 }
 
 var ErrLiteQueueFull = errors.New("pool waiting capacity reached")
@@ -28,6 +28,7 @@ func withLiteWaitBudget(ctx context.Context) context.Context {
 }
 
 type liteReservation struct {
+	waitID         int64
 	bindingUnknown bool
 	dailyLimit     int
 	dailyBlocked   map[int64]bool
@@ -102,12 +103,10 @@ func (r *liteReservation) acquire(ctx context.Context, s *OpenAIGatewayService, 
 		return 0, nil, errLiteSchedulingBlocked
 	}
 	r.waited = true
+	r.waitID = choice.WaitID
 	if r.state.policy.WaitMS > 0 && r.state.policy.MaxWaiting > 0 {
-		fresh := s.checkLiteAdmission(ctx, req, candidates[target].Account)
-		if fresh == nil || fresh.ConcurrencyLimit() != limits[target].MaxConcurrency {
-			return 0, nil, errLiteSchedulingBlocked
-		}
-		id, release, err = r.wait(ctx, s, cache, req, limits[target])
+		eligible := liteWaitCandidates(req, choice, limits, target)
+		id, release, err = r.wait(ctx, s, cache, req, eligible, candidates)
 		if !errors.Is(err, ErrLiteWaitTimeout) {
 			return id, release, err
 		}
@@ -123,7 +122,11 @@ func (r *liteReservation) acquire(ctx context.Context, s *OpenAIGatewayService, 
 	// The same candidate set, model constraints and hard limits remain in force.
 	choice.Pin = 0
 	choice.SoftOwner = 0
-	choice.Scores[target].Excluded = true
+	for i, candidate := range candidates {
+		if candidate.ID == r.waitID {
+			choice.Scores[i].Excluded = true
+		}
+	}
 	if r.dailyLimit > 0 {
 		updated := s.dailyPoolBlocks(ctx, candidates, r.dailyLimit, time.Now())
 		for i, candidate := range candidates {
@@ -143,8 +146,24 @@ func (r *liteReservation) acquire(ctx context.Context, s *OpenAIGatewayService, 
 	return id, release, nil
 }
 
+// Distribute only interchangeable waiters. Keep pinned turns on the original
+// target and never widen the priority, safety tier or daily eligibility.
+func liteWaitCandidates(req OpenAIAccountScheduleRequest, choice *LiteSchedulingChoice, limits []AccountWithConcurrency, target int) []AccountWithConcurrency {
+	eligible := []AccountWithConcurrency{limits[target]}
+	if choice.Pin > 0 || req.StickyAccountID > 0 || req.PreserveStickyBinding || strings.TrimSpace(req.PreviousResponseID) != "" {
+		return eligible
+	}
+	best := choice.Scores[target]
+	for i, score := range choice.Scores {
+		if i != target && !score.Excluded && score.Priority == best.Priority && score.Protection == best.Protection && limits[i].MaxConcurrency > 0 {
+			eligible = append(eligible, limits[i])
+		}
+	}
+	return eligible
+}
+
 func (r *liteReservation) wait(ctx context.Context, s *OpenAIGatewayService, cache LeastBusyAccountCache,
-	req OpenAIAccountScheduleRequest, target AccountWithConcurrency) (int64, func(), error) {
+	req OpenAIAccountScheduleRequest, eligible []AccountWithConcurrency, candidates []automaticConcurrencyCandidate) (int64, func(), error) {
 	queue, ok := cache.(liteWaitCache)
 	if !ok {
 		return 0, nil, errLiteSchedulingBlocked
@@ -159,16 +178,43 @@ func (r *liteReservation) wait(ctx context.Context, s *OpenAIGatewayService, cac
 	defer func() {
 		cleanup, stop := context.WithTimeout(context.Background(), time.Second)
 		defer stop()
-		if err := queue.LeaveLiteWait(cleanup, group, target.ID, ticket); err != nil {
+		if err := queue.LeaveLiteWait(cleanup, group, eligible, ticket); err != nil {
 			logger.LegacyPrintf("service.concurrency", "Failed to release pool wait ticket (group=%d)", group)
 		}
 	}()
-	joined, err := queue.JoinLiteWait(wait, group, target.ID, ticket, r.state.policy.MaxWaiting)
+	chosen, err := queue.JoinLiteWait(wait, group, eligible, ticket, r.state.policy.MaxWaiting)
 	if err != nil {
 		return 0, nil, err
 	}
-	if !joined {
+	if chosen == 0 {
 		return 0, nil, ErrLiteQueueFull
+	}
+	r.waitID = chosen
+	var target AccountWithConcurrency
+	for _, candidate := range eligible {
+		if candidate.ID == chosen {
+			target = candidate
+			break
+		}
+	}
+	if target.ID == 0 {
+		return 0, nil, errLiteSchedulingBlocked
+	}
+	var fresh *Account
+	for _, a := range candidates {
+		if a.ID == chosen {
+			fresh = s.checkLiteAdmission(wait, req, a.Account)
+			break
+		}
+	}
+	if ctx.Err() != nil {
+		return 0, nil, ctx.Err()
+	}
+	if wait.Err() != nil {
+		return 0, nil, ErrLiteWaitTimeout
+	}
+	if fresh == nil || fresh.ConcurrencyLimit() != target.MaxConcurrency {
+		return 0, nil, errLiteSchedulingBlocked
 	}
 	r.state.waited.Add(1)
 	tick := time.NewTicker(75 * time.Millisecond)
