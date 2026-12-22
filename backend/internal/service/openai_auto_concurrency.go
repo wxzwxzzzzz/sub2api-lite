@@ -131,6 +131,7 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 	if req.SessionHash != "" && s.cache != nil {
 		var stickyErr error
 		req.StickyAccountID, stickyErr = s.getStickySessionAccountID(ctx, req.GroupID, req.SessionHash)
+		reservation.bindingUnknown = stickyErr != nil && !errors.Is(stickyErr, ErrStickySessionNotFound)
 		if obs, _ := ctx.Value(poolObservationContextKey{}).(*PoolObservation); obs != nil && !obs.selected && !obs.finished {
 			obs.bindingID = req.StickyAccountID
 			obs.ambiguous = stickyErr != nil && !errors.Is(stickyErr, ErrStickySessionNotFound)
@@ -169,11 +170,15 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 			}
 		}
 	}
+	reservation.prepareDaily(ctx, s, req, candidates)
 	if fixedOnly && len(candidates) < 2 && !reservation.enforce() {
 		// There is no alternative to rank. Leave the legacy admission
 		// (including its queue) completely intact in observation mode.
 		if len(candidates) == 1 && state != nil && state.policy.Mode == "observe" {
 			state.evaluated.Add(1)
+			if reservation.dailyBlocked[candidates[0].ID] {
+				state.changed.Add(1)
+			}
 		}
 		return
 	}
@@ -321,7 +326,14 @@ func (s *OpenAIGatewayService) selectAutomaticConcurrency(ctx context.Context, r
 				return nil, decision, true, errLiteSchedulingBlocked
 			}
 			if reservation.waited {
-				current, loadErr := s.loadLitePolicy(ctx, derefGroupID(req.GroupID), false)
+				if reservation.dailyLimit > 0 {
+					blocked, _ := s.LiteDailyQuotaBlocked(ctx, []*Account{fresh}, reservation.dailyLimit, time.Now())
+					if blocked[id] {
+						release()
+						return nil, decision, true, errLiteSchedulingBlocked
+					}
+				}
+				current, loadErr := s.loadLitePolicy(ctx, derefGroupID(req.GroupID), true)
 				if loadErr != nil || current == nil || current.policy.Generation != state.policy.Generation || ctx.Err() != nil {
 					release()
 					return nil, decision, true, errLiteSchedulingBlocked

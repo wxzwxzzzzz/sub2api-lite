@@ -81,9 +81,6 @@ func (p LiteSchedulingPolicy) validate() error {
 			return errInvalidScheduling
 		}
 	}
-	if p.Mode == "enforce" && p.DailyLimitPct != 0 {
-		return infraerrors.BadRequest("DAILY_LIMIT_UNAVAILABLE", "Daily usage enforcement is unavailable")
-	}
 	return nil
 }
 

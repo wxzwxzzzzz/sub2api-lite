@@ -28,12 +28,15 @@ func withLiteWaitBudget(ctx context.Context) context.Context {
 }
 
 type liteReservation struct {
-	state     *litePolicyState
-	hardOwner int64
-	large     bool
-	evaluated bool
-	waited    bool
-	spilled   bool
+	bindingUnknown bool
+	dailyLimit     int
+	dailyBlocked   map[int64]bool
+	state          *litePolicyState
+	hardOwner      int64
+	large          bool
+	evaluated      bool
+	waited         bool
+	spilled        bool
 }
 
 func (r *liteReservation) enforce() bool {
@@ -63,6 +66,9 @@ func (r *liteReservation) acquire(ctx context.Context, s *OpenAIGatewayService, 
 	choice := s.schedulingChoice(r.state, req, candidates, r.large, r.hardOwner, time.Now())
 	if r.enforce() && r.hardOwner > 0 && choice.Pin == 0 {
 		return 0, nil, errLiteSchedulingBlocked
+	}
+	for i, candidate := range candidates {
+		choice.Scores[i].Excluded = r.dailyBlocked[candidate.ID]
 	}
 	scored := WithLiteSchedulingChoice(ctx, choice)
 	id, release, err := s.concurrencyService.acquireLeastBusy(scored, cache, limits)
@@ -118,6 +124,14 @@ func (r *liteReservation) acquire(ctx context.Context, s *OpenAIGatewayService, 
 	choice.Pin = 0
 	choice.SoftOwner = 0
 	choice.Scores[target].Excluded = true
+	if r.dailyLimit > 0 {
+		updated := s.dailyPoolBlocks(ctx, candidates, r.dailyLimit, time.Now())
+		for i, candidate := range candidates {
+			if updated[candidate.ID] {
+				choice.Scores[i].Excluded = true
+			}
+		}
+	}
 	id, release, err = s.concurrencyService.acquireLeastBusy(scored, cache, limits)
 	if err != nil {
 		return 0, nil, err
