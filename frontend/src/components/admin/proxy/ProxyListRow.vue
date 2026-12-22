@@ -33,6 +33,9 @@ const lockHint = computed(() => inUse.value ? (zh.value ? '请先解除账号绑
         {{ node.protocol.toUpperCase() }}
         <span v-if="node.has_auth" class="inline-flex items-center gap-1"><Icon name="lock" size="xs" />{{ zh ? '已设认证' : 'Auth set' }}</span>
       </span>
+      <span v-if="node.max_ws_connections != null" class="mt-1 block text-xs text-gray-600 dark:text-gray-300">
+        {{ zh ? 'WS 上限' : 'WS limit' }} · {{ node.max_ws_connections === 0 ? (zh ? '不限' : 'Unlimited') : node.max_ws_connections }}
+      </span>
     </td>
     <td class="address">
       <button class="inline-flex max-w-full items-center gap-1 break-all text-left hover:text-primary-600"

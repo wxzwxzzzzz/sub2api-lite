@@ -4,7 +4,7 @@ import { t } from '@/messages'
 import { zh } from '@/messages/locale'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import type { LiteProxyInput, LiteProxyNode } from '@/api/liteProxies'
-import { normalizeHost, protocols, proxyConfig, validAuth } from './proxyCatalog'
+import { normalizeHost, protocols, proxyConfig, validAuth, validWsLimit } from './proxyCatalog'
 
 const props = defineProps<{ node: LiteProxyNode | null; saving: boolean; error: string }>()
 const emit = defineEmits<{ close: []; save: [value: LiteProxyInput] }>()
@@ -12,6 +12,9 @@ const initial = props.node
 const form = reactive<LiteProxyInput>(initial ? proxyConfig(initial) : {
   name: '', protocol: 'http', host: '', port: 8080, status: 'active'
 })
+const initialLimit = initial ? initial.max_ws_connections ?? '' : 0
+const wsLimit = shallowRef<number | ''>(initialLimit)
+const invalidLimit = computed(() => wsLimit.value !== initialLimit && !validWsLimit(wsLimit.value))
 const username = shallowRef('')
 const password = shallowRef('')
 const clearAuth = shallowRef(false)
@@ -20,11 +23,13 @@ const targetChanged = computed(() => initial && (normalizeHost(form.host) !== no
 const needsAuth = computed(() => initial?.has_auth && targetChanged.value && !clearAuth.value && !username.value)
 const invalidAuth = computed(() => !clearAuth.value && !validAuth(username.value, password.value))
 const valid = computed(() => form.name.trim() && !form.name.includes('@') && normalizeHost(form.host)
-  && Number.isInteger(form.port) && form.port > 0 && form.port <= 65535 && !invalidAuth.value && !needsAuth.value)
+  && Number.isInteger(form.port) && form.port > 0 && form.port <= 65535 && !invalidAuth.value && !needsAuth.value
+  && !invalidLimit.value)
 
 function save() {
   if (!valid.value || props.saving) return
   const input: LiteProxyInput = { ...form, name: form.name.trim(), host: normalizeHost(form.host) }
+  if (wsLimit.value !== initialLimit && validWsLimit(wsLimit.value)) input.max_ws_connections = wsLimit.value
   if (initial) input.revision = initial.revision
   if (clearAuth.value) input.clear_auth = true
   else if (username.value) {
@@ -58,6 +63,18 @@ function save() {
           <label><span class="input-label">{{ t('admin.proxies.port') }}</span>
             <input id="proxy-port" v-model.number="form.port" class="input" type="number" min="1" max="65535" required />
           </label>
+        </div>
+        <div>
+          <label for="proxy-ws-limit" class="input-label">{{ zh ? '上游 WS 连接上限' : 'Upstream WS connection limit' }}</label>
+          <input id="proxy-ws-limit" v-model.number="wsLimit" class="input" type="number" min="0" max="1000"
+            :required="initialLimit !== ''" :placeholder="zh ? '未提供' : 'Not reported'"
+            :aria-invalid="invalidLimit" aria-describedby="proxy-ws-help" />
+          <p id="proxy-ws-help" class="mt-1 text-xs text-gray-600 dark:text-gray-300">
+            {{ zh ? '单实例内经此代理建立的上游 WebSocket 物理连接总数，所有账号共享。0 不限，或填 1–1000 的整数。' : 'Total upstream WebSocket connections through this proxy on one instance, shared by all accounts. Use 0 for unlimited or an integer from 1 to 1000.' }}
+          </p>
+          <p v-if="invalidLimit" role="alert" class="mt-1 text-xs text-red-700 dark:text-red-300">
+            {{ zh ? '请输入 0–1000 的整数。' : 'Enter an integer from 0 to 1000.' }}
+          </p>
         </div>
         <p v-if="form.name.includes('@') || (form.host && !normalizeHost(form.host))" class="input-error-text" role="alert">
           {{ zh ? '请单独填写 IP 或域名，不要把认证信息放在名称或主机中。' : 'Enter just the host. Keep credentials out of the name and host.' }}

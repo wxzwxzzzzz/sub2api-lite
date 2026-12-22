@@ -8,12 +8,13 @@ export interface LiteProxyNode {
   host: string
   port: number
   status: 'active' | 'inactive'
+  max_ws_connections?: number
   has_auth: boolean
   account_count: number
   revision: number
 }
 
-export interface LiteProxyInput extends Pick<LiteProxyNode, 'name' | 'protocol' | 'host' | 'port' | 'status'> {
+export interface LiteProxyInput extends Pick<LiteProxyNode, 'name' | 'protocol' | 'host' | 'port' | 'status' | 'max_ws_connections'> {
   username?: string
   password?: string
   clear_auth?: boolean

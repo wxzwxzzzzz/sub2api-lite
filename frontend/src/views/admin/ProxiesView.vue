@@ -90,11 +90,14 @@ async function save(input: LiteProxyInput, node?: LiteProxyNode | null) {
   saving.value = true
   formError.value = ''
   try {
-    if (node) await liteProxiesAPI.update(node.id, input)
-    else await liteProxiesAPI.create(input)
+    const result = node ? await liteProxiesAPI.update(node.id, input) : await liteProxiesAPI.create(input)
     editing.value = undefined
     if (!node) { query.value = protocol.value = status.value = ''; page.value = 1; sort.value = 'newest' }
     await reload()
+    if (input.max_ws_connections != null && result?.max_ws_connections !== input.max_ws_connections) {
+      app.showError(zh.value ? '节点已保存，但服务未确认 WS 上限，请核对节点列表。' : 'Node saved. The server did not confirm the WS limit. Check the node list.')
+      return
+    }
     app.showSuccess(t(node ? 'admin.proxies.proxyUpdated' : 'admin.proxies.proxyCreated'))
   } catch (error) {
     const { reason, status: code } = error as { reason?: string; status?: number }

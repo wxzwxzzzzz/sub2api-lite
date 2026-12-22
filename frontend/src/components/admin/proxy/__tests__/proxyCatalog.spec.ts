@@ -19,6 +19,17 @@ describe('Lite proxy imports and safe exports', () => {
     expect(entry).not.toHaveProperty('proxy_key')
   })
 
+  it('round-trips explicit WS limits, rejects malformed limits and leaves legacy rows unset', () => {
+    for (const limit of [0, 1, 1000]) {
+      const data = exportProxyCatalog([{ ...saved, max_ws_connections: limit }])
+      expect(parseProxyImport(data, []).items[0].input.max_ws_connections).toBe(limit)
+    }
+    for (const limit of [-1, 1001, 0.5, null, '5']) {
+      expect(parseProxyImport(JSON.stringify([{ ...saved, max_ws_connections: limit }]), []).invalid).toEqual([1])
+    }
+    expect(parseProxyImport(exportProxyCatalog([saved]), []).items[0].input).not.toHaveProperty('max_ws_connections')
+  })
+
   it('skips duplicate nodes and names but preserves distinct accounts at one address', () => {
     const batch = parseProxyImport('http://user:a@one.test:88\nhttp://user:a@one.test:88\nhttp://another:b@one.test:88\nsocks5://GATEWAY.example.com:1080', [saved])
     expect(batch.duplicate).toEqual([2,4])
