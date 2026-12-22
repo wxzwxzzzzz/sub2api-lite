@@ -211,11 +211,18 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 		},
 		PreferredConnID: preferredConnID,
 		ForceNewConn:    forceNewConn,
-		ResolveProxy: func(ctx context.Context) (string, error) {
-			return liteAccountProxyURL(ctx, s.accountRepo, account)
-		},
+		ResolveProxy:    liteWSProxyResolver(s.accountRepo, account),
 	})
 	if err != nil {
+		if errors.Is(err, errLiteProxyWSAtCapacity) {
+			MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+			if c != nil && c.Writer != nil && !c.Writer.Written() {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": gin.H{
+					"type": "api_error", "code": "proxy_ws_capacity", "message": errLiteProxyWSAtCapacity.Error(),
+				}})
+			}
+			return nil, err
+		}
 		var agentDialErr *openAIWSDialError
 		if s.isAgentIdentityAccount(ctx, account) && errors.As(err, &agentDialErr) && isAgentIdentityTaskInvalidWSDialError(agentDialErr) && agentTaskRecoveryTried != nil && !*agentTaskRecoveryTried {
 			*agentTaskRecoveryTried = true

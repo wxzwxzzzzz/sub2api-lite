@@ -114,8 +114,12 @@ func TestLiteProxyWebsocketChangesCannotReuseOldConnection(t *testing.T) {
 	pool := newOpenAIWSConnPool(cfg)
 	dialer := &openAIWSCountingDialer{}
 	pool.setClientDialerForTest(dialer)
+	t.Cleanup(pool.Close)
 	current := "http://first.invalid:8000"
-	req := openAIWSAcquireRequest{Account: &Account{ID: 7, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, WSURL: "wss://upstream.invalid/v1/responses", ResolveProxy: func(context.Context) (string, error) { return current, nil }}
+	node := int64(5)
+	req := openAIWSAcquireRequest{Account: &Account{ID: 7, Platform: PlatformOpenAI, Type: AccountTypeAPIKey}, WSURL: "wss://upstream.invalid/v1/responses", ResolveProxy: func(context.Context) (openAIWSProxyRoute, error) {
+		return openAIWSProxyRoute{id: node, url: current}, nil
+	}}
 	lease, err := pool.Acquire(t.Context(), req)
 	require.NoError(t, err)
 	first := lease.ConnID()
@@ -123,10 +127,18 @@ func TestLiteProxyWebsocketChangesCannotReuseOldConnection(t *testing.T) {
 	current = "http://second.invalid:8001"
 	lease, err = pool.Acquire(t.Context(), req)
 	require.NoError(t, err)
-	require.NotEqual(t, first, lease.ConnID())
+	second := lease.ConnID()
+	require.NotEqual(t, first, second)
 	lease.Release()
-	req.ResolveProxy = func(context.Context) (string, error) { return "", ErrLiteProxyUnavailable }
+	node++
+	lease, err = pool.Acquire(t.Context(), req)
+	require.NoError(t, err)
+	require.NotEqual(t, second, lease.ConnID(), "rebind to another node at the same endpoint cannot reuse")
+	lease.Release()
+	req.ResolveProxy = func(context.Context) (openAIWSProxyRoute, error) {
+		return openAIWSProxyRoute{}, ErrLiteProxyUnavailable
+	}
 	_, err = pool.Acquire(t.Context(), req)
 	require.ErrorIs(t, err, ErrLiteProxyUnavailable)
-	require.Equal(t, 2, dialer.DialCount())
+	require.Equal(t, 3, dialer.DialCount())
 }

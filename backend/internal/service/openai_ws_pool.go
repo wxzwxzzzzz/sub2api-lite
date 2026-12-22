@@ -76,7 +76,8 @@ type openAIWSAcquireRequest struct {
 	// lastAcquire or delayed prewarm state.
 	HeadersFactory  func(context.Context, http.Header) (http.Header, error)
 	ProxyURL        string
-	ResolveProxy    func(context.Context) (string, error)
+	ResolveProxy    openAIWSProxyResolver
+	proxyRoute      openAIWSProxyRoute
 	PreferredConnID string
 	// ForceNewConn: 强制本次获取新连接（避免复用导致连接内续链状态互相污染）。
 	ForceNewConn bool
@@ -85,6 +86,7 @@ type openAIWSAcquireRequest struct {
 }
 
 type openAIWSHandshakeCompatibilityKey struct {
+	proxyID             int64
 	proxyURL            string
 	betaFeatures        string
 	codexInstallationID string
@@ -1158,14 +1160,17 @@ func (p *openAIWSConnPool) acquire(ctx context.Context, req openAIWSAcquireReque
 retryAcquire:
 	accountID := req.Account.ID
 	if req.ResolveProxy != nil {
-		proxyURL, err := req.ResolveProxy(ctx)
+		route, err := req.ResolveProxy(ctx)
 		if err != nil {
 			return nil, err
 		}
-		req.ProxyURL = proxyURL
+		req.proxyRoute = route
+	} else {
+		req.proxyRoute = openAIWSProxyRoute{url: req.ProxyURL}
 	}
 	compatibility := normalizeOpenAIWSHandshakeCompatibility(req.Account, req.Headers)
-	compatibility.proxyURL = req.ProxyURL
+	compatibility.proxyID = req.proxyRoute.id
+	compatibility.proxyURL = req.proxyRoute.url
 	routingAffinity := normalizeOpenAIWSRoutingAffinity(req.Headers)
 	effectiveMaxConns := p.effectiveMaxConnsByAccount(req.Account)
 	if effectiveMaxConns <= 0 {
@@ -2146,13 +2151,11 @@ func (p *openAIWSConnPool) dialConn(ctx context.Context, req openAIWSAcquireRequ
 			return nil, err
 		}
 	}
-	if req.ResolveProxy != nil {
-		current, err := req.ResolveProxy(ctx)
-		if err != nil || current != req.ProxyURL {
-			return nil, ErrLiteProxyChanged
-		}
+	route := req.proxyRoute
+	if req.ResolveProxy == nil {
+		route = openAIWSProxyRoute{url: req.ProxyURL}
 	}
-	conn, status, handshakeHeaders, err := p.clientDialer.Dial(ctx, req.WSURL, headers, req.ProxyURL)
+	conn, status, handshakeHeaders, err := dialOpenAIWSViaProxy(ctx, p.clientDialer, req.WSURL, headers, route, req.ResolveProxy)
 	if err != nil {
 		var handshakeErr *openAIWSHandshakeError
 		var responseBody []byte
@@ -2183,7 +2186,8 @@ func (p *openAIWSConnPool) dialConn(ctx context.Context, req openAIWSAcquireRequ
 	evict := func() { p.evictConn(accountID, id) }
 	pooledConn.onPeerClosed.Store(&evict)
 	pooledConn.handshakeCompatibility = normalizeOpenAIWSHandshakeCompatibility(req.Account, req.Headers)
-	pooledConn.handshakeCompatibility.proxyURL = req.ProxyURL
+	pooledConn.handshakeCompatibility.proxyID = route.id
+	pooledConn.handshakeCompatibility.proxyURL = route.url
 	pooledConn.routingAffinity = normalizeOpenAIWSRoutingAffinity(req.Headers)
 	return pooledConn, nil
 }
@@ -2366,6 +2370,7 @@ func cloneOpenAIWSAcquireRequestPtr(req *openAIWSAcquireRequest) *openAIWSAcquir
 
 func sameOpenAIWSPrewarmTarget(a, b openAIWSAcquireRequest) bool {
 	return stringsTrim(a.WSURL) == stringsTrim(b.WSURL) &&
+		a.proxyRoute.sameEndpoint(b.proxyRoute) &&
 		stringsTrim(a.ProxyURL) == stringsTrim(b.ProxyURL) &&
 		normalizeOpenAIWSHandshakeCompatibility(a.Account, a.Headers) == normalizeOpenAIWSHandshakeCompatibility(b.Account, b.Headers)
 }

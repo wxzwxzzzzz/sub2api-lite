@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -57,7 +58,10 @@ func (h *WorkspaceHandler) SaveLiteProxy(c *gin.Context) {
 		}
 	}
 	var in service.LiteProxyInput
-	if c.ShouldBindJSON(&in) != nil || (id > 0 && in.Revision <= 0) {
+	if err := c.ShouldBindJSON(&in); errors.Is(err, service.ErrLiteProxyWSCapacity) {
+		liteProxyResult(c, nil, err)
+		return
+	} else if err != nil || (id > 0 && in.Revision <= 0) {
 		response.BadRequest(c, "请检查代理设置及版本")
 		return
 	}

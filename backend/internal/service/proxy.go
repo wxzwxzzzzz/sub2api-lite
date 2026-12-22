@@ -28,6 +28,8 @@ type Proxy struct {
 	FallbackMode   string
 	BackupProxyID  *int64
 	ExpiryWarnDays int
+	// MaxWSConnections is resolved from the Lite proxy node when opening an upstream WS.
+	MaxWSConnections int
 }
 
 func (p *Proxy) IsActive() bool {

@@ -11,12 +11,12 @@ import (
 )
 
 const liteProxyColumns = `p.id, p.name, p.protocol, p.host, p.port, p.status,
-    COALESCE(p.username,'') <> '' AND COALESCE(p.password,'') <> '', p.lite_revision,
+    COALESCE(p.username,'') <> '' AND COALESCE(p.password,'') <> '', p.lite_revision, p.max_ws_connections,
     (SELECT count(*) FROM accounts a WHERE a.proxy_id=p.id AND a.deleted_at IS NULL)`
 
 func scanLiteProxy(row interface{ Scan(...any) error }) (service.LiteProxyNode, error) {
 	var n service.LiteProxyNode
-	err := row.Scan(&n.ID, &n.Name, &n.Protocol, &n.Host, &n.Port, &n.Status, &n.HasAuth, &n.Revision, &n.AccountCount)
+	err := row.Scan(&n.ID, &n.Name, &n.Protocol, &n.Host, &n.Port, &n.Status, &n.HasAuth, &n.Revision, &n.MaxWSConnections, &n.AccountCount)
 	return n, err
 }
 
@@ -50,14 +50,29 @@ func (r *personalRepository) DeleteLiteProxy(ctx context.Context, id, revision i
 }
 
 func (r *personalRepository) mutateLiteProxy(ctx context.Context, id, revision int64, in *service.LiteProxyInput) (*service.LiteProxyNode, error) {
+	var releaseCapacityEdit func()
+	if id > 0 && in != nil && in.MaxWSConnections != nil {
+		unlock, err := service.LockLiteProxyWSCapacityUpdate(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		releaseCapacityEdit = unlock
+	}
+	release := func() {
+		if releaseCapacityEdit != nil {
+			releaseCapacityEdit()
+			releaseCapacityEdit = nil
+		}
+	}
+	defer release()
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
 	if id == 0 && in != nil {
-		err = tx.QueryRowContext(ctx, `INSERT INTO proxies(name,protocol,host,port,status,username,password)
-            VALUES($1,$2,$3,$4,$5,NULLIF($6,''),NULLIF($7,'')) RETURNING id`, in.Name, in.Protocol, in.Host, in.Port, in.Status, in.Username, in.Password).Scan(&id)
+		err = tx.QueryRowContext(ctx, `INSERT INTO proxies(name,protocol,host,port,status,username,password,max_ws_connections)
+            VALUES($1,$2,$3,$4,$5,NULLIF($6,''),NULLIF($7,''),COALESCE($8::int,0)) RETURNING id`, in.Name, in.Protocol, in.Host, in.Port, in.Status, in.Username, in.Password, in.MaxWSConnections).Scan(&id)
 	} else {
 		// Lock in the same order as imports/edits. No racing account can bind
 		// between the reference check and a disable or soft delete.
@@ -88,7 +103,8 @@ func (r *personalRepository) mutateLiteProxy(ctx context.Context, id, revision i
 			_, err = tx.ExecContext(ctx, `UPDATE proxies SET name=$2,protocol=$3,host=$4,port=$5,status=$6,
                 username=CASE WHEN $9 THEN NULL WHEN $7='' THEN username ELSE $7 END,
                 password=CASE WHEN $9 THEN NULL WHEN $8='' THEN password ELSE $8 END,
-                lite_revision=lite_revision+1,updated_at=now() WHERE id=$1`, id, in.Name, in.Protocol, in.Host, in.Port, in.Status, in.Username, in.Password, in.ClearAuth)
+                max_ws_connections=COALESCE($10::int,max_ws_connections),
+                lite_revision=lite_revision+1,updated_at=now() WHERE id=$1`, id, in.Name, in.Protocol, in.Host, in.Port, in.Status, in.Username, in.Password, in.ClearAuth, in.MaxWSConnections)
 		}
 	}
 	if err != nil {
@@ -109,13 +125,17 @@ func (r *personalRepository) mutateLiteProxy(ctx context.Context, id, revision i
 	if err != nil {
 		return nil, err
 	}
-	if err = r.commitProxyAccounts(ctx, tx, rows); err != nil {
+	if err = r.commitProxyAccounts(ctx, tx, rows, func() error {
+		err := tx.Commit()
+		release()
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	return &node, nil
 }
 
-func (r *personalRepository) commitProxyAccounts(ctx context.Context, tx *sql.Tx, rows *sql.Rows) error {
+func (r *personalRepository) commitProxyAccounts(ctx context.Context, tx *sql.Tx, rows *sql.Rows, commit func() error) error {
 	defer rows.Close()
 	var ids []int64
 	for rows.Next() {
@@ -133,7 +153,7 @@ func (r *personalRepository) commitProxyAccounts(ctx context.Context, tx *sql.Tx
 			return err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := commit(); err != nil {
 		return err
 	}
 	syncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -153,7 +173,8 @@ func (r *proxyRepository) ResolveLiteProxy(ctx context.Context, accountID, choic
 // LEFT JOIN distinguishes an intentionally direct account from a missing node.
 func resolveLiteProxy(ctx context.Context, q sqlExecutor, accountID, choice int64) (*service.Proxy, error) {
 	const lookup = `SELECT a.choice, a.proxy_id, COALESCE(p.id,0),COALESCE(p.name,''),COALESCE(p.protocol,''),
-        COALESCE(p.host,''),COALESCE(p.port,0),COALESCE(p.username,''),COALESCE(p.password,''),COALESCE(p.status,'')
+        COALESCE(p.host,''),COALESCE(p.port,0),COALESCE(p.username,''),COALESCE(p.password,''),COALESCE(p.status,''),
+        COALESCE(p.max_ws_connections,0)
         FROM (SELECT lite_proxy_choice AS choice,proxy_id FROM accounts WHERE id=$1 AND deleted_at IS NULL
               UNION ALL SELECT $2::bigint,CASE WHEN $2>0 THEN $2 WHEN $2=0 THEN
                  (SELECT id FROM proxies WHERE lite_global AND deleted_at IS NULL AND status='active') END WHERE $1=0) a
@@ -166,7 +187,7 @@ func resolveLiteProxy(ctx context.Context, q sqlExecutor, accountID, choice int6
 	defer rows.Close()
 	var id sql.NullInt64
 	var p service.Proxy
-	if !rows.Next() || rows.Scan(&choice, &id, &p.ID, &p.Name, &p.Protocol, &p.Host, &p.Port, &p.Username, &p.Password, &p.Status) != nil {
+	if !rows.Next() || rows.Scan(&choice, &id, &p.ID, &p.Name, &p.Protocol, &p.Host, &p.Port, &p.Username, &p.Password, &p.Status, &p.MaxWSConnections) != nil {
 		return nil, service.ErrLiteProxyUnavailable
 	}
 	if !id.Valid && (choice == 0 || choice == service.LiteProxyDirect) {

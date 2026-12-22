@@ -81,5 +81,5 @@ func (r *personalRepository) SaveProxy(ctx context.Context, host string, port in
 	if err != nil {
 		return err
 	}
-	return r.commitProxyAccounts(ctx, tx, rows)
+	return r.commitProxyAccounts(ctx, tx, rows, tx.Commit)
 }

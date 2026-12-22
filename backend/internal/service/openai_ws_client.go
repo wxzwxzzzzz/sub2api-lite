@@ -136,7 +136,8 @@ func (d *coderOpenAIWSClientDialer) Dial(
 		},
 	}
 	if proxy := strings.TrimSpace(proxyURL); proxy != "" {
-		proxyClient, err := d.proxyHTTPClient(proxy)
+		_, tracked := ctx.Value(liteProxyWSAttemptKey{}).(*liteProxyWSAttempt)
+		proxyClient, err := d.proxyHTTPClientForWS(proxy, tracked)
 		if err != nil {
 			return nil, 0, nil, err
 		}
@@ -170,6 +171,10 @@ func (d *coderOpenAIWSClientDialer) Dial(
 }
 
 func (d *coderOpenAIWSClientDialer) proxyHTTPClient(proxy string) (*http.Client, error) {
+	return d.proxyHTTPClientForWS(proxy, false)
+}
+
+func (d *coderOpenAIWSClientDialer) proxyHTTPClientForWS(proxy string, tracked bool) (*http.Client, error) {
 	if d == nil {
 		return nil, errors.New("openai ws dialer is nil")
 	}
@@ -181,11 +186,15 @@ func (d *coderOpenAIWSClientDialer) proxyHTTPClient(proxy string) (*http.Client,
 	if err != nil || parsedProxyURL == nil {
 		return nil, errors.New("invalid proxy url")
 	}
+	cacheKey := normalizedProxy
+	if tracked {
+		cacheKey = "tracked\x00" + normalizedProxy
+	}
 	now := time.Now().UnixNano()
 
 	d.proxyMu.Lock()
 	defer d.proxyMu.Unlock()
-	if entry, ok := d.proxyClients[normalizedProxy]; ok && entry != nil && entry.client != nil {
+	if entry, ok := d.proxyClients[cacheKey]; ok && entry != nil && entry.client != nil {
 		entry.lastUsedUnixNano = now
 		d.proxyHits.Add(1)
 		return entry.client, nil
@@ -199,8 +208,17 @@ func (d *coderOpenAIWSClientDialer) proxyHTTPClient(proxy string) (*http.Client,
 		TLSHandshakeTimeout: 10 * time.Second,
 		ForceAttemptHTTP2:   true,
 	}
+	if tracked {
+		// RFC 6455 upgrade takes ownership of its HTTP/1 socket. Failed
+		// handshakes must not leave unupgraded sockets in HTTP's idle pool.
+		transport.Protocols = new(http.Protocols)
+		transport.Protocols.SetHTTP1(true)
+		transport.ForceAttemptHTTP2 = false
+		transport.DisableKeepAlives = true
+		transport.DialContext = dialLiteProxyWSSocket
+	}
 	client := &http.Client{Transport: transport}
-	d.proxyClients[normalizedProxy] = &openAIWSProxyClientEntry{
+	d.proxyClients[cacheKey] = &openAIWSProxyClientEntry{
 		client:           client,
 		lastUsedUnixNano: now,
 	}
