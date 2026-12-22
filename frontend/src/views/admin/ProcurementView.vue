@@ -51,7 +51,7 @@ watch(() => route.fullPath, () => { selected.value = undefined })
         class="mb-4 grid grid-cols-2 gap-1 rounded-xl border border-gray-200 bg-white p-1 dark:border-dark-700 dark:bg-dark-800 sm:grid-cols-4 xl:flex">
         <button v-for="item in products" :key="item.id" type="button" :aria-pressed="active.id === item.id"
           :data-product="item.id"
-          class="min-h-10 rounded-lg px-2 py-2 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary-500 last:col-span-2 xl:flex-auto"
+          class="min-h-10 rounded-lg px-2 py-2 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary-500 last:col-span-2 sm:last:col-span-4 xl:flex-auto xl:px-1 xl:text-[13px] 2xl:px-2 2xl:text-sm"
           :class="active.id === item.id
             ? 'bg-primary-700 text-white shadow-sm'
             : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-dark-700'"
@@ -63,7 +63,7 @@ watch(() => route.fullPath, () => { selected.value = undefined })
         <ProcurementOffers :key="active.id" :product="active.id" :source-url="productUrl(active.id)"
           @register="selected = $event" />
       </KeepAlive>
-      <PurchaseRecord v-if="selected && active.kind !== 'recharge'" :offer="selected" :product="active.id"
+      <PurchaseRecord v-if="selected && (active.kind === 'account' || active.kind === 'phone')" :offer="selected" :product="active.id"
         @close="selected = undefined" @saved="showOrder" />
     </template>
   </AppLayout>
