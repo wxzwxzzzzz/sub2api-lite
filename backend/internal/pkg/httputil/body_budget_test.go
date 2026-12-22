@@ -136,17 +136,67 @@ func TestDecompressRequestBodyRejectsOversizeInsteadOfTruncating(t *testing.T) {
 	if err := encoder.Close(); err != nil {
 		t.Fatal(err)
 	}
-	budget := NewBodyMemoryBudget(256 << 20)
-	ctx, release := WithRequestBodyMemoryBudget(context.Background(), budget)
-	defer release()
-	req := newRequestWithBody(t, compressed.Bytes(), "gzip").WithContext(ctx)
-	decoded, err := ReadRequestBodyWithPrealloc(req)
-	var maxErr *http.MaxBytesError
-	if decoded != nil || !errors.As(err, &maxErr) || maxErr.Limit != maxDecompressedBodySize {
-		t.Fatalf("silently truncated: len=%d err=%v", len(decoded), err)
+	for _, tc := range []struct {
+		name   string
+		budget int64
+	}{
+		{name: "ample", budget: 256 << 20},
+		{name: "no_space_for_unnecessary_copy", budget: maxDecompressedBodySize + 2<<20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			budget := NewBodyMemoryBudget(tc.budget)
+			ctx, release := WithRequestBodyMemoryBudget(t.Context(), budget)
+			defer release()
+			req := newRequestWithBody(t, compressed.Bytes(), "gzip").WithContext(ctx)
+			decoded, err := ReadRequestBodyWithPrealloc(req)
+			var maxErr *http.MaxBytesError
+			if decoded != nil || !errors.As(err, &maxErr) || maxErr.Limit != maxDecompressedBodySize {
+				t.Fatalf("expected decompression limit error: len=%d err=%v", len(decoded), err)
+			}
+			if used := requestBodyBudgetUsed(budget); used != 0 {
+				t.Fatalf("oversize decoded body retained %d bytes", used)
+			}
+		})
 	}
-	if used := requestBodyBudgetUsed(budget); used != 0 {
-		t.Fatalf("oversize decoded body retained %d bytes", used)
+}
+
+func TestDecompressAtLimitStillChecksGzipTrailer(t *testing.T) {
+	var buf bytes.Buffer
+	encoder := gzip.NewWriter(&buf)
+	block := bytes.Repeat([]byte{'x'}, 1<<20)
+	for range maxDecompressedBodySize / len(block) {
+		if _, err := encoder.Write(block); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := encoder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, corrupt := range []bool{false, true} {
+		name, wire := "valid", buf.Bytes()
+		if corrupt {
+			name, wire = "corrupt", bytes.Clone(wire)
+			wire[len(wire)-8] ^= 1 // trailer CRC32, not compressed payload
+		}
+		t.Run(name, func(t *testing.T) {
+			budget := NewBodyMemoryBudget(160 << 20)
+			ctx, release := WithRequestBodyMemoryBudget(t.Context(), budget)
+			defer release()
+			req := newRequestWithBody(t, wire, "x-gzip").WithContext(ctx)
+			req.Header.Set("Content-Length", "before-decoding")
+			body, err := ReadRequestBodyWithPrealloc(req)
+			if corrupt {
+				if body != nil || !errors.Is(err, gzip.ErrChecksum) || requestBodyBudgetUsed(budget) != 0 ||
+					req.ContentLength != int64(len(wire)) || req.Header.Get("Content-Encoding") != "x-gzip" {
+					t.Fatalf("gzip trailer error or original metadata lost: len=%d err=%v", len(body), err)
+				}
+			} else if err != nil || len(body) != maxDecompressedBodySize || req.ContentLength != maxDecompressedBodySize ||
+				!bytes.Equal(body[:len(block)], block) || !bytes.Equal(body[len(body)-len(block):], block) ||
+				req.Header.Get("Content-Encoding") != "" || req.Header.Get("Content-Length") != "" ||
+				requestBodyBudgetUsed(budget) != int64(cap(body)) {
+				t.Fatalf("valid exact-limit body or decoded metadata changed: len=%d err=%v", len(body), err)
+			}
+		})
 	}
 }
 
