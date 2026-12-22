@@ -2,9 +2,10 @@
   <section class="space-y-4" :aria-busy="loading">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <span class="inline-flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400">
-        <Icon name="check" size="sm" />{{ t('procurement.filtered') }}
+        <Icon name="check" size="sm" />{{ t(gemini ? 'procurement.geminiFilter' : 'procurement.filtered') }}
       </span>
-      <div class="flex min-w-0 basis-full items-center gap-2 sm:flex-1 sm:justify-end">
+      <div class="flex min-w-0 basis-full items-center gap-2"
+        :class="gemini ? 'xl:flex-1 xl:justify-end' : 'sm:flex-1 sm:justify-end'">
         <label class="relative min-w-0 flex-1 sm:max-w-xs">
           <Icon name="search" size="sm" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
           <input v-model="search" type="search" class="input pl-9" :placeholder="t('procurement.search')" :aria-label="t('procurement.search')" />
@@ -24,15 +25,16 @@
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums" aria-live="polite">
         <template v-if="loaded">
           <strong class="text-sm font-semibold text-gray-800 dark:text-gray-100">{{ t('procurement.merchants', { count: merchants.length }) }}</strong>
-          <span>{{ t('procurement.loaded', { count: offers.length, total }) }}</span>
+          <span v-if="gemini">{{ t('procurement.matchedAccounts', { count: offers.length }) }}</span>
+          <span v-else>{{ t('procurement.loaded', { count: offers.length, total }) }}</span>
           <span>{{ t('procurement.sorted') }}</span>
         </template>
         <span v-else-if="loading">{{ t('common.loading') }}</span>
       </div>
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <span v-if="observedAt || generatedAt">{{ t('procurement.updated', { time: formatTime(observedAt || generatedAt) }) }}</span>
         <a :href="sourceUrl" target="_blank" rel="noopener noreferrer" class="external">
-          PriceAI <Icon name="externalLink" size="xs" />
+          {{ gemini ? t('procurement.mixedSource') : 'PriceAI' }} <Icon name="externalLink" size="xs" />
         </a>
       </div>
     </div>
@@ -110,7 +112,7 @@
           <div class="mt-3 flex items-center gap-2">
             <a v-if="offer.url" :href="offer.url" target="_blank" rel="noopener noreferrer"
               class="btn btn-secondary btn-sm flex-1 justify-center gap-1">
-              {{ t('procurement.openProduct') }} <Icon name="externalLink" size="xs" />
+              {{ t(gemini ? 'procurement.originalListing' : 'procurement.openProduct') }} <Icon name="externalLink" size="xs" />
             </a>
             <button v-if="canRegister" type="button" class="btn btn-primary btn-sm flex-1"
               @click="emit('register', offer)">{{ t('procurement.register') }}</button>
@@ -129,15 +131,21 @@
     </div>
     <div v-else-if="loaded" class="card flex flex-col items-center gap-3 py-16 text-sm text-gray-500 dark:text-gray-400">
       <Icon name="shoppingBag" size="xl" />
-      {{ offers.length ? t('procurement.noMatch') : t('procurement.empty') }}
+      <span v-if="offers.length">{{ t('procurement.noMatch') }}</span>
+      <span v-else-if="gemini" role="status">{{ t(hasMore ? 'procurement.emptyPage' : 'procurement.noAccounts') }}</span>
+      <span v-else>{{ t('procurement.empty') }}</span>
       <button v-if="offers.length" class="external" @click="resetFilters">{{ t('procurement.reset') }}</button>
     </div>
 
-    <div v-if="hasMore" class="flex justify-center pb-3">
+    <div v-if="hasMore" class="flex flex-col items-center gap-2 pb-3">
+      <p v-if="gemini && emptyPage && offers.length && !loading" role="status" class="text-sm text-gray-600 dark:text-gray-300">
+        {{ t('procurement.emptyPage') }}
+      </p>
       <button class="btn btn-secondary" :disabled="loading" @click="load(nextOffset)">
         <Icon v-if="loading && requestedOffset" name="refresh" size="sm" class="animate-spin" />
         <Icon v-else name="chevronDown" size="sm" />
-        {{ t('procurement.more') }} ({{ offers.length }}/{{ total }})
+        <template v-if="gemini">{{ t('procurement.moreAccounts') }}</template>
+        <template v-else>{{ t('procurement.more') }} ({{ offers.length }}/{{ total }})</template>
       </button>
     </div>
     <p v-else-if="nextOffset > 300 && total > nextOffset" class="text-center text-xs text-gray-500">{{ t('procurement.limitReached') }}</p>
@@ -177,6 +185,8 @@ const props = defineProps<{
 // The parent keys each cached view by product, including its filters and merchant flags.
 const kind = findProduct(props.product)?.kind
 const canRegister = kind === 'account' || kind === 'phone'
+const gemini = kind === 'gemini'
+const emptyPage = shallowRef(false)
 const search = ref('')
 const { favorites, blocked } = useMerchantFlags(props.product)
 const offers = shallowRef<ProcurementOffer[]>([])
@@ -203,7 +213,14 @@ const merchants = computed(() => groupMerchants(offers.value, search.value, merc
     title: merchantLabel(shop.name, shop.profile),
     summary: summaries.value?.get(shop.id)
   })))
-const hasMore = computed(() => nextOffset.value > 0 && nextOffset.value <= 300 && nextOffset.value < total.value)
+const hasMore = computed(() => nextOffset.value > 0 && nextOffset.value <= 300 && (gemini || nextOffset.value < total.value))
+
+// Filtered pages can be empty or skip an upstream page. Only advance on a valid cursor.
+function nextGeminiOffset(current: number, next?: number | null) {
+  // Only the first response may have already consumed one extra page.
+  if (current === 0 && next === 60) return next
+  return next === current + 30 && next <= 300 ? next : 0
+}
 
 function resetFilters() {
   search.value = ''
@@ -262,6 +279,7 @@ async function load(offset: number, manual = false) {
     let count = total.value
     let current = offset
     let next = 0
+    let lastPageEmpty = false
     do {
       const page = await workspaceAPI.offers(props.product, current, manual)
       for (const offer of page.offers) byId.set(offer.id, offer)
@@ -275,11 +293,18 @@ async function load(offset: number, manual = false) {
       }
       stale ||= page.degraded
       missed ||= !!page.historyFailed
-      next = page.offers.length === 30 ? current + page.offers.length : 0
-      if (!next || next >= count || next > lastOffset) break
+      if (gemini) {
+        lastPageEmpty = page.offers.length === 0
+        next = nextGeminiOffset(current, page.nextOffset)
+      } else {
+        next = page.offers.length === 30 ? current + page.offers.length : 0
+        if (next >= count) break
+      }
+      if (!next || next > lastOffset) break
       current = next
     } while (true)
     loadedThrough = current
+    emptyPage.value = lastPageEmpty
     offers.value = [...byId.values()]
     merchantNames.value = names
     total.value = count

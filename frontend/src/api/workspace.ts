@@ -59,6 +59,8 @@ export interface ProcurementMerchant extends MerchantNameHistory {
 }
 
 interface ProcurementPage {
+  /** Upstream paging position for filtered Gemini results, independent of the visible count. */
+  nextOffset?: number | null
   intervalMinutes: number
   observedAt: string
   historyFailed?: boolean
