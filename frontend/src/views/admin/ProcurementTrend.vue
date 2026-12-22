@@ -14,7 +14,7 @@
       <span v-if="!link" class="inline-flex items-center gap-1.5">
         <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>{{ t('procurement.automatic', { n: intervalMinutes }) }}
       </span>
-      <div class="ml-auto flex items-center gap-1">
+      <div class="ml-auto flex min-w-0 flex-wrap items-center gap-1">
         <DateRangePicker v-bind="range" :quick="['1h', '6h']" @change="range = $event" />
         <button type="button" class="ml-2 border-l border-gray-200 pl-3 font-medium text-primary-700 dark:border-dark-600 dark:text-primary-400"
           @click="table = !table">{{ t(table ? 'procurement.trend' : 'procurement.table') }}</button>
@@ -28,16 +28,16 @@
       {{ t('procurement.historyError') }} <button type="button" class="underline" @click="load">{{ t('procurement.retry') }}</button>
     </div>
     <div v-if="!points.length" class="py-4 text-center">{{ t(loading ? 'common.loading' : 'procurement.noSamples') }}</div>
-    <div v-else :class="!link && !collapsed ? 'grid grid-cols-[minmax(280px,32%)_1fr] gap-6' : ''">
-      <div v-if="latestMarket" class="grid items-center gap-3" :class="collapsed ? 'grid-cols-5' : 'grid-cols-2'">
+    <div v-else :class="!link && !collapsed ? 'grid gap-5 lg:grid-cols-[minmax(280px,32%)_minmax(0,1fr)]' : ''">
+      <div v-if="latestMarket" class="grid min-w-0 items-center gap-3" :class="collapsed ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2'">
         <div v-for="item in stats" :key="item.title" class="space-y-1">
           <div class="flex items-center gap-1.5">
             <i v-if="item.color" class="h-2 w-2 rounded-full" :style="{ backgroundColor: item.color }"></i>
             {{ item.title }}
           </div>
-          <div class="text-xl font-semibold text-gray-900 dark:text-white">{{ item.value }}</div>
+          <div class="break-words text-lg font-semibold text-gray-900 dark:text-white sm:text-xl">{{ item.value }}</div>
         </div>
-        <div class="space-y-1" :class="{ 'col-span-2': !collapsed }" :title="t('procurement.compared')">
+        <div class="space-y-1" :class="collapsed ? 'col-span-2 sm:col-span-1' : 'col-span-2'" :title="t('procurement.compared')">
           <div>{{ t('procurement.moves') }}</div>
           <div v-if="latestMarket.up + latestMarket.down + latestMarket.flat" class="flex gap-2 text-base font-semibold">
             <span class="text-rose-600 dark:text-rose-400">↑{{ latestMarket.up }}</span>
@@ -96,7 +96,10 @@ import { formatQuote } from './procurement'
 
 Chart.register(LinearScale, LineElement, PointElement, Tooltip)
 const props = defineProps<{ product: ProcurementProduct; observedAt: string; intervalMinutes: number; link?: string }>()
-const scope = props.link ? 'procurement.history' : 'procurement.market'
+const baseScope = props.link ? 'procurement.history' : 'procurement.market'
+// Keep the original settings for both legacy entries. New tiers have independent ranges.
+const scope = props.product === 'chatgpt-plus' || props.product === 'openai-phone-verification'
+  ? baseScope : baseScope + '.' + props.product
 const range = useStorage<DateRange>(scope + '.range', dateRange('7days'))
 const multiDay = computed(() => {
   const { from, to } = rangeBounds(range.value)

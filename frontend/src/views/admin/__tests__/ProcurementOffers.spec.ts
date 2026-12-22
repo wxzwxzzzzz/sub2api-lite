@@ -67,6 +67,27 @@ describe('市场报价商家卡片', () => {
     reopened.unmount()
   })
 
+  it.each([
+    'chatgpt-plus-recharge', 'chatgpt-pro-5x', 'chatgpt-pro-20x',
+    'chatgpt-pro-5x-account', 'chatgpt-pro-20x-account'
+  ] as const)('keeps %s separate from legacy ledgers on load and refresh', async product => {
+    const w = await showOffers(product, { orders: [order] as Books['orders'] })
+    await w.get('button[title="procurement.refreshHint"]').trigger('click')
+    await flushPromises()
+    expect(workspaceAPI.offers).toHaveBeenLastCalledWith(product, 0, true)
+    expect(bookAPI.read).not.toHaveBeenCalled()
+    expect(w.find('article > p').exists()).toBe(false)
+    expect(w.text().includes('procurement.register')).toBe(product.endsWith('-account'))
+    await w.get('button[aria-label="procurement.favorite"]').trigger('click')
+    await w.get('button[aria-label="procurement.block"]').trigger('click')
+    for (const flag of ['favorites', 'blocked']) {
+      expect(JSON.parse(localStorage.getItem('procurement.' + product + '.' + flag)!)).toContain(shop.sourceId)
+      expect(localStorage.getItem('procurement.chatgpt-plus.' + flag)).toBeNull()
+      expect(localStorage.getItem('procurement.openai-phone-verification.' + flag)).toBeNull()
+    }
+    w.unmount()
+  })
+
   it('接码商品保留已购和已消耗', async () => {
     const w = await showOffers('openai-phone-verification', {
       orders: [{ ...order, product: 'phone', status: 'recorded', paid_at: null }] as Books['orders']

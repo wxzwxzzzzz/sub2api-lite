@@ -151,6 +151,27 @@ describe('手动登记的商家名称', () => {
 })
 
 describe('购后登记', () => {
+  it.each(['chatgpt-pro-5x-account', 'chatgpt-pro-20x-account'] as const)('uses account registration for %s', async product => {
+    const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(12)
+    const w = mount(PurchaseRecord, { props: { offer, product } })
+    await w.get('input[inputmode=decimal]').setValue('5')
+    await w.get('textarea').setValue('one-line-sms')
+    await w.get('form').trigger('submit')
+    expect(save).not.toHaveBeenCalled()
+    await w.get('textarea').setValue('sample----demo----example')
+    await w.get('form').trigger('submit')
+    expect(save).toHaveBeenCalledWith('record_purchase', expect.objectContaining({
+      product: 'account', quantity: 1, url: offer.url, source_id: offer.sourceId
+    }), expect.any(String))
+    w.unmount()
+  })
+
+  it.each(['chatgpt-plus-recharge', 'chatgpt-pro-5x', 'chatgpt-pro-20x'] as const)('omits the registration form for %s', product => {
+    const w = mount(PurchaseRecord, { props: { offer, product } })
+    expect(w.find('form').exists()).toBe(false)
+    w.unmount()
+  })
+
   it('显示最早店名、现名和主页，仍按现名及商品地址记账', async () => {
     const save = vi.spyOn(bookAPI, 'save').mockResolvedValue(12)
     const merchant = { current: '测试店', names: ['老店', '测试店'], shopUrl: 'https://wzyp.cn/shop/test' }
