@@ -182,3 +182,33 @@ func TestNormalizeLenientJSONRequestBody_rejects_expansion_past_limit(t *testing
 		t.Fatalf("limit mismatch: got %d want %d", maxErr.Limit, len(body)+5)
 	}
 }
+
+func TestNormalizeLargeJSONPreservesWhitespaceEscapesAndValidation(t *testing.T) {
+	large := bytes.Repeat([]byte{'x'}, 1<<20)
+	for _, tc := range []struct {
+		name, prefix, suffix, expectedSuffix string
+		valid                                bool
+	}{
+		{name: "compact with BOM", prefix: "\xef\xbb\xbf  {\"input\":\"", suffix: `\n\\"}`, expectedSuffix: `\n\\"}`, valid: true},
+		{name: "keep formatting whitespace", prefix: "{\n\t\"input\": \"", suffix: "\"\r\n}\t", expectedSuffix: "\"\r\n}\t", valid: true},
+		{name: "only escape controls in strings", prefix: "{\n\"input\":\"", suffix: "\x00\x1b\x7f\"\n}", expectedSuffix: "\\u0000\\u001b\\u007f\"\n}", valid: true},
+		{name: "truncated still invalid", prefix: `{"input":"`, suffix: `"`, expectedSuffix: `"`, valid: false},
+		{name: "control outside string stays invalid", prefix: `{"input":"`, suffix: "\"}\x00", expectedSuffix: "\"}\x00", valid: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := append([]byte(tc.prefix), large...)
+			body = append(body, tc.suffix...)
+			want := append(bytes.TrimPrefix([]byte(tc.prefix), []byte("\xef\xbb\xbf")), large...)
+			want = append(want, tc.expectedSuffix...)
+			got, err := NormalizeLenientJSONRequestBody(body, int64(len(want)))
+			if err != nil || !bytes.Equal(got, want) || gjson.ValidBytes(got) != tc.valid {
+				t.Fatalf("large normalization or syntax validation changed: len=%d err=%v", len(got), err)
+			}
+			_, err = NormalizeLenientJSONRequestBody(body, int64(len(want)-1))
+			var limitErr *http.MaxBytesError
+			if !errors.As(err, &limitErr) || limitErr.Limit != int64(len(want)-1) {
+				t.Fatalf("exact normalized size limit changed: %v", err)
+			}
+		})
+	}
+}

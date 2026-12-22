@@ -18,7 +18,12 @@ import (
 const (
 	requestBodyReadInitCap    = 512
 	requestBodyReadMaxInitCap = 1 << 20
-	jsonUTF8BOMLen            = 3
+	// A declared length is only a hint. Switch to a contiguous buffer for
+	// large known bodies only after at least 75% has actually been read,
+	// and never reserve more than this much ahead of the upload.
+	requestBodyReadDirectMin     = 8 << 20
+	requestBodyReadDirectMaxTail = 8 << 20
+	jsonUTF8BOMLen               = 3
 	// maxDecompressedBodySize limits the decompressed request body to 64 MB
 	// to prevent decompression bomb attacks.
 	maxDecompressedBodySize  = 64 << 20
@@ -109,7 +114,7 @@ func readRequestBodyWithBudget(req *http.Request) (requestBodyBuffer, error) {
 	}
 
 	startedAt := time.Now()
-	raw, err := readRequestBodyChunksWithBudget(req.Context(), req.Body, capHint, req.ContentLength)
+	raw, err := readRequestBodyChunksWithBudget(req.Context(), req.Body, capHint, req.ContentLength, 0)
 	if err != nil {
 		var readErr *RequestBodyReadError
 		if errors.As(err, &readErr) {
@@ -136,10 +141,13 @@ func readRequestBodyWithBudget(req *http.Request) (requestBodyBuffer, error) {
 	return decoded, nil
 }
 
-// Read bounded chunks as bytes arrive, then assemble the exact-size result.
-// This avoids doubling large buffers or eagerly allocating an untrusted
-// Content-Length before the corresponding bytes have arrived.
-func readRequestBodyChunksWithBudget(ctx context.Context, reader io.Reader, initialCapacity int, contentLength int64) (result requestBodyBuffer, err error) {
+// Read bounded chunks as bytes arrive. For a well-progressed known-size
+// upload, the tail can be read directly into its final buffer. Unknown lengths
+// keep bounded chunks and use one reusable byte to probe for EOF at large
+// chunk boundaries instead of allocating an otherwise empty large chunk.
+// A positive maxResultBytes applies to decompressed output; the wire size
+// remains the transport/MaxBytesReader's responsibility.
+func readRequestBodyChunksWithBudget(ctx context.Context, reader io.Reader, initialCapacity int, contentLength, maxResultBytes int64) (result requestBodyBuffer, err error) {
 	var reserved int64
 	defer func() {
 		// Chunks and the EOF probe are temporary once the final buffer is
@@ -148,64 +156,167 @@ func readRequestBodyChunksWithBudget(ctx context.Context, reader io.Reader, init
 	}()
 	capacity := initialCapacity
 	var chunks [][]byte
+	var probe *[1]byte
 	total := 0
+	tryDirect := maxResultBytes == 0 && contentLength >= requestBodyReadDirectMin && contentLength <= int64(^uint(0)>>1)
 	for {
+		remaining := int64(-1)
+		if contentLength >= 0 {
+			remaining = contentLength - int64(total)
+		}
 		chunkCapacity := capacity
-		if remaining := contentLength - int64(total); remaining >= 0 && remaining < int64(chunkCapacity) {
+		if remaining >= 0 && remaining < int64(chunkCapacity) {
 			chunkCapacity = int(remaining) + 1
+		}
+		if maxResultBytes > 0 && maxResultBytes-int64(total) < int64(chunkCapacity) {
+			chunkCapacity = int(maxResultBytes-int64(total)) + 1
+		}
+		direct := tryDirect && remaining > 0 && remaining <= min(contentLength/4, requestBodyReadDirectMaxTail)
+		prefetched := 0
+		var prefetchedByte byte
+		if direct || (contentLength < 0 && total >= requestBodyReadMaxInitCap) {
+			if probe == nil {
+				if err := reserveRequestBodyMemory(ctx, 1); err != nil {
+					return requestBodyBuffer{}, err
+				}
+				reserved++
+				probe = new([1]byte)
+			}
+			n, eof, err := fillRequestBodyChunk(ctx, reader, probe[:], int64(total))
+			if err != nil {
+				return requestBodyBuffer{}, err
+			}
+			if maxResultBytes > 0 && int64(total+n) > maxResultBytes {
+				return requestBodyBuffer{}, &http.MaxBytesError{Limit: maxResultBytes}
+			}
+			if eof {
+				if n != 0 {
+					chunks = append(chunks, probe[:n])
+					total += n
+					probe = nil // the last chunk now owns this byte's charge
+				}
+				break
+			}
+			prefetched = n
+			prefetchedByte = probe[0]
+		}
+		if direct {
+			tryDirect = false
+			// This one-time probe is now a scalar. Drop the scratch
+			// before reserving either the final buffer or a fallback slab.
+			probe = nil
+			reserved--
+			releaseRequestBodyMemory(ctx, 1)
+			if err := reserveRequestBodyMemory(ctx, contentLength); err == nil {
+				reserved += contentLength
+				body := assembleRequestBody(chunks, int(contentLength))
+				// Drop the prefix slabs before refunding their charge.
+				clear(chunks)
+				chunks = chunks[:1]
+				releaseRequestBodyMemory(ctx, reserved-contentLength)
+				reserved = contentLength
+
+				body[total] = prefetchedByte
+				total += prefetched
+				n, eof, err := fillRequestBodyChunk(ctx, reader, body[total:], int64(total))
+				if err != nil {
+					return requestBodyBuffer{}, err
+				}
+				total += n
+				chunks[0] = body[:total]
+				if eof {
+					break
+				}
+				// Even an exact Content-Length is not EOF: the normal
+				// read below still checks for a limit, extra data or error.
+				continue
+			} else if !errors.Is(err, ErrRequestBodyMemoryBudget) {
+				return requestBodyBuffer{}, err
+			}
+			// The larger reservation is opportunistic. Keep the prefix
+			// and use the original bounded reads under budget pressure.
 		}
 		if err := reserveRequestBodyMemory(ctx, int64(chunkCapacity)); err != nil {
 			return requestBodyBuffer{}, err
 		}
 		reserved += int64(chunkCapacity)
 		chunk := make([]byte, chunkCapacity)
-		n := 0
-		var err error
-		for n < len(chunk) && err == nil {
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return requestBodyBuffer{}, &RequestBodyReadError{Err: ctxErr, BytesRead: int64(total + n)}
-			}
-			var read int
-			read, err = reader.Read(chunk[n:])
-			n += read
+		if prefetched != 0 {
+			chunk[0] = prefetchedByte
 		}
-		// Report the read error before the context: on HTTP/1 a read deadline
-		// also cancels the request context, which would hide the timeout.
-		if err != nil && err != io.EOF {
-			return requestBodyBuffer{}, &RequestBodyReadError{Err: err, BytesRead: int64(total + n)}
-		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return requestBodyBuffer{}, &RequestBodyReadError{Err: ctxErr, BytesRead: int64(total + n)}
-		}
-		if n > 0 {
-			chunks = append(chunks, chunk[:n])
-			total += n
-		}
+		n, eof, err := fillRequestBodyChunk(ctx, reader, chunk[prefetched:], int64(total+prefetched))
 		if err != nil {
-			if len(chunks) == 0 {
-				return requestBodyBuffer{}, nil
+			return requestBodyBuffer{}, err
+		}
+		n += prefetched
+		if n > 0 {
+			total += n
+			if maxResultBytes > 0 && int64(total) > maxResultBytes {
+				// Do not concatenate an oversized decompressed body just to
+				// discard it. The decoder is still read through limit+1.
+				return requestBodyBuffer{}, &http.MaxBytesError{Limit: maxResultBytes}
 			}
-			if len(chunks) == 1 {
-				return requestBodyBuffer{data: chunks[0], charged: int64(cap(chunks[0]))}, nil
+			if eof && len(chunks) == 0 {
+				return requestBodyBuffer{data: chunk[:n], charged: int64(chunkCapacity)}, nil
 			}
-			if err := reserveRequestBodyMemory(ctx, int64(total)); err != nil {
-				return requestBodyBuffer{}, err
-			}
-			reserved += int64(total)
-			body := make([]byte, total)
-			offset := 0
-			for _, part := range chunks {
-				offset += copy(body[offset:], part)
-			}
-			return requestBodyBuffer{data: body, charged: int64(total)}, nil
+			chunks = append(chunks, chunk[:n])
+		}
+		if eof {
+			break
 		}
 		if capacity < requestBodyReadMaxInitCap {
-			capacity *= 2
-			if capacity > requestBodyReadMaxInitCap {
-				capacity = requestBodyReadMaxInitCap
-			}
+			capacity = min(2*capacity, requestBodyReadMaxInitCap)
 		}
 	}
+
+	switch len(chunks) {
+	case 0:
+		return requestBodyBuffer{}, nil
+	case 1:
+		return requestBodyBuffer{data: chunks[0], charged: int64(cap(chunks[0]))}, nil
+	}
+	// Refund unused probe storage before allocating the final body.
+	if probe != nil {
+		reserved--
+		releaseRequestBodyMemory(ctx, 1)
+	}
+	if err := reserveRequestBodyMemory(ctx, int64(total)); err != nil {
+		return requestBodyBuffer{}, err
+	}
+	reserved += int64(total)
+	return requestBodyBuffer{data: assembleRequestBody(chunks, total), charged: int64(total)}, nil
+}
+
+func assembleRequestBody(chunks [][]byte, length int) []byte {
+	body := make([]byte, length)
+	offset := 0
+	for _, part := range chunks {
+		offset += copy(body[offset:], part)
+	}
+	return body
+}
+
+func fillRequestBodyChunk(ctx context.Context, reader io.Reader, dst []byte, offset int64) (int, bool, error) {
+	n := 0
+	var err error
+	for n < len(dst) && err == nil {
+		if err := ctx.Err(); err != nil {
+			return n, false, &RequestBodyReadError{Err: err, BytesRead: offset + int64(n)}
+		}
+		remaining := dst[n:]
+		var read int
+		read, err = reader.Read(remaining[:min(len(remaining), requestBodyReadMaxInitCap)])
+		n += read
+	}
+	// A transport read deadline may also cancel the HTTP/1 context.
+	// Preserve the transport error first.
+	if err != nil && err != io.EOF {
+		return n, false, &RequestBodyReadError{Err: err, BytesRead: offset + int64(n)}
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return n, false, &RequestBodyReadError{Err: ctxErr, BytesRead: offset + int64(n)}
+	}
+	return n, err == io.EOF, nil
 }
 
 // ReadLenientJSONRequestBodyWithPrealloc reads a request body and normalizes
@@ -264,15 +375,8 @@ func decompressRequestBodyWithBudget(ctx context.Context, encoding string, raw [
 	default:
 		return requestBodyBuffer{}, errors.New("unsupported Content-Encoding")
 	}
-	decoded, err := readRequestBodyChunksWithBudget(ctx, io.LimitReader(reader, maxDecompressedBodySize+1), requestBodyReadInitCap, -1)
-	if err != nil {
-		return requestBodyBuffer{}, err
-	}
-	if len(decoded.data) > maxDecompressedBodySize {
-		decoded.release(ctx)
-		return requestBodyBuffer{}, &http.MaxBytesError{Limit: maxDecompressedBodySize}
-	}
-	return decoded, nil
+	return readRequestBodyChunksWithBudget(ctx, io.LimitReader(reader, maxDecompressedBodySize+1),
+		requestBodyReadInitCap, -1, maxDecompressedBodySize)
 }
 
 // NormalizeLenientJSONRequestBody escapes raw control bytes that broken
@@ -296,6 +400,18 @@ func normalizeLenientJSONRequestBody(ctx context.Context, body []byte, maxNormal
 	}
 	if int64(len(body)) > maxNormalizedBytes {
 		return requestBodyBuffer{}, &http.MaxBytesError{Limit: maxNormalizedBytes}
+	}
+	// With no bytes that could require escaping, neither quoting nor
+	// backslashes affect the result. Leave syntax validation to the same
+	// downstream parser as before. Pretty-printed or control-bearing JSON
+	// still takes the exact state-machine path below.
+	const jsonControlBytes = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f" +
+		"\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\x7f"
+	if len(body) >= requestBodyReadMaxInitCap && bytes.IndexAny(body, jsonControlBytes) < 0 {
+		if err := ctx.Err(); err != nil {
+			return requestBodyBuffer{}, err
+		}
+		return requestBodyBuffer{data: body}, nil
 	}
 
 	normalizedSize := int64(len(body))
