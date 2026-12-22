@@ -10,6 +10,7 @@ import Toggle from '@/components/common/Toggle.vue'
 import { useAppStore } from '@/stores/app'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import type { ObservationConfig } from '@/api/poolObservation'
+import PoolSchedulingDialog from './PoolSchedulingDialog.vue'
 import PoolObservationDialog from './PoolObservationDialog.vue'
 import PoolMemberPreview from './PoolMemberPreview.vue'
 import ChannelEditor from './ChannelEditor.vue'
@@ -25,6 +26,7 @@ const query = shallowRef('')
 const editing = shallowRef<Channel | null | undefined>()
 const formError = shallowRef('')
 const preview = shallowRef<Channel>()
+const scheduling = shallowRef<Channel>()
 const observing = shallowRef<Channel>()
 const connection = shallowRef<Channel>()
 const pending = shallowRef<{ kind: 'reset' | 'remove' | 'disable'; channel: Channel }>()
@@ -197,6 +199,7 @@ onMounted(reload)
             <button class="btn btn-secondary btn-sm gap-1.5 text-primary-600" :disabled="busy" @click="connection = ch">
               <Icon name="link" size="sm" />{{ zh ? 'New API 接入' : 'Connect New API' }}
             </button>
+            <button class="btn btn-ghost btn-sm" :disabled="busy" @click="scheduling = ch">{{ zh ? '调度策略' : 'Scheduling policy' }}</button>
             <button class="btn btn-ghost btn-sm" :disabled="busy" @click="observing = ch">{{ zh ? '调度观察' : 'Scheduling observations' }}</button>
             <button class="btn btn-ghost btn-sm" :disabled="busy" @click="preview = ch">{{ zh ? '号池预览' : 'Pool preview' }}</button>
             <button class="btn btn-ghost btn-sm" :disabled="busy" @click="openEditor(ch)">{{ t('common.edit') }}</button>
@@ -206,6 +209,8 @@ onMounted(reload)
         </article>
       </div>
     </div>
+    <PoolSchedulingDialog v-if="scheduling" :key="scheduling.id" :channel="scheduling" :accounts="accounts"
+      @close="scheduling = undefined" @refresh="scheduling = undefined; reload()" />
     <PoolObservationDialog v-if="observing" :channel="observing" :accounts="accounts" :channels="channels"
       @changed="updateObservation" @close="observing = undefined" />
     <BaseDialog v-if="preview" show :title="preview.name + (zh ? ' · 号池预览' : ' · Pool preview')" width="extra-wide" @close="preview = undefined">

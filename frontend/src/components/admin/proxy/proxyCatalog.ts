@@ -8,8 +8,14 @@ export function proxyAddress({ host, port }: { host: string; port: number }) {
   return `${host.includes(':') ? `[${host}]` : host}:${port}`
 }
 
-export function proxyConfig({ name, protocol, host, port, status }: LiteProxyNode): LiteProxyInput {
-  return { name, protocol, host, port, status }
+export function validWsLimit(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 1000
+}
+
+export function proxyConfig({ name, protocol, host, port, status, max_ws_connections }: LiteProxyNode): LiteProxyInput {
+  const config: LiteProxyInput = { name, protocol, host, port, status }
+  if (max_ws_connections != null) config.max_ws_connections = max_ws_connections
+  return config
 }
 
 export function normalizeHost(input: string): string {
@@ -62,7 +68,12 @@ function parseRecord(value: unknown): LiteProxyInput | null {
   if (status !== 'active' && status !== 'inactive') return null
   const name = typeof v.name === 'string' && v.name.trim() || `${protocol}://${proxyAddress({ host, port })}`
   if (name.length > 100 || /\p{Cc}/u.test(name) || name.includes('@')) return null
-  return { protocol, host, port, status, name, ...(username ? { username, password } : {}) }
+  const input: LiteProxyInput = { protocol, host, port, status, name, ...(username ? { username, password } : {}) }
+  if (v.max_ws_connections !== undefined) {
+    if (!validWsLimit(v.max_ws_connections)) return null
+    input.max_ws_connections = v.max_ws_connections
+  }
+  return input
 }
 
 export function parseProxyImport(raw: string, nodes: LiteProxyNode[]) {

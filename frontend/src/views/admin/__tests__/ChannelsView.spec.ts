@@ -4,6 +4,8 @@ import ChannelsView from '../ChannelsView.vue'
 import type { Channel } from '@/api/channels'
 
 const api = vi.hoisted(() => ({ report: vi.fn(), list: vi.fn(), preview: vi.fn(), save: vi.fn(), copyKey: vi.fn(), reset: vi.fn(), remove: vi.fn() }))
+const scheduling = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
+vi.mock('@/api/client', () => ({ apiClient: scheduling }))
 vi.mock('@/api/poolObservation', () => ({ poolObservationAPI: api }))
 vi.mock('@/api/channels', () => ({ channelsAPI: api }))
 vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
@@ -67,6 +69,22 @@ describe('Lite channel connections', () => {
     view.unmount()
   })
 
+  it('loads the scheduling policy only after opening its own channel action', async () => {
+    const view = await openView()
+    expect(scheduling.get).not.toHaveBeenCalled()
+    scheduling.get.mockRejectedValueOnce({ status: 404 })
+    await view.findAll('button').find(b => b.text() === '调度策略')!.trigger('click')
+    await flushPromises()
+    expect(scheduling.get).toHaveBeenCalledWith('/admin/channels/1/scheduling',
+      expect.objectContaining({ headers: { 'Cache-Control': 'no-store' } }))
+    expect(view.get('[role=alert]').text()).toContain('无法读取')
+    expect(view.find('#pool-policy').exists()).toBe(false)
+    expect(scheduling.put).not.toHaveBeenCalled()
+    expect(api.report).not.toHaveBeenCalled()
+    expect(api.preview).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
   it('opens observations on the selected pool and displays its saved template and floor', async () => {
     api.report.mockResolvedValue({
       config: { mode: 'observe', template: 'rotation', minimum_ready: 2, generation: 9 },
@@ -75,6 +93,7 @@ describe('Lite channel connections', () => {
     const view = await openView()
     await view.findAll('button').find(b => b.text() === '调度观察')!.trigger('click')
     await flushPromises()
+    expect(scheduling.get).not.toHaveBeenCalled()
     expect(api.report).toHaveBeenCalledWith(1)
     expect(view.get('article').text()).toContain('换号池 · 可用下限 2')
     expect(api.save).not.toHaveBeenCalled()
@@ -95,6 +114,7 @@ describe('Lite channel connections', () => {
     const view = await openView()
     await view.findAll('button').find(b => b.text() === '号池预览')!.trigger('click')
     await flushPromises()
+    expect(scheduling.get).not.toHaveBeenCalled()
     expect(api.preview).toHaveBeenCalledWith(1, {
       revision: 1, template: 'stable', minimum_ready: 1, members: [11, 23], model: ''
     })
