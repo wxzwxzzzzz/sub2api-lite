@@ -34,8 +34,9 @@ const (
 )
 
 type procurementProduct struct {
-	slug string
-	tag  string
+	slug         string // Stable Lite product for queries, cache, activity and history.
+	tag          string
+	geminiSource string // Mixed PriceAI product. Only filtered account offers may leave the decoder.
 }
 
 // The first product is the original default. The same ordered catalog gates
@@ -47,6 +48,8 @@ var procurementCatalog = [...]procurementProduct{
 	{slug: "chatgpt-pro-20x"},
 	{slug: "chatgpt-pro-5x-account"},
 	{slug: "chatgpt-pro-20x-account"},
+	{slug: "gemini-ultra-5x-account", geminiSource: geminiUltra5X},
+	{slug: "gemini-ultra-20x-account", geminiSource: geminiUltra20X},
 	{slug: "openai-phone-verification"},
 }
 
@@ -60,7 +63,12 @@ func procurementProductBySlug(slug string) (procurementProduct, bool) {
 }
 
 func (p procurementProduct) endpoint(offset int) string {
-	endpoint := fmt.Sprintf("https://priceai.cc/api/products/%s/offers?limit=%d&offset=%d", p.slug, procurementPageSize, offset)
+	const format = "https://priceai.cc/api/products/%s/offers?limit=%d&offset=%d"
+	if p.geminiSource != "" {
+		endpoint := fmt.Sprintf(format, p.geminiSource, procurementPageSize, offset)
+		return endpoint + "&q=" + url.QueryEscape("成品") + "&collector=third_party"
+	}
+	endpoint := fmt.Sprintf(format, p.slug, procurementPageSize, offset)
 	if p.tag != "" {
 		endpoint += "&tags=" + url.QueryEscape(p.tag)
 	}
@@ -87,6 +95,7 @@ type procurementOffer struct {
 }
 
 type procurementPage struct {
+	nextOffset      *int               // Only set by the filtered Gemini decoder.
 	IntervalMinutes int                `json:"intervalMinutes"`
 	ObservedAt      time.Time          `json:"observedAt"`
 	HistoryFailed   bool               `json:"historyFailed,omitempty"`
@@ -100,6 +109,7 @@ type procurementPage struct {
 // Another product or page may have recorded a new name since this page loaded.
 type procurementOffersResponse struct {
 	procurementPage
+	*GeminiPageCursor
 	MerchantNames map[string]service.MerchantNameHistory `json:"merchantNames,omitempty"`
 	NamesFailed   bool                                   `json:"namesFailed,omitempty"`
 }
@@ -184,7 +194,7 @@ func (h *WorkspaceHandler) ProcurementMerchants(c *gin.Context) {
 
 func (h *WorkspaceHandler) ProcurementOffers(c *gin.Context) {
 	product := c.DefaultQuery("product", procurementCatalog[0].slug)
-	_, ok := procurementProductBySlug(product)
+	item, ok := procurementProductBySlug(product)
 	if !ok {
 		response.BadRequest(c, "Invalid procurement product")
 		return
@@ -200,7 +210,7 @@ func (h *WorkspaceHandler) ProcurementOffers(c *gin.Context) {
 	}
 
 	key := procurementKey(product, offset)
-	if offset > 0 {
+	if offset > 0 && item.geminiSource == "" {
 		h.offers.pages.Set("viewed:"+key, true, 24*time.Hour)
 	}
 	page, err := h.offers.load(c.Request.Context(), product, offset, c.Query("refresh") == "1")
@@ -211,6 +221,9 @@ func (h *WorkspaceHandler) ProcurementOffers(c *gin.Context) {
 		response.Error(c, http.StatusBadGateway, "Unable to load PriceAI offers")
 	default:
 		result := procurementOffersResponse{procurementPage: *page}
+		if item.geminiSource != "" {
+			result.GeminiPageCursor = &GeminiPageCursor{NextOffset: page.nextOffset}
+		}
 		result.IntervalMinutes = int(h.offers.minutes.Load())
 		ids := make([]string, 0, len(page.Offers))
 		for _, offer := range page.Offers {
@@ -242,6 +255,10 @@ func (f *procurementFeed) cachedPage(key string) (*procurementPage, bool) {
 }
 
 func (f *procurementFeed) load(ctx context.Context, product string, offset int, force bool) (*procurementPage, error) {
+	item, ok := procurementProductBySlug(product)
+	if !ok {
+		return nil, errors.New("invalid procurement product")
+	}
 	key := procurementKey(product, offset)
 	if !force {
 		if cached, ok := f.cachedPage(key); ok {
@@ -254,7 +271,17 @@ func (f *procurementFeed) load(ctx context.Context, product string, offset int, 
 				return cached, nil
 			}
 		}
-		fresh, fetchErr := f.fetchWithRetry(ctx, product, offset)
+		fresh, fetchErr := f.fetchWithRetry(ctx, item, offset)
+		// A mixed first page can have no usable accounts. At most one
+		// additional fetch supplies the first displayed market sample.
+		if item.geminiSource != "" {
+			if fetchErr == nil && offset == 0 && len(fresh.Offers) == 0 && !fresh.Degraded && fresh.nextOffset != nil {
+				fresh, fetchErr = f.fetchWithRetry(ctx, item, *fresh.nextOffset)
+			}
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+		}
 		if fetchErr == nil {
 			fresh.ObservedAt = time.Now().UTC().Truncate(time.Microsecond)
 			if !fresh.Degraded {
@@ -384,9 +411,12 @@ func (h *WorkspaceHandler) StartProcurement() func() {
 }
 
 func (f *procurementFeed) refresh(ctx context.Context) {
-	// Sample every first page in catalog order before revisiting viewed pages.
+	// Finish the existing seven feeds and viewed pages before sampling the mixed catalogs.
 	for offset := 0; offset <= procurementMaxOffset; offset += procurementPageSize {
 		for _, item := range procurementCatalog {
+			if item.geminiSource != "" {
+				continue
+			}
 			product := item.slug
 			if ctx.Err() != nil {
 				return
@@ -399,6 +429,15 @@ func (f *procurementFeed) refresh(ctx context.Context) {
 			if _, err := f.load(ctx, product, offset, true); err != nil && ctx.Err() == nil {
 				log.Printf("[Procurement] refresh %s page %d: %v", product, offset, err)
 			}
+		}
+	}
+	// Gemini extension pages are strictly on demand, even after viewing.
+	for _, item := range procurementCatalog {
+		if item.geminiSource == "" || ctx.Err() != nil {
+			continue
+		}
+		if _, err := f.load(ctx, item.slug, 0, true); err != nil && ctx.Err() == nil {
+			log.Printf("[Procurement] refresh %s page 0: %v", item.slug, err)
 		}
 	}
 }
@@ -445,12 +484,8 @@ func (h *WorkspaceHandler) ProcurementHistory(c *gin.Context) {
 }
 
 // Retry inside the shared page request, before consulting the last good snapshot.
-func (f *procurementFeed) fetchWithRetry(ctx context.Context, product string, offset int) (*procurementPage, error) {
-	item, ok := procurementProductBySlug(product)
-	if !ok {
-		return nil, errors.New("invalid procurement product")
-	}
-	endpoint := item.endpoint(offset)
+func (f *procurementFeed) fetchWithRetry(ctx context.Context, item procurementProduct, offset int) (*procurementPage, error) {
+	product := item.slug
 	trace := uuid.NewString()
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -460,7 +495,7 @@ func (f *procurementFeed) fetchWithRetry(ctx context.Context, product string, of
 			return nil, errPriceLimited
 		}
 		start := time.Now()
-		page, err := f.fetch(ctx, endpoint)
+		page, err := f.fetch(ctx, item, offset)
 		a := service.LiteActivity{
 			Trace: trace, Scope: "market", Step: "market_offers", Outcome: "ok",
 			Info: service.LiteActivityInfo{Source: product, Offset: offset, Attempt: attempt, DurationMS: time.Since(start).Milliseconds()},
@@ -471,7 +506,7 @@ func (f *procurementFeed) fetchWithRetry(ctx context.Context, product string, of
 			a.Outcome, a.Reason, a.Info.Status = "failed", "throttled", http.StatusTooManyRequests
 		case err != nil:
 			a.Failure(err, "upstream")
-			retry = attempt <= procurementMaxRetries && ctx.Err() == nil && !errors.Is(err, context.Canceled)
+			retry = item.geminiSource == "" && attempt <= procurementMaxRetries && ctx.Err() == nil && !errors.Is(err, context.Canceled)
 			if retry {
 				a.Outcome, a.Info.RetryMS = "retry", procurementRetryDelay.Milliseconds()
 			}
@@ -489,8 +524,8 @@ func (f *procurementFeed) fetchWithRetry(ctx context.Context, product string, of
 }
 
 // Only the fixed catalog URL is sent upstream, without console credentials.
-func (f *procurementFeed) fetch(ctx context.Context, endpoint string) (*procurementPage, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+func (f *procurementFeed) fetch(ctx context.Context, item procurementProduct, offset int) (*procurementPage, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, item.endpoint(offset), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -515,8 +550,12 @@ func (f *procurementFeed) fetch(ctx context.Context, endpoint string) (*procurem
 	if res.StatusCode != http.StatusOK {
 		return nil, infraerrors.Newf(res.StatusCode, "", "PriceAI HTTP %d", res.StatusCode)
 	}
+	decoder := json.NewDecoder(io.LimitReader(res.Body, 2<<20))
+	if item.geminiSource != "" {
+		return decodeGeminiOffers(decoder, item.geminiSource, offset)
+	}
 	var page procurementPage
-	if err := json.NewDecoder(io.LimitReader(res.Body, 2<<20)).Decode(&page); err != nil {
+	if err := decoder.Decode(&page); err != nil {
 		return nil, err
 	}
 	if page.Offers == nil || len(page.Offers) > procurementPageSize || page.Total < 0 {

@@ -190,7 +190,7 @@ func TestProcurementProductHistoryIsolation(t *testing.T) {
 	// One shared shop and URL, simultaneous product observations. An extension
 	// page contributes to its item's own history, never the market median.
 	products := []string{"chatgpt-plus", "chatgpt-plus-recharge", "chatgpt-pro-5x", "chatgpt-pro-20x",
-		"chatgpt-pro-5x-account", "chatgpt-pro-20x-account", "openai-phone-verification"}
+		"chatgpt-pro-5x-account", "chatgpt-pro-20x-account", "gemini-ultra-5x-account", "gemini-ultra-20x-account", "openai-phone-verification"}
 	for i, product := range products {
 		price, stock := float64(i+1), i+2
 		quote := service.PriceQuote{URL: link, Merchant: merchant, Currency: "CNY", Available: true, Price: &price, Stock: &stock}

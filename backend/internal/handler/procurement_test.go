@@ -363,10 +363,10 @@ func TestProcurementSamplingLifecycle(t *testing.T) {
 		defer stop()
 		synctest.Wait()
 		require.Equal(t, 23*time.Minute, h.offers.interval())
-		require.EqualValues(t, len(expectedProcurementSlugs), calls.Load())
+		require.EqualValues(t, 9, calls.Load())
 		time.Sleep(23 * time.Minute)
 		synctest.Wait()
-		require.EqualValues(t, 2*len(expectedProcurementSlugs), calls.Load())
+		require.EqualValues(t, 18, calls.Load())
 
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
@@ -375,10 +375,10 @@ func TestProcurementSamplingLifecycle(t *testing.T) {
 		require.Equal(t, 200, w.Code)
 		synctest.Wait()
 		time.Sleep(59 * time.Second)
-		require.EqualValues(t, 2*len(expectedProcurementSlugs), calls.Load())
+		require.EqualValues(t, 18, calls.Load())
 		time.Sleep(time.Second)
 		synctest.Wait()
-		require.EqualValues(t, 3*len(expectedProcurementSlugs), calls.Load())
+		require.EqualValues(t, 27, calls.Load())
 	})
 }
 
@@ -395,6 +395,11 @@ func TestProcurementCatalogAndPageIsolation(t *testing.T) {
 		require.Empty(t, req.Header.Get("Authorization"))
 		require.Empty(t, req.Header.Get("Cookie"))
 		slug := strings.TrimSuffix(strings.TrimPrefix(req.URL.Path, "/api/products/"), "/offers")
+		if slug == "gemini-ultra-5x" || slug == "gemini-ultra" {
+			// This test verifies the seven legacy feeds. The mixed feeds get
+			// separate filtering, refresh order and cursor assertions.
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"offers":[],"total":0}`))}, nil
+		}
 		require.Contains(t, expectedProcurementSlugs, slug)
 		offset := req.URL.Query().Get("offset")
 		tags := ""
@@ -423,6 +428,7 @@ func TestProcurementCatalogAndPageIsolation(t *testing.T) {
 		w := get("/offers?product=" + slug + "&tags=forged&collectors=all&limit=1")
 		require.Equal(t, 200, w.Code)
 		require.Contains(t, w.Body.String(), `"id":"`+slug+`:0"`)
+		require.NotContains(t, w.Body.String(), `"nextOffset"`)
 		for _, field := range []string{
 			`"price":9.5`, `"stockCount":4`, `"sourceStoreName":"Demo"`,
 			`"shopUrl":"https://example.invalid/shop/1"`, `"url":"https://example.invalid/item/1"`,
