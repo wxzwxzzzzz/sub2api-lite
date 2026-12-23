@@ -35,10 +35,17 @@ type geminiListing struct {
 var geminiIncompatible = regexp.MustCompile(
 	`家庭|家族|全家|家[组組人长長]|[母主副子][号號账帳賬]|拉人|可[拉邀]|可[组組加带帶].{0,3}人|邀[请請]|成[员員]|` +
 		`共享|共用|合用|合购|合購|拼[团團车車单單组組]|[组組][队隊员員]|[团團][队隊]|上[车車]|[车車][位头頭主]|座位|席位|名[额額]|多人|` +
-		`租|日抛|日拋|天抛|天拋|体验|體驗|试用|試用|小时号|小時號|临时|臨時|24小[时時]|(^|[^0-9])1[天日]|一[天日]|` +
+		`租|出借|借[用出入号號账帳賬给給]|[归歸][还還]|` +
+		`日抛|日拋|天抛|天拋|体验|體驗|试用|試用|小时号|小時號|临时|臨時|24小[时時]|(^|[^0-9])1[天日]|一[天日]|` +
 		`[代直自帮幫快秒首]充|充[值号號卡]|儲值|[续續][费費订訂]|代[开開升办辦]|[开開]通服[务務]|[开開][会會][员員]|自[备備]|自有[号號]|提供[账帳賬][号號]|[兑兌][换換]|激活[码碼]|` +
 		`非.{0,4}成品|非独|非獨|非账号|非帳號|非整号|不.{0,3}成品|无成品|無成品|无账号|無帳號|教程|代购|代購|排队|排隊|` +
-		`family|parent|child|subaccount|masteraccount|mainaccount|group|team|invite|invitation|shar(e|ing)|seat|slot|rent|trial|daypass|disposable|temporary|recharge|topup|renew|activation|redeem|noaccount|notanaccount|nonaccount|notpremade|freewithrt`)
+		`family|parent|child|subaccount|masteraccount|mainaccount|group|team|invite|invitation|shar(e|ing)|seat|slot|trial|daypass|disposable|temporary|recharge|topup|renew|activation|redeem|noaccount|notanaccount|nonaccount|notpremade|freewithrt`)
+
+// Match before stripping separators. Underscores delimit tag words, while
+// "current", "please" and "release" must not count as rental terms.
+var geminiRentalTerm = regexp.MustCompile(
+	`(?i)(?:^|[^a-z])(?:rent(?:s|ed|ing|als?|ers?)?|(?:sub)?leas(?:e[ds]?|ing)|` +
+		`borrow(?:s|ed|ing|ers?)?|lend(?:s|ing|ers?)?|lent|loan(?:s|ed|ing|ers?)?)(?:$|[^a-z])`)
 
 var geminiMultiplier = regexp.MustCompile(`([0-9]+)(?:x|倍)|(?:^|[^0-9])x([0-9]+)`)
 
@@ -54,9 +61,9 @@ var geminiProIncompatible = regexp.MustCompile(
 		`[凭憑][证證]|卡密|[验驗][证證][码碼]|[仅僅只](?:提供|发|發|含)?(?:密[码碼钥鑰]|口令|[账帳賬]密|rt|at)|` +
 		`deliverycode|codeonly|credential|passwordonly|token|cookie|session|apikey|voucher`)
 
-// Fold full-width forms and separators used in titles such as 家 庭 / ２０ ×.
+// Fold separators in NFKC-normalized titles and tags such as 家 庭 / ２０ ×.
 // Preserve the original listing text for display.
-func geminiText(raw string) string {
+func geminiText(normalized string) string {
 	return strings.Map(func(r rune) rune {
 		switch r {
 		case '×', '✕', '✖', '⨯', '乘':
@@ -66,30 +73,32 @@ func geminiText(raw string) string {
 			return unicode.ToLower(r)
 		}
 		return -1
-	}, norm.NFKC.String(raw))
+	}, normalized)
 }
 
-func geminiConflict(text, tier string) bool {
-	if geminiIncompatible.MatchString(text) || (tier == "pro" && geminiProIncompatible.MatchString(text)) {
-		return true
+func geminiEligibleText(normalized, tier string) (string, bool) {
+	text := geminiText(normalized)
+	if geminiRentalTerm.MatchString(normalized) || geminiIncompatible.MatchString(text) ||
+		(tier == "pro" && geminiProIncompatible.MatchString(text)) {
+		return "", false
 	}
 	for _, match := range geminiMultiplier.FindAllStringSubmatch(text, -1) {
 		if match[1]+match[2] != tier {
-			return true
+			return "", false
 		}
 	}
-	return false
+	return text, true
 }
 
 func (o geminiListing) isAccount(source string) bool {
 	if o.Hidden || o.Product != source || o.SourceTitle == "" || len(o.SourceTitle) > 2048 || len(o.FilterTags)+len(o.Tags) > 128 {
 		return false
 	}
-	title := geminiText(o.SourceTitle)
+	normalizedTitle := norm.NFKC.String(o.SourceTitle)
 	var tier string
 	switch source {
 	case geminiPro:
-		if !geminiProMarker.MatchString(norm.NFKC.String(o.SourceTitle)) {
+		if !geminiProMarker.MatchString(normalizedTitle) {
 			return false
 		}
 		tier = "pro" // Any numeric Ultra multiplier conflicts with this tier.
@@ -100,7 +109,8 @@ func (o geminiListing) isAccount(source string) bool {
 	default:
 		return false
 	}
-	if geminiConflict(title, tier) {
+	title, ok := geminiEligibleText(normalizedTitle, tier)
+	if !ok {
 		return false
 	}
 	accountDelivery := false
@@ -109,8 +119,8 @@ func (o geminiListing) isAccount(source string) bool {
 			if len(tag) > 512 {
 				return false
 			}
-			text := geminiText(tag)
-			if geminiConflict(text, tier) || (strings.HasPrefix(text, "delivery") && text != "deliveryaccount") {
+			text, ok := geminiEligibleText(norm.NFKC.String(tag), tier)
+			if !ok || (strings.HasPrefix(text, "delivery") && text != "deliveryaccount") {
 				return false
 			}
 			if text == "deliveryaccount" {

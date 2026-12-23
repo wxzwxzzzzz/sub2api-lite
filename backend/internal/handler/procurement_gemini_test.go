@@ -135,6 +135,91 @@ func TestProcurementGeminiEligibility(t *testing.T) {
 	}
 }
 
+func TestProcurementGeminiRentalTerms(t *testing.T) {
+	for _, tier := range []struct{ source, title string }{
+		{geminiPro, "Gemini Pro 成品账号"},
+		{geminiUltra5X, "Gemini Ultra 5× 成品账号"},
+		{geminiUltra20X, "Gemini Ultra 20× 成品账号"},
+	} {
+		t.Run(tier.source, func(t *testing.T) {
+			listing := geminiListing{
+				procurementOffer: procurementOffer{SourceTitle: tier.title},
+				Product:          tier.source, FilterTags: []string{"delivery_account"},
+			}
+			for _, term := range []string{
+				"只供出借", "按月借用", "借 出", "借號", "借账号", "到期须归还账号", "到期歸還", "短租",
+				"lease only (30 days)", "leased", "ＬＥＡＳＩＮＧ", "lease-only", "account_lease", "sublease",
+				"borrow for 30 days then return", "BORROWED", "borrowing", "lend", "lending only",
+				"lent", "account on loan", "loaned", "rent", "rented", "renting", "rental_only",
+			} {
+				item := listing
+				item.SourceTitle += " | " + term
+				require.False(t, item.isAccount(tier.source), "title: %s", term)
+				item = listing
+				item.FilterTags = []string{"delivery_account", term}
+				require.False(t, item.isAccount(tier.source), "filterTags: %s", term)
+				item = listing
+				item.Tags = []string{term}
+				require.False(t, item.isAccount(tier.source), "tags: %s", term)
+			}
+			for _, term := range []string{
+				"月卡", "年卡", "21 天", "31天", "current subscription period", "ＲＥＬＥＡＳＥ", "please", "different", "blend",
+			} {
+				item := listing
+				item.SourceTitle += " " + term
+				item.FilterTags = []string{"delivery_account", term}
+				item.Tags = []string{term}
+				require.True(t, item.isAccount(tier.source), term)
+			}
+		})
+	}
+}
+
+func TestProcurementGeminiRentalExcludedFromMarketSample(t *testing.T) {
+	t.Setenv("LITE_PRICEAI_PROXY", "")
+	items := []map[string]any{
+		{"sourceId": "lease", "price": 1, "sourceTitle": "Gemini Pro 成品账号 | lease only (30 days)"},
+		{"sourceId": "loan", "price": 2, "sourceTitle": "Gemini Pro 成品账号 | 按月借用，到期归还"},
+		{"sourceId": "filtered", "price": 3, "sourceTitle": "Gemini Pro 成品号", "filterTags": []string{"LEASING"}},
+		{"sourceId": "tagged", "price": 4, "sourceTitle": "Gemini Pro 成品号", "tags": []string{"delivery_account", "lease-only"}},
+		{"sourceId": "valid", "price": 31, "sourceTitle": "Gemini Pro 31 天成品号"},
+	}
+	for i, item := range items {
+		item["canonicalProductId"] = geminiPro
+		item["url"] = fmt.Sprintf("https://example.invalid/item/%d", i)
+		item["currency"] = "CNY"
+		item["status"] = "in_stock"
+	}
+	body, err := json.Marshal(map[string]any{"total": len(items), "offers": items})
+	require.NoError(t, err)
+	store := &merchantNamesStub{}
+	h := NewWorkspaceHandler(nil, store, nil, nil)
+	calls := 0
+	h.offers.client.Transport = offerTransport(func(*http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+	})
+	for range 2 {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/offers?product="+geminiProKey, nil)
+		h.ProcurementOffers(c)
+		require.Equal(t, http.StatusOK, w.Code)
+		var result struct{ Data procurementOffersResponse }
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		require.Equal(t, 1, result.Data.Total)
+		require.Len(t, result.Data.Offers, 1)
+		require.Equal(t, "valid", result.Data.Offers[0].SourceID)
+		require.Equal(t, []string{"valid"}, store.ids)
+	}
+	require.Equal(t, 1, calls)
+	require.Equal(t, []string{geminiProKey}, store.products)
+	require.Len(t, store.quotes, 1)
+	require.Equal(t, "valid", store.quotes[0].Merchant)
+	require.True(t, store.quotes[0].Available)
+	require.Equal(t, 31.0, *store.quotes[0].Price)
+}
+
 func mixedGeminiPage(t *testing.T, source string, next any, titles ...string) *http.Response {
 	t.Helper()
 	items := make([]map[string]any, 0, len(titles))
