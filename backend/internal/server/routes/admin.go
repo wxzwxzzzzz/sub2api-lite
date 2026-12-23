@@ -202,6 +202,7 @@ func registerAccountRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		accounts.PUT("/audio-settings", h.Admin.Account.SetAudioSettings)
 		accounts.GET("/automation-settings", h.Admin.Account.AutomationSettings)
 		accounts.POST("/live-concurrency", h.Admin.Account.LiveConcurrency)
+		accounts.POST("/quota-forecast", h.Workspace.AccountQuotaForecast)
 		accounts.GET("/training-settings", h.Admin.Account.TrainingSettings)
 		accounts.PUT("/training-settings", h.Admin.Account.TrainingSettings)
 		accounts.PUT("/automation-settings", h.Admin.Account.SetAutomationSettings)

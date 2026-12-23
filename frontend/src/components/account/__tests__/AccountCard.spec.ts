@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import AccountCard from '../AccountCard.vue'
+import type { AccountForecast } from '@/api/poolScheduling'
 import type { AccountListItem, AccountUsageInfo } from '@/types'
+import type { AccountForecastRead } from '@/utils/accountQuotaForecast'
 
 vi.mock('@/api/admin/accounts', () => ({ update: vi.fn(), refreshOpenAIQuota: vi.fn(), resetOpenAIQuota: vi.fn() }))
 vi.mock('@/utils/format', () => ({ formatDateTime: (value: string) => value, formatCompactNumber: String }))
@@ -19,6 +21,100 @@ function mountCard() {
 }
 
 describe('personal account card', () => {
+  const forecastNow = Date.parse('2026-12-23T08:00:00Z')
+  const weekReset = '2026-12-26T11:00:00Z'
+  const exhaustion = '2026-12-24T12:05:00Z'
+  const ready = (patch: Partial<AccountForecast> = {}, receivedAt = forecastNow): AccountForecastRead => ({
+    kind: 'ready',
+    receivedAt,
+    item: {
+      account_id: 42, week_used_pct: 72, daily_used_pct: 0, projected_week_pct: 150,
+      projected_month_pct: 642, exhaust_at: exhaustion, reset_at: weekReset, samples: 9, ...patch
+    }
+  })
+
+  it.each([
+    ['plus', 'Plus'], ['prolite', 'Pro 100'], ['pro', 'Pro 200'], ['promax', 'Pro 500'],
+    ['unmapped-tier', 'unmapped-tier'], ['unknown', 'Unknown'], [undefined, 'OAuth']
+  ])('labels the saved OpenAI plan %s without guessing from quota', async (plan_type, label) => {
+    const card = mountCard()
+    await card.setProps({ account: { ...card.props('account'), credentials: { plan_type } }, forecast: ready() })
+    expect(card.get('[data-testid="account-plan"]').text()).toBe(label)
+  })
+
+  it('keeps API Key, Spark, and another provider distinct from OpenAI subscriptions', async () => {
+    const card = mountCard()
+    const account = { ...card.props('account'), credentials: { plan_type: 'pro' } }
+    const plan = () => card.get('[data-testid="account-plan"]').text()
+    const forecast = () => card.get('[data-testid="weekly-forecast"]')
+    await card.setProps({ account: { ...account, type: 'apikey' }, forecast: ready() })
+    expect(plan()).toBe('API Key')
+    expect(forecast().text()).toContain('weeklyForecast.unsupported')
+    await card.setProps({ account: { ...account, parent_account_id: 12 } })
+    expect(plan()).toBe('Spark')
+    expect(forecast().text()).toContain('weeklyForecast.unsupported')
+    await card.setProps({ account: { ...account, platform: 'gemini' } })
+    expect(plan()).toBe('pro')
+    expect(forecast().text()).toContain('weeklyForecast.unsupported')
+    await card.setProps({ account: { ...account, extra: { codex_7d_window_minutes: 1440 } } })
+    expect(forecast().text()).toContain('weeklyForecast.unsupported')
+    expect(forecast().find('time').exists()).toBe(false)
+  })
+
+  it.each([false, true])('shows the server time in Beijing, retaining existing meters and actions (compact=%s)', async compact => {
+    const card = mountCard()
+    await card.setProps({ compact, forecast: ready(), now: forecastNow })
+    const row = card.get('[data-testid="weekly-forecast"]')
+    const predicted = row.get('summary time')
+    expect(predicted.attributes('datetime')).toBe(exhaustion)
+    expect(predicted.text()).toContain('20:05')
+    expect(predicted.text()).toContain('weeklyForecast.beijing')
+    expect(row.findAll('dd').map(cell => cell.text()).slice(0, 3)).toEqual(['0', '150', '642'])
+    expect(row.get('dl time').attributes('datetime')).toBe(weekReset)
+    expect(card.text()).toContain('5h')
+    expect(card.text()).toContain('7d')
+    expect(card.get('[data-testid="card-stats"]').text()).toBe('统计')
+    await card.setProps({ accessPending: true })
+    expect(card.find('[data-testid="weekly-forecast"]').exists()).toBe(false)
+  })
+
+  it('distinguishes loading, unsupported evidence, missing, sufficient, unforecastable, and exhausted states', async () => {
+    const card = mountCard()
+    const states: { forecast: AccountForecastRead | undefined; state: string }[] = [
+      { forecast: { kind: 'loading' }, state: 'loading' },
+      { forecast: { kind: 'unavailable' }, state: 'unavailable' },
+      { forecast: undefined, state: 'missing' },
+      { forecast: { kind: 'missing' }, state: 'missing' },
+      { forecast: ready({ exhaust_at: null, projected_week_pct: null, projected_month_pct: null }), state: 'insufficient' },
+      { forecast: ready({ exhaust_at: null, reset_at: null, week_used_pct: null, samples: 0 }), state: 'insufficient' },
+      { forecast: ready({ exhaust_at: null, projected_week_pct: 12, projected_month_pct: 51 }), state: 'sufficient' },
+      { forecast: ready({ exhaust_at: null }), state: 'noEstimate' },
+      { forecast: ready({ week_used_pct: 100, exhaust_at: '2026-12-23T07:50:00Z' }), state: 'exhausted' }
+    ]
+    for (const { forecast, state } of states) {
+      await card.setProps({ forecast, now: forecastNow })
+      const row = card.get('[data-testid="weekly-forecast"]')
+      expect(row.text()).toContain('weeklyForecast.' + state)
+      expect(row.find('summary time').exists()).toBe(false)
+    }
+  })
+
+  it('does not show a stale or invalid estimated time as already exhausted or as enough', async () => {
+    const card = mountCard()
+    for (const forecast of [
+      ready({ exhaust_at: '2026-12-23T07:50:00Z' }), ready({ exhaust_at: weekReset }),
+      ready({ exhaust_at: 'invalid' }), ready({ exhaust_at: '2026-12-24T12:05:00' }),
+      ready({ reset_at: '2026-12-23T07:50:00Z' }), ready({ reset_at: '2026-12-26' }),
+      ready({ exhaust_at: null, reset_at: null, week_used_pct: null, samples: 8 }),
+      ready({}, forecastNow - 2 * 60 * 60_000)
+    ]) {
+      await card.setProps({ forecast, now: forecastNow })
+      const row = card.get('[data-testid="weekly-forecast"]')
+      expect(row.text()).toContain('weeklyForecast.stale')
+      expect(row.find('time').exists()).toBe(false)
+    }
+  })
+
   it('displays pool membership only when provided by the account list', async () => {
     const card = mountCard()
     expect(card.find('[data-testid="account-pools"]').exists()).toBe(false)

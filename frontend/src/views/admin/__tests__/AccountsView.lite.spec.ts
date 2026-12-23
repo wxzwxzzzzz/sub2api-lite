@@ -20,6 +20,7 @@ const {
   getById,
   getBatchTodayStats,
   getBatchUsage,
+  getQuotaForecast,
   updateAccount,
   showError,
   showWarning
@@ -31,6 +32,7 @@ const {
   getById: vi.fn(),
   getBatchTodayStats: vi.fn(),
   getBatchUsage: vi.fn(),
+  getQuotaForecast: vi.fn(),
   updateAccount: vi.fn(),
   showError: vi.fn(),
   showWarning: vi.fn()
@@ -44,6 +46,7 @@ vi.mock('@/api/admin', () => ({
       listWithEtag,
       getBatchTodayStats,
       getBatchUsage,
+      getQuotaForecast,
       delete: vi.fn(),
       batchClearError: vi.fn(),
       batchRefresh,
@@ -150,6 +153,7 @@ describe('Lite account cards', () => {
     getById.mockReset().mockResolvedValue(fullAccount)
     getBatchTodayStats.mockReset().mockResolvedValue({ stats: {} })
     getBatchUsage.mockReset().mockResolvedValue({ usage: { '42': { five_hour: { utilization: 21 }, seven_day: { utilization: 31 } } }, errors: {} })
+    getQuotaForecast.mockReset().mockResolvedValue({ items: [] })
     batchRefresh.mockReset()
     duplicate.mockReset()
     showError.mockReset()
@@ -168,6 +172,25 @@ describe('Lite account cards', () => {
     await view.getComponent(AccountCard).get('input[type="checkbox"]').setValue(true)
     return view
   }
+
+  it('loads only the currently visible supported cards and does not poll forecast with live counts', async () => {
+    const blocked = { ...listRow, id: 43 }
+    const apiKey = { ...listRow, id: 44, type: 'apikey' }
+    const spark = { ...listRow, id: 45, parent_account_id: 42 }
+    const next = { ...listRow, id: 46, name: 'second page' }
+    listAccounts.mockResolvedValueOnce({ items: [listRow, blocked, apiKey, spark], total: 5, pages: 2 })
+      .mockResolvedValueOnce({ items: [next], total: 5, pages: 2 })
+    audioApi.overview.mockResolvedValue({ 43: { category: 'verification' } })
+    const view = mountView()
+    await flushPromises()
+    expect(getQuotaForecast.mock.calls.map(([ids]) => ids)).toEqual([[42]])
+    await vi.advanceTimersByTimeAsync(30000)
+    expect(getQuotaForecast).toHaveBeenCalledTimes(1)
+    view.getComponent({ name: 'Pagination' }).vm.$emit('update:page', 2)
+    await flushPromises()
+    expect(view.findAllComponents(AccountCard).map(card => card.props('account').id)).toEqual([46])
+    expect(getQuotaForecast.mock.calls.map(([ids]) => ids)).toEqual([[42], [46]])
+  })
 
   it.each([
     { result: { success: 1, failed: 1, errors: [{ account_id: 43 }] }, selected: [43] },
@@ -356,6 +379,76 @@ describe('Lite account cards', () => {
     expect(getBatchUsage).toHaveBeenLastCalledWith([42], true)
     expect(view.getComponent(AccountCard).text()).toContain('39%')
     expect(getById).not.toHaveBeenCalled()
+  })
+
+  it('drops the old estimate as soon as a manual weekly reading succeeds and only rereads that card', async () => {
+    vi.setSystemTime(new Date('2026-12-23T08:00:00Z'))
+    const oldTime = '2026-12-24T12:00:00Z'
+    const newTime = '2026-12-24T08:00:00Z'
+    const row = (account_id: number, exhaust_at: string) => ({ account_id, exhaust_at,
+      reset_at: '2026-12-27T12:00:00Z', week_used_pct: 70, samples: 12 })
+    listAccounts.mockResolvedValue({ items: [listRow, { ...listRow, id: 43 }], total: 2, pages: 1 })
+    getQuotaForecast.mockResolvedValueOnce({ items: [row(42, oldTime), row(43, oldTime)] })
+    const view = mountView()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1)
+    const [first, other] = view.findAllComponents(AccountCard)
+    const estimate = '[data-testid="weekly-forecast"] summary time'
+    expect(first.get(estimate).attributes('datetime')).toBe(oldTime)
+    let sendForecast!: (r: { items: ReturnType<typeof row>[] }) => void
+    getQuotaForecast.mockImplementationOnce(() => new Promise(resolve => { sendForecast = resolve }))
+    getBatchUsage.mockResolvedValueOnce({ usage: { 42: { seven_day: { utilization: 87 } } }, errors: {} })
+    await first.get('[data-testid="query-usage"]').trigger('click')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(getQuotaForecast.mock.calls.map(([ids]) => ids)).toEqual([[42, 43], [42]])
+    expect(first.text()).toContain('87%')
+    expect(first.find(estimate).exists()).toBe(false)
+    expect(first.get('[data-testid="weekly-forecast"]').text()).toContain('weeklyForecast.loading')
+    expect(other.get(estimate).attributes('datetime')).toBe(oldTime)
+    sendForecast({ items: [row(42, newTime)] })
+    await flushPromises()
+    expect(first.get(estimate).attributes('datetime')).toBe(newTime)
+    expect(other.get(estimate).attributes('datetime')).toBe(oldTime)
+    expect(getBatchUsage.mock.calls.filter(([, force]) => force)).toEqual([[[42], true]])
+  })
+
+  it('does not read a fresh forecast for a failed quota check or a late result from the previous page visit', async () => {
+    listAccounts.mockResolvedValueOnce({ items: [listRow], total: 2, pages: 2 })
+      .mockResolvedValueOnce({ items: [{ ...listRow, id: 43 }], total: 2, pages: 2 })
+      .mockResolvedValue({ items: [listRow], total: 2, pages: 2 })
+    const view = mountView()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1)
+    getBatchUsage.mockResolvedValueOnce({ usage: { 42: { error_code: 'quota_refresh_failed' } }, errors: {} })
+    await view.get('[data-testid="query-usage"]').trigger('click')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(getQuotaForecast).toHaveBeenCalledTimes(1)
+    expect(view.get('[data-testid="weekly-forecast"]').text()).toContain('weeklyForecast.unavailable')
+    let finish!: (value: unknown) => void
+    getBatchUsage.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await view.get('[data-testid="query-usage"]').trigger('click')
+    await vi.advanceTimersByTimeAsync(1)
+    view.getComponent({ name: 'Pagination' }).vm.$emit('update:page', 2)
+    await flushPromises()
+    view.getComponent({ name: 'Pagination' }).vm.$emit('update:page', 1)
+    await flushPromises()
+    finish({ usage: { 42: { seven_day: { utilization: 96 } } }, errors: {} })
+    await flushPromises()
+    expect(getQuotaForecast.mock.calls.map(([ids]) => ids)).toEqual([[42], [43], [42]])
+    expect(view.getComponent(AccountCard).text()).not.toContain('96%')
+  })
+
+  it('reloads only the replaced identity when the compact list reuses an account ID', async () => {
+    const row = { ...listRow, credentials: { chatgpt_account_id: 'fixture-old' } }
+    const second = { ...listRow, id: 43 }
+    listAccounts.mockResolvedValue({ items: [row, second], total: 2, pages: 1 })
+    const view = mountView()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1)
+    view.getComponent(AccountCard).vm.$emit('updated', { ...row, credentials: { chatgpt_account_id: 'fixture-new' } })
+    await flushPromises()
+    expect(getQuotaForecast.mock.calls.map(([ids]) => ids)).toEqual([[42, 43], [42]])
+    expect(getBatchUsage.mock.calls.every(([, force]) => !force)).toBe(true)
   })
 
   it('keeps a manual query separate from other accounts waiting in the same batch', async () => {

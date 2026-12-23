@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -158,6 +159,59 @@ func TestLiteV3QuotaPG(t *testing.T) {
 	require.Empty(t, empty)
 	_, err = workspaces.LitePoolQuotaForecast(ctx, owner, foreignPool, now)
 	require.ErrorIs(t, err, service.ErrLiteChannelMissing)
+	t.Run("owner card forecasts use pool evidence and current access", func(t *testing.T) {
+		ids := []int64{a, b, a, sh, d, e, changed, broken, 9999999}
+		cards, err := workspaces.LiteAccountQuotaForecast(ctx, owner, ids, now)
+		require.NoError(t, err)
+		require.Equal(t, []service.LiteQuotaForecastItem{found[a], found[b], found[changed], found[broken]}, cards)
+		require.Equal(t, now.Add(12*time.Hour), *cards[0].ExhaustAt)
+		_, err = workspaces.LiteAccountQuotaForecast(ctx, otherOwner, ids, now)
+		require.ErrorIs(t, err, service.ErrInsufficientPerms)
+		scoped := adminaccess.WithPrincipal(ctx, &adminaccess.Principal{CreatorID: owner})
+		_, err = workspaces.LiteAccountQuotaForecast(scoped, owner, ids, now)
+		require.ErrorIs(t, err, service.ErrInsufficientPerms)
+		_, err = workspaces.LiteAccountQuotaForecast(ctx, owner, make([]int64, 101), now)
+		require.ErrorIs(t, err, service.ErrLiteQuotaForecastLimit)
+
+		var blockedIDs []int64
+		for _, reason := range []string{"apikey", "error", "disabled", "expired", "limited", "overload", "temporary", "synthetic", "deleted", "verification"} {
+			acc := account("card-"+reason, "openai")
+			writeExtra(acc, now, 100, 10080)
+			blockedIDs = append(blockedIDs, acc)
+			switch reason {
+			case "apikey":
+				exec("UPDATE accounts SET type='apikey' WHERE id=$1", acc)
+			case "error", "disabled":
+				exec("UPDATE accounts SET status=$2 WHERE id=$1", acc, reason)
+			case "expired":
+				exec("UPDATE accounts SET expires_at=$2 WHERE id=$1", acc, now)
+			case "limited":
+				exec("UPDATE accounts SET rate_limit_reset_at=$2 WHERE id=$1", acc, reset)
+			case "overload":
+				exec("UPDATE accounts SET overload_until=$2 WHERE id=$1", acc, reset)
+			case "temporary":
+				exec("UPDATE accounts SET temp_unschedulable_until=$2 WHERE id=$1", acc, reset)
+			case "synthetic":
+				exec(`UPDATE accounts SET extra=extra || '{"synthetic_ui_test":true}'::jsonb WHERE id=$1`, acc)
+			case "deleted":
+				exec(`INSERT INTO lite_upstream_deletions(account_id,confirmed_at,snapshot) VALUES($1,now(),'{}')`, acc)
+			case "verification":
+				exec(`INSERT INTO lite_authorizations(account_id,status,reason) VALUES($1,'failed','email_verification_required')`, acc)
+			}
+		}
+		cards, err = workspaces.LiteAccountQuotaForecast(ctx, owner, blockedIDs, now)
+		require.NoError(t, err)
+		require.Empty(t, cards)
+
+		ungrouped := account("card-ungrouped", "openai")
+		writeExtra(ungrouped, now, 100, 10080)
+		cards, err = workspaces.LiteAccountQuotaForecast(ctx, owner, append(blockedIDs, ungrouped), now)
+		require.NoError(t, err)
+		require.Len(t, cards, 1)
+		require.Equal(t, ungrouped, cards[0].AccountID)
+		require.Equal(t, now, *cards[0].ExhaustAt)
+		require.EqualValues(t, 100, *cards[0].WeekUsedPct)
+	})
 	_, err = readLiteQuotaEvidence(ctx, ro, liteQuotaOwnedScope, now, true, 2, owner, onePool)
 	require.ErrorIs(t, err, service.ErrLiteQuotaForecastLimit)
 	_, err = accounts.ReadLiteDailyQuota(ctx, make([]int64, service.LiteQuotaMaxDailyAccounts+1), now)
@@ -173,6 +227,8 @@ func TestLiteV3QuotaPG(t *testing.T) {
 	require.Equal(t, map[int64]bool{a: false}, blocked)
 	canceled, cancelRead := context.WithCancel(ctx)
 	cancelRead()
+	_, err = workspaces.LiteAccountQuotaForecast(canceled, owner, []int64{a}, now)
+	require.ErrorIs(t, err, context.Canceled)
 	blocked, err = gateway.LiteDailyQuotaBlocked(canceled, candidates, 24, now)
 	require.Error(t, err)
 	require.Nil(t, blocked)
@@ -212,6 +268,27 @@ func TestLiteV3QuotaPG(t *testing.T) {
 	require.NoError(t, rows.Err())
 	require.NoError(t, rows.Close())
 	require.Len(t, batch, 50)
+	cardIDs := make([]int64, 0, 100)
+	for _, member := range batch {
+		cardIDs = append(cardIDs, member.ID)
+	}
+	for i := range 50 {
+		cardIDs = append(cardIDs, account(fmt.Sprintf("card-empty-%d", i), "openai"))
+	}
+	started := time.Now()
+	cards, err := workspaces.LiteAccountQuotaForecast(ctx, owner, cardIDs, now)
+	require.NoError(t, err)
+	require.Len(t, cards, 100)
+	t.Logf("owner cards: 100 accounts / 85050 samples, read-only query %s", time.Since(started))
+	for i, card := range cards {
+		require.Equal(t, cardIDs[i], card.AccountID)
+		if i < 50 {
+			require.NotNil(t, card.WeekUsedPct)
+		} else {
+			require.Nil(t, card.WeekUsedPct)
+			require.Nil(t, card.ExhaustAt)
+		}
+	}
 	elapsed := make([]time.Duration, 0, 20)
 	for range cap(elapsed) {
 		start := time.Now()

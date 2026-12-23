@@ -14,6 +14,7 @@ import (
 const (
 	LiteQuotaMaxDailyAccounts    = 128
 	LiteQuotaMaxForecastAccounts = 1000
+	LiteQuotaMaxCardAccounts     = 100
 	liteQuotaReadTimeout         = 150 * time.Millisecond
 	liteQuotaWeek                = 7 * 24 * time.Hour
 	liteQuotaFreshness           = 2 * time.Hour
@@ -46,6 +47,10 @@ type LiteQuotaForecastItem struct {
 // interfaces (and their other implementations) unchanged.
 type LitePoolQuotaForecastRepository interface {
 	LitePoolQuotaForecast(ctx context.Context, ownerID, poolID int64, now time.Time) ([]LiteQuotaForecastItem, error)
+}
+
+type LiteAccountQuotaForecastRepository interface {
+	LiteAccountQuotaForecast(ctx context.Context, ownerID int64, accountIDs []int64, now time.Time) ([]LiteQuotaForecastItem, error)
 }
 
 type LiteDailyQuotaRepository interface {

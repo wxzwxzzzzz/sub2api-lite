@@ -35,7 +35,7 @@
         {{ account.extra.lite_proxy_choice === -1 ? t('admin.accounts.liteProxy.direct') : (account.proxy?.name || '#' + account.extra.lite_proxy_choice) }}
       </span>
       <span class="inline-flex min-w-0 items-center gap-1">
-        <span class="truncate capitalize" :title="plan">{{ plan }}</span>
+        <span class="truncate capitalize" :title="plan" data-testid="account-plan">{{ plan }}</span>
         <template v-if="subscription">
           <span aria-hidden="true" class="text-gray-400">·</span>
           <time data-testid="subscription-expiry" class="shrink-0 text-[11px] tabular-nums"
@@ -82,6 +82,8 @@
       </span>
       <span v-if="!meters.length" class="text-xs text-gray-500 dark:text-gray-400">{{ usageText }}</span>
     </button>
+    <AccountQuotaForecast v-if="!snapshot && !accessPending && !accessBlocked"
+      :supported="supportsWeeklyForecast(account)" :read="forecast" :now="now" />
     <button v-if="!snapshot && overview?.quota_error" class="truncate text-left text-[11px] text-amber-700 dark:text-amber-400" @click="emit('review')">{{ zh ? '额度查询' : 'Quota check' }} · {{ quotaErrors[overview.quota_error] || (zh ? '上游异常' : 'Upstream error') }}</button>
     <div v-if="account.type !== 'apikey' && !account.parent_account_id && (!snapshot || overview?.audio)" class="flex min-w-0 items-center gap-2 text-[11px] tabular-nums text-gray-500 dark:text-gray-400" data-testid="audio-check">
       <button v-if="!snapshot && !accessPending" type="button" class="shrink-0 rounded bg-primary-50 px-2 py-1 font-medium text-primary-700 hover:bg-primary-100 disabled:opacity-50 dark:bg-primary-900/30 dark:text-primary-300"
@@ -157,7 +159,10 @@ import { computed } from 'vue'
 import { t } from '@/messages'
 import { languageTag, zh } from '@/messages/locale'
 import AccessSnapshot from './AccessSnapshot.vue'
+import AccountQuotaForecast from './AccountQuotaForecast.vue'
 import { supportsAccountQuota } from '@/utils/accountQuota'
+import { supportsWeeklyForecast, type AccountForecastRead } from '@/utils/accountQuotaForecast'
+import { openAIPlanTypeLabel } from '@/utils/planType'
 import OpenAIQuotaResetCell from './OpenAIQuotaResetCell.vue'
 import Icon from '@/components/icons/Icon.vue'
 import type { Account, AccountListItem, AccountUsageInfo, UsageProgress, WindowStats } from '@/types'
@@ -175,6 +180,7 @@ const props = defineProps<{
   pending: boolean
   stats?: WindowStats
   usage?: AccountUsageInfo | null
+  forecast?: AccountForecastRead
   usageError?: string | null
   usageLoading: boolean
   refreshing?: boolean
@@ -257,7 +263,10 @@ const plan = computed(() => {
   const a = props.account
   if (a.type === 'apikey') return 'API Key'
   if (a.parent_account_id) return 'Spark'
-  return String(a.credentials?.plan_type || a.parent_plan_type || 'OAuth')
+  const stored = a.credentials?.plan_type
+  const planType = typeof stored === 'string' ? stored.trim() : ''
+  if (a.platform === 'openai' && a.type === 'oauth') return openAIPlanTypeLabel(planType) || planType || 'OAuth'
+  return planType || 'OAuth'
 })
 const authRevoked = computed(() => props.usage?.error_code === 'token_revoked' ||
   (props.account.status === 'error' && props.account.error_message?.startsWith('HTTP 401 · OAuth 授权已失效')))
@@ -267,6 +276,7 @@ const authMessage = computed(() => authRevoked.value
 const authFailed = computed(() => authRevoked.value || props.usage?.error_code === 'unauthenticated' ||
   (props.account.status === 'error' && /\b401\b/.test(props.account.error_message || '')))
 const snapshot = computed(() => props.overview?.verification ?? props.overview?.deletion)
+const accessBlocked = computed(() => props.overview?.category === 'verification' || props.overview?.category === 'deleted')
 const status = computed(() => {
   const a = props.account
   const future = (value?: string | null) => !!value && Date.parse(value) > props.now

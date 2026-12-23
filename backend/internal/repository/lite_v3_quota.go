@@ -3,16 +3,19 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strconv"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/adminaccess"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/lib/pq"
 )
 
 var (
-	_ service.LitePoolQuotaForecastRepository = (*personalRepository)(nil)
-	_ service.LiteDailyQuotaRepository        = (*accountRepository)(nil)
+	_ service.LiteAccountQuotaForecastRepository = (*personalRepository)(nil)
+	_ service.LitePoolQuotaForecastRepository    = (*personalRepository)(nil)
+	_ service.LiteDailyQuotaRepository           = (*accountRepository)(nil)
 )
 
 // Read the narrow projection, never account credentials, URLs or whole extra.
@@ -39,8 +42,28 @@ const liteQuotaIDsScope = `authority AS (SELECT 1 AS id), members AS MATERIALIZE
 	AND a.platform='openai' AND a.parent_account_id IS NULL ORDER BY a.id LIMIT $4
 )`
 
+// Lite's account list is installation-wide, including accounts outside a pool.
+// Recheck GetFirstAdmin in the same snapshot as the requested IDs and holds.
+const liteQuotaCardScope = `authority AS (
+	SELECT id FROM (
+		SELECT id FROM users WHERE role='admin' AND status='active' AND deleted_at IS NULL ORDER BY id LIMIT 1
+	) owner WHERE owner.id=$5
+), members AS MATERIALIZED (
+	SELECT ` + liteQuotaMemberFields + `
+	FROM accounts a CROSS JOIN authority
+	WHERE a.id=ANY($6::bigint[]) AND a.deleted_at IS NULL AND a.status='active'
+	  AND a.platform='openai' AND a.type='oauth' AND a.parent_account_id IS NULL AND a.quota_dimension='global'
+	  AND a.extra->'synthetic_ui_test' IS DISTINCT FROM 'true'::jsonb
+	  AND (a.expires_at IS NULL OR a.expires_at > $1)
+	  AND (a.rate_limit_reset_at IS NULL OR a.rate_limit_reset_at <= $1)
+	  AND (a.overload_until IS NULL OR a.overload_until <= $1)
+	  AND (a.temp_unschedulable_until IS NULL OR a.temp_unschedulable_until <= $1)
+	  AND NOT EXISTS (SELECT FROM lite_current_access c WHERE c.account_id=a.id)
+	ORDER BY a.id LIMIT $4
+)`
+
 // Each bounded bucket uses at most two index seeks on (account_id,observed_at).
-// Both callers pick identical samples inside today; the forecast additionally
+// All callers pick identical samples inside today; the forecast additionally
 // reads two weeks of wider buckets. The last previous-day point is a carry-
 // forward guard, not a baseline from which to charge across midnight. Bounds
 // are applied before filtering any samples in Go (including partial rows).
@@ -95,9 +118,28 @@ func (r *personalRepository) LitePoolQuotaForecast(ctx context.Context, ownerID,
 	if ownerID <= 0 || poolID <= 0 {
 		return nil, service.ErrLiteChannelMissing
 	}
+	return r.liteQuotaForecast(ctx, liteQuotaOwnedScope, now, service.LiteQuotaMaxForecastAccounts, ownerID, poolID)
+}
+
+func (r *personalRepository) LiteAccountQuotaForecast(ctx context.Context, ownerID int64, accountIDs []int64, now time.Time) ([]service.LiteQuotaForecastItem, error) {
+	if ownerID <= 0 || adminaccess.FromContext(ctx) != nil {
+		return nil, service.ErrInsufficientPerms
+	}
+	if len(accountIDs) == 0 || len(accountIDs) > service.LiteQuotaMaxCardAccounts {
+		return nil, service.ErrLiteQuotaForecastLimit
+	}
+	items, err := r.liteQuotaForecast(ctx, liteQuotaCardScope, now, service.LiteQuotaMaxCardAccounts, ownerID, pq.Array(accountIDs))
+	if errors.Is(err, service.ErrLiteChannelMissing) {
+		// An empty authority CTE here means the workspace owner changed.
+		return nil, service.ErrInsufficientPerms
+	}
+	return items, err
+}
+
+func (r *personalRepository) liteQuotaForecast(ctx context.Context, scopeSQL string, now time.Time, limit int, scope ...any) ([]service.LiteQuotaForecastItem, error) {
 	readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	series, err := readLiteQuotaEvidence(readCtx, r.db, liteQuotaOwnedScope, now, true, service.LiteQuotaMaxForecastAccounts, ownerID, poolID)
+	series, err := readLiteQuotaEvidence(readCtx, r.db, scopeSQL, now, true, limit, scope...)
 	if err != nil {
 		return nil, err
 	}

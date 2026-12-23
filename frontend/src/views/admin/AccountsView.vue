@@ -214,7 +214,7 @@
             :overview="overview[row.id]" :access-pending="!overviewReady" :audio-busy="audioBusy.has(row.id)" @audio="testOne(row.id)" @review="review = row"
             :compact="compactCards" :pending="togglingSchedulable.has(row.id)" :now="now"
             :live-count="liveCounts === null ? null : liveCounts[row.id]" :refreshing="refreshingCategory"
-            :stats="todayStatsByAccountId[row.id]" :usage="usageBatchByAccountId[row.id]"
+            :stats="todayStatsByAccountId[row.id]" :usage="usageBatchByAccountId[row.id]" :forecast="quotaForecasts.get(row.id)"
             :usage-error="usageBatchErrorByAccountId[row.id]" :usage-loading="!!usageBatchLoadingByAccountId[row.id]"
             @quota-checked="refreshOverview(true)" @query="queueBatchedUsage(row, { force: true })" @updated="handleAccountUpdated"
             @select="toggleSel(row.id)" @schedule="handleToggleSchedulable(row)" @edit="handleEdit(row)"
@@ -308,6 +308,7 @@ import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import { useTableLoader } from '@/composables/useTableLoader'
 import { useTableSelection } from '@/composables/useTableSelection'
+import { useAccountQuotaForecast } from '@/composables/useAccountQuotaForecast'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import AccountPriorityCell from '@/components/account/AccountPriorityCell.vue'
 import { canSetTraining, trainingStatusKey } from '@/utils/trainingSharing'
@@ -341,6 +342,7 @@ import { accountAudio, type OverviewRows, type AccessInventory, type RefreshSett
 import { nameMatcher } from '@/utils/nameSearch'
 import { fetchAllAccountIds } from '@/utils/accountSelection'
 import { buildAccountUsageRefreshKey } from '@/utils/accountUsageRefresh'
+import { accountForecastIdentity, supportsWeeklyForecast } from '@/utils/accountQuotaForecast'
 import { formatDateTime, formatDateTimeToMinute, formatRelativeTime } from '@/utils/format'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import { getFloatingPanelPosition } from '@/utils/floatingPanel'
@@ -561,6 +563,7 @@ const buildDefaultTodayStats = (): WindowStats => ({
 
 const accessBlocked = (id: number) => ['verification', 'deleted'].includes(overview.value[id]?.category)
 const accountSupportsBatchUsage = (account: Account) => account.type === 'oauth' && !accessBlocked(account.id)
+const usageRefreshKey = (account: Account) => JSON.stringify([accountForecastIdentity(account), buildAccountUsageRefreshKey(account)])
 
 const setUsageBatchLoading = (accountID: number, loadingState: boolean) => {
   usageBatchLoadingByAccountId.value = {
@@ -597,11 +600,19 @@ const flushQueuedUsageBatch = () => {
 }
 
 const loadUsageBatch = async (accountIDs: number[], force: boolean) => {
-  const refreshKeys = new Map(accounts.value.map(account => [account.id, buildAccountUsageRefreshKey(account)]))
+  const refreshKeys = new Map(accounts.value.map(account => [account.id, usageRefreshKey(account)]))
+  const identities = new Map(accounts.value.map(account => [account.id, accountForecastIdentity(account)]))
   const requestTokensByAccount = accountIDs.reduce<Record<string, number>>((acc, accountID) => {
     acc[String(accountID)] = usageBatchRequestTokenByAccountId.value[String(accountID)] ?? 0
     return acc
   }, {})
+  const manualForecast = force ? trackManualForecastRefresh(accountIDs) : undefined
+  const currentUsageRows = () => {
+    if (audioController.signal.aborted) return []
+    const live = new Map(accounts.value.map(account => [account.id, accountForecastIdentity(account)]))
+    return accountIDs.filter(id => live.has(id) && live.get(id) === identities.get(id) &&
+      (usageBatchRequestTokenByAccountId.value[String(id)] ?? 0) === requestTokensByAccount[String(id)])
+  }
 
   try {
     const result = await adminAPI.accounts.getBatchUsage(accountIDs, force)
@@ -613,15 +624,13 @@ const loadUsageBatch = async (accountIDs: number[], force: boolean) => {
     const nextErrors = { ...usageBatchErrorByAccountId.value }
     const nextLoading = { ...usageBatchLoadingByAccountId.value }
 
-    for (const accountID of accountIDs) {
+    for (const accountID of currentUsageRows()) {
       const key = String(accountID)
-      if ((usageBatchRequestTokenByAccountId.value[key] ?? 0) !== requestTokensByAccount[key]) {
-        continue
-      }
+      nextLoading[key] = false
+      if (manualForecast && !manualForecast.acceptsUsage(accountID)) continue
       const usage = usageMap[key] ?? null
       if (usage || !errorMap[key]) nextUsage[key] = usage
       nextErrors[key] = errorMap[key] ?? null
-      nextLoading[key] = false
       if (usage) {
         usageBatchCache.set(accountID, { data: usage, ts: now, refreshKey: refreshKeys.get(accountID) ?? '' })
       } else {
@@ -629,6 +638,12 @@ const loadUsageBatch = async (accountIDs: number[], force: boolean) => {
       }
     }
 
+    // Remove the older prediction in the same update that publishes fresh
+    // usage. In-flight page/identity and newer manual checks are fenced.
+    manualForecast?.settle(new Map(accountIDs.map(id => {
+      const usage = usageMap[id]
+      return [id, !!usage && !errorMap[id] && !usage.error && !usage.error_code]
+    })))
     usageBatchByAccountId.value = nextUsage
     usageBatchErrorByAccountId.value = nextErrors
     usageBatchLoadingByAccountId.value = nextLoading
@@ -638,14 +653,13 @@ const loadUsageBatch = async (accountIDs: number[], force: boolean) => {
   } catch (error) {
     const nextErrors = { ...usageBatchErrorByAccountId.value }
     const nextLoading = { ...usageBatchLoadingByAccountId.value }
-    for (const accountID of accountIDs) {
+    const currentRows = currentUsageRows()
+    for (const accountID of currentRows) {
       const key = String(accountID)
-      if ((usageBatchRequestTokenByAccountId.value[key] ?? 0) !== requestTokensByAccount[key]) {
-        continue
-      }
-      nextErrors[key] = 'Failed'
       nextLoading[key] = false
+      if (!manualForecast || manualForecast.acceptsUsage(accountID)) nextErrors[key] = 'Failed'
     }
+    manualForecast?.settle(new Map(accountIDs.map(id => [id, false])))
     usageBatchErrorByAccountId.value = nextErrors
     usageBatchLoadingByAccountId.value = nextLoading
     console.error('Failed to load account usage batch:', error)
@@ -663,7 +677,7 @@ const queueBatchedUsage = (account: Account, options?: { force?: boolean }) => {
     usageBatchCache.delete(cacheKey)
   } else {
     const cached = usageBatchCache.get(cacheKey)
-    if (cached && cached.refreshKey === buildAccountUsageRefreshKey(account) && Date.now() - cached.ts < USAGE_BATCH_CACHE_TTL) {
+    if (cached && cached.refreshKey === usageRefreshKey(account) && Date.now() - cached.ts < USAGE_BATCH_CACHE_TTL) {
       setUsageBatchState(cacheKey, cached.data, null)
       setUsageBatchLoading(cacheKey, false)
       return
@@ -822,6 +836,10 @@ const stockIssueCount = (key: string) => matchingAccessStock.value.filter(s => s
 const visibleAccessStock = computed(() => matchingAccessStock.value.filter(s => s.category === params.status))
 const showAccessStock = computed(() => pagination.page === 1 && visibleAccessStock.value.length > 0)
 const overviewReady = ref(false)
+const { forecasts: quotaForecasts, trackManualRefresh: trackManualForecastRefresh } = useAccountQuotaForecast(() => loading.value || !overviewReady.value
+  ? []
+  : accounts.value.filter(row => supportsWeeklyForecast(row) && !accessBlocked(row.id))
+    .map(row => ({ id: row.id, identity: accountForecastIdentity(row) })))
 const accessIssueCategory = computed(() => ['verification', 'deleted'].includes(params.status))
 const counts = computed(() => categoryCounts(overview.value))
 // Keep the selected filter visible if the final restriction ends mid-search.
@@ -1074,13 +1092,15 @@ watch(loading, (isLoading, wasLoading) => {
   }
 })
 
-// Wait for the access verdict before scheduling even a passive batch read.
-watch(() => accounts.value.filter(a => overviewReady.value && !accessBlocked(a.id))
-  .map(a => a.id + ':' + buildAccountUsageRefreshKey(a)).join(','), () => {
-  if (overviewReady.value) for (const row of accounts.value) queueBatchedUsage(row)
-})
-watch(accounts, (rows) => {
-  const visibleIDs = new Set(rows.map((row) => String(row.id)))
+watch(accounts, (rows, previous) => {
+  const previousIdentities = new Map(previous.map(row => [row.id, accountForecastIdentity(row)]))
+  const retained = rows.filter(row => {
+    if (!previousIdentities.has(row.id) || previousIdentities.get(row.id) === accountForecastIdentity(row)) return true
+    usageBatchCache.delete(row.id)
+    pendingUsageBatch.delete(row.id)
+    return false
+  })
+  const visibleIDs = new Set(retained.map(row => String(row.id)))
   usageBatchByAccountId.value = Object.fromEntries(
     Object.entries(usageBatchByAccountId.value).filter(([key]) => visibleIDs.has(key))
   )
@@ -1093,6 +1113,11 @@ watch(accounts, (rows) => {
   usageBatchRequestTokenByAccountId.value = Object.fromEntries(
     Object.entries(usageBatchRequestTokenByAccountId.value).filter(([key]) => visibleIDs.has(key))
   )
+})
+// Wait for the access verdict before scheduling even a passive batch read.
+watch(() => accounts.value.filter(a => overviewReady.value && !accessBlocked(a.id))
+  .map(a => a.id + ':' + usageRefreshKey(a)).join(','), () => {
+  if (overviewReady.value) for (const row of accounts.value) queueBatchedUsage(row)
 })
 
 const isAnyModalOpen = computed(() => {
@@ -1137,7 +1162,7 @@ const shouldReplaceAutoRefreshRow = (current: Account, next: Account) => {
     current.rate_limit_reset_at !== next.rate_limit_reset_at ||
     current.overload_until !== next.overload_until ||
     current.temp_unschedulable_until !== next.temp_unschedulable_until ||
-    buildAccountUsageRefreshKey(current) !== buildAccountUsageRefreshKey(next)
+    usageRefreshKey(current) !== usageRefreshKey(next)
   )
 }
 

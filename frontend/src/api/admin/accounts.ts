@@ -6,6 +6,7 @@
 import { apiClient } from '../client'
 import { observeRequestFailure } from '../clientObservations'
 import { trackWrite } from '../writeRecovery'
+import type { AccountForecast } from '../poolScheduling'
 import type { OpenAIReferralRefreshResult, OpenAIReferralSendResult } from '@/types/openaiReferrals'
 import type {
   Account,
@@ -136,6 +137,15 @@ export async function listWithEtag(
  */
 export async function getById(id: number): Promise<Account> {
   const { data } = await apiClient.get<Account>(`/admin/accounts/${id}`)
+  return data
+}
+
+/** Read the same persisted quota evidence as the pool forecast, without probing accounts. */
+export async function getQuotaForecast(accountIds: number[], signal: AbortSignal) {
+  const { data } = await apiClient.post<{ items: AccountForecast[] | null }>(
+    '/admin/accounts/quota-forecast', { account_ids: accountIds },
+    { signal, headers: { 'Cache-Control': 'no-store' }, timeout: 6000 }
+  )
   return data
 }
 
@@ -1107,6 +1117,7 @@ export const accountsAPI = {
   clearError,
   getUsage,
   getBatchUsage,
+  getQuotaForecast,
   getTodayStats,
   getBatchTodayStats,
   clearRateLimit,
