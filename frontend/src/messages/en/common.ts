@@ -131,6 +131,7 @@ export default {
     pro200Recharge: 'Pro 200 top-up',
     pro100Account: 'Pro 100 account',
     pro200Account: 'Pro 200 account',
+    geminiPro: 'Gemini Pro account',
     gemini5: 'Gemini 5× account',
     gemini20: 'Gemini 20× account',
     geminiFilter: 'Accounts only. Family plans, shared seats and top-ups excluded.',

@@ -11,17 +11,22 @@ describe('inventory history', () => {
   beforeEach(() => localStorage.clear())
   const at = (i: number) => new Date(1700000000000 + i * 300000).toISOString()
   const props = { product: 'chatgpt-plus' as const, observedAt: at(2), intervalMinutes: 10 }
-  it('keeps the same URL separate for Pro top-ups and accounts even after a late history response', async () => {
+  it.each([
+    ['chatgpt-pro-5x', 'chatgpt-pro-5x-account'],
+    ['gemini-ultra-5x-account', 'gemini-pro-account'],
+    ['gemini-pro-account', 'gemini-ultra-20x-account']
+  ] as const)('ignores late history for %s when the same URL is open for %s', async (previous, current) => {
     let resolveOld!: (points: unknown[]) => void
     api.priceHistory.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
     const link = 'https://market.invalid/item/shared'
-    const wrapper = mount(ProcurementTrend, { props: { ...props, link, product: 'chatgpt-pro-5x' } })
+    const wrapper = mount(ProcurementTrend, { props: { ...props, link, product: previous } })
+    expect(api.priceHistory).toHaveBeenLastCalledWith(previous, expect.anything(), link)
     api.priceHistory.mockResolvedValueOnce([{ at: at(1), price: 42, currency: 'CNY', stock: 3 }])
-    await wrapper.setProps({ product: 'chatgpt-pro-5x-account' })
+    await wrapper.setProps({ product: current })
     await flushPromises()
     resolveOld([{ at: at(1), price: 19, currency: 'CNY', stock: 1 }])
     await flushPromises()
-    expect(api.priceHistory).toHaveBeenLastCalledWith('chatgpt-pro-5x-account', expect.anything(), link)
+    expect(api.priceHistory).toHaveBeenLastCalledWith(current, expect.anything(), link)
     expect(wrapper.text()).toContain('¥42.00')
     expect(wrapper.text()).not.toContain('¥19.00')
     wrapper.unmount()

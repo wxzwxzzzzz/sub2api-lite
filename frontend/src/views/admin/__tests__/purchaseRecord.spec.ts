@@ -167,7 +167,8 @@ describe('购后登记', () => {
   })
 
   it.each([
-    'chatgpt-plus-recharge', 'chatgpt-pro-5x', 'chatgpt-pro-20x', 'gemini-ultra-5x-account', 'gemini-ultra-20x-account'
+    'chatgpt-plus-recharge', 'chatgpt-pro-5x', 'chatgpt-pro-20x',
+    'gemini-pro-account', 'gemini-ultra-5x-account', 'gemini-ultra-20x-account'
   ] as const)('omits the registration form for %s', product => {
     const w = mount(PurchaseRecord, { props: { offer, product } })
     expect(w.find('form').exists()).toBe(false)

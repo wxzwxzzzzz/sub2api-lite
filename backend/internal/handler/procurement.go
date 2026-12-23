@@ -48,6 +48,7 @@ var procurementCatalog = [...]procurementProduct{
 	{slug: "chatgpt-pro-20x"},
 	{slug: "chatgpt-pro-5x-account"},
 	{slug: "chatgpt-pro-20x-account"},
+	{slug: "gemini-pro-account", geminiSource: geminiPro},
 	{slug: "gemini-ultra-5x-account", geminiSource: geminiUltra5X},
 	{slug: "gemini-ultra-20x-account", geminiSource: geminiUltra20X},
 	{slug: "openai-phone-verification"},

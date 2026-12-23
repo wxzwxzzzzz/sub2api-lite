@@ -131,6 +131,7 @@ export default {
     pro200Recharge: 'Pro 200 代充',
     pro100Account: 'Pro 100 成品',
     pro200Account: 'Pro 200 成品',
+    geminiPro: 'Gemini Pro 成品',
     gemini5: 'Gemini 5× 成品',
     gemini20: 'Gemini 20× 成品',
     geminiFilter: '仅成品，排除家庭组、共享席位和代充',

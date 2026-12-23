@@ -1,14 +1,18 @@
 import { h, KeepAlive } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bookAPI } from '@/api/purchaseBook'
 import { workspaceAPI, type ProcurementOffer, type ProcurementProduct } from '@/api/workspace'
 import { productUrl } from '@/utils/procurementProducts'
 import ProcurementOffers from '../ProcurementOffers.vue'
+import ProcurementView from '../ProcurementView.vue'
 
 vi.mock('@/api/client', () => ({ apiClient: {} }))
+vi.mock('@/components/layout/AppLayout.vue', () => ({ default: { template: '<main><slot /></main>' } }))
 vi.mock('../ProcurementTrend.vue', () => ({ default: { template: '<div />' } }))
 
+const pro = 'gemini-pro-account'
 const five = 'gemini-ultra-5x-account'
 const twenty = 'gemini-ultra-20x-account'
 const nextLabel = '继续筛选下一页'
@@ -43,7 +47,37 @@ afterEach(() => {
 })
 
 describe('Gemini account quotes', () => {
-  it.each([five, twenty] as const)('only exposes prices and source links for %s', async product => {
+  it('opens a Pro deep link and keeps a late Pro page separate from 5×', async () => {
+    const path = '/admin/procurement'
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path, component: ProcurementView }] })
+    await router.push({ path, query: { product: pro } })
+    let finishPage!: (page: ReturnType<typeof makePage>) => void
+    const offers = vi.spyOn(workspaceAPI, 'offers')
+      .mockResolvedValueOnce(makePage([1], 30))
+      .mockImplementationOnce(() => new Promise(resolve => { finishPage = resolve }))
+      .mockResolvedValueOnce(makePage([5], null))
+    const books = vi.spyOn(bookAPI, 'read').mockRejectedValue(new Error('Unexpected ledger request'))
+    const view = mount(ProcurementView, { global: { plugins: [router] } })
+    await flushPromises()
+    const select = (id: ProcurementProduct) => view.get(`[data-product="${id}"]`)
+    expect(select(pro).attributes('aria-pressed')).toBe('true')
+    expect(view.get('article h3').text()).toBe('Shop 1')
+    await view.findAll('button').find(b => b.text() === nextLabel)!.trigger('click')
+    await select(five).trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.query.product).toBe(five)
+    finishPage(makePage([2], null))
+    await flushPromises()
+    expect(view.findAll('article h3').map(n => n.text())).toEqual(['Shop 5'])
+    await select(pro).trigger('click')
+    await flushPromises()
+    expect(view.findAll('article h3').map(n => n.text())).toEqual(['Shop 1', 'Shop 2'])
+    expect(offers.mock.calls).toEqual([[pro, 0, false], [pro, 30, false], [five, 0, false]])
+    expect(books).not.toHaveBeenCalled()
+    view.unmount()
+  })
+
+  it.each([pro, five, twenty] as const)('only exposes prices and source links for %s', async product => {
     const { view } = await open(product, makePage([1], null))
     expect(view.text()).toContain('仅成品，排除家庭组')
     expect(view.text()).toContain('PriceAI 来源页含其他品类')
@@ -55,14 +89,14 @@ describe('Gemini account quotes', () => {
     view.unmount()
   })
 
-  it('keeps a valid cursor on an empty first page and deduplicates results after a short page', async () => {
-    const { view, offers, click } = await open(five, makePage([], 60), makePage([3], 90), makePage([3, 4], null))
+  it.each([pro, five] as const)('keeps the cursor across empty and short pages and deduplicates %s', async product => {
+    const { view, offers, click } = await open(product, makePage([], 60), makePage([3], 90), makePage([3, 4], null))
     expect(view.text()).toContain('本页未筛到成品')
     expect(view.find('article').exists()).toBe(false)
     await click(nextLabel)
     expect(view.text()).toContain('已筛到 1 条成品报价')
     await click(nextLabel)
-    expect(offers.mock.calls).toEqual([[five, 0, false], [five, 60, false], [five, 90, false]])
+    expect(offers.mock.calls).toEqual([[product, 0, false], [product, 60, false], [product, 90, false]])
     expect(view.text()).toContain('已筛到 2 条成品报价')
     expect(view.text()).not.toContain(nextLabel)
     expect(bookAPI.read).not.toHaveBeenCalled()

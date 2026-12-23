@@ -5,6 +5,7 @@ export const products = [
   { id: 'chatgpt-pro-20x', label: 'procurement.pro200Recharge', kind: 'recharge' },
   { id: 'chatgpt-pro-5x-account', label: 'procurement.pro100Account', kind: 'account' },
   { id: 'chatgpt-pro-20x-account', label: 'procurement.pro200Account', kind: 'account' },
+  { id: 'gemini-pro-account', label: 'procurement.geminiPro', kind: 'gemini', slug: 'gemini-pro-year' },
   { id: 'gemini-ultra-5x-account', label: 'procurement.gemini5', kind: 'gemini', slug: 'gemini-ultra-5x' },
   { id: 'gemini-ultra-20x-account', label: 'procurement.gemini20', kind: 'gemini', slug: 'gemini-ultra' },
   { id: 'openai-phone-verification', label: 'procurement.phone', kind: 'phone' }

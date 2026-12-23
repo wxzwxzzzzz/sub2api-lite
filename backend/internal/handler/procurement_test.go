@@ -229,13 +229,15 @@ func TestProcurementRetriesBeforeCacheFallback(t *testing.T) {
 
 type merchantNamesStub struct {
 	service.PersonalRepository
-	quotes []service.PriceQuote
-	ids    []string
-	names  map[string]service.MerchantNameHistory
-	err    error
+	quotes   []service.PriceQuote
+	products []string
+	ids      []string
+	names    map[string]service.MerchantNameHistory
+	err      error
 }
 
-func (s *merchantNamesStub) RecordQuotes(_ context.Context, _ string, _ int, _ time.Time, _ int, quotes []service.PriceQuote) error {
+func (s *merchantNamesStub) RecordQuotes(_ context.Context, product string, _ int, _ time.Time, _ int, quotes []service.PriceQuote) error {
+	s.products = append(s.products, product)
 	s.quotes = append(s.quotes, quotes...)
 	return nil
 }
@@ -363,10 +365,10 @@ func TestProcurementSamplingLifecycle(t *testing.T) {
 		defer stop()
 		synctest.Wait()
 		require.Equal(t, 23*time.Minute, h.offers.interval())
-		require.EqualValues(t, 9, calls.Load())
+		require.EqualValues(t, len(procurementCatalog), calls.Load())
 		time.Sleep(23 * time.Minute)
 		synctest.Wait()
-		require.EqualValues(t, 18, calls.Load())
+		require.EqualValues(t, 2*len(procurementCatalog), calls.Load())
 
 		w := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(w)
@@ -375,10 +377,10 @@ func TestProcurementSamplingLifecycle(t *testing.T) {
 		require.Equal(t, 200, w.Code)
 		synctest.Wait()
 		time.Sleep(59 * time.Second)
-		require.EqualValues(t, 18, calls.Load())
+		require.EqualValues(t, 2*len(procurementCatalog), calls.Load())
 		time.Sleep(time.Second)
 		synctest.Wait()
-		require.EqualValues(t, 27, calls.Load())
+		require.EqualValues(t, 3*len(procurementCatalog), calls.Load())
 	})
 }
 
@@ -395,7 +397,7 @@ func TestProcurementCatalogAndPageIsolation(t *testing.T) {
 		require.Empty(t, req.Header.Get("Authorization"))
 		require.Empty(t, req.Header.Get("Cookie"))
 		slug := strings.TrimSuffix(strings.TrimPrefix(req.URL.Path, "/api/products/"), "/offers")
-		if slug == "gemini-ultra-5x" || slug == "gemini-ultra" {
+		if slug == "gemini-pro-year" || slug == "gemini-ultra-5x" || slug == "gemini-ultra" {
 			// This test verifies the seven legacy feeds. The mixed feeds get
 			// separate filtering, refresh order and cursor assertions.
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"offers":[],"total":0}`))}, nil

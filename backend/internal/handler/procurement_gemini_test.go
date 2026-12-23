@@ -17,9 +17,63 @@ import (
 )
 
 const (
+	geminiProKey    = "gemini-pro-account"
 	geminiFiveKey   = "gemini-ultra-5x-account"
 	geminiTwentyKey = "gemini-ultra-20x-account"
 )
+
+func TestProcurementGeminiProEligibility(t *testing.T) {
+	const source = "gemini-pro-year"
+	listing := geminiListing{
+		procurementOffer: procurementOffer{SourceTitle: "Gemini Pro 个人成品号"},
+		Product:          source, FilterTags: []string{"delivery_account"},
+	}
+	for _, title := range []string{
+		"Gemini Pro 成品号 有效期 31天", "Google AI Pro 成品 年卡", "GeminiPro 个人成品账号 月卡",
+		"谷歌 Gemini 3 Pro 独立账号", "Ｇｅｍｉｎｉ ＰＲＯ 完整账号", "Google AI Pro 成品 21 天",
+		"Pro 年卡成品号", "GeminiPro 年卡成品号", "Gemini 3.1Pro 成品号", "Google AI Pro AI 会员成品号",
+	} {
+		item := listing
+		item.SourceTitle = title
+		require.True(t, item.isAccount(source), title)
+	}
+	explicit := listing
+	explicit.FilterTags = nil
+	require.True(t, explicit.isAccount(source))
+	for _, bad := range []string{
+		"", "Gemini Pro 独享", "Gemini Pro 年卡", "Google 普通成品号", "Gemini Ultra 成品号", "谷歌成品号",
+		"Gemini 免费成品号", "Gemini Pro 仅凭证", "Gemini Pro 非成品号", "Gemini Pro 成品号家庭组",
+		"Promotion 成品号", "Gemini Profile 成品号", "Proxy 成品号", "ＧｅｍｉｎｉＰｒｏｘｙ 成品号",
+		"ChatGPT Pro 成品号", "Chat GPT Pro 年卡成品号", "Claude Pro 成品号", "Perplexity Pro 成品号",
+	} {
+		item := listing
+		item.SourceTitle = bad
+		require.False(t, item.isAccount(source), bad)
+	}
+	for _, conflict := range []string{
+		"ＵＬＴＲＡ", "gemini_ultra", "5 ×", "２０倍", "x5", "Ultra 20X", "普通号", "谷歌普号",
+		"普通账号", "白号", "未开通会员", "非Pro", "gemini_free_account", "gemini_plus", "account_normal",
+		"家 庭", "可拉人", "母号", "合租", "共享", "1天", "日抛", "非成品", "代充", "自充", "直充",
+		"gemini_family", "gemini_pro_recharge", "delivery_recharge", "delivery_code", "family_share",
+		"chatgpt_pro", "openai_pro", "claude_pro", "仅密钥",
+		"仅凭证", "仅卡密", "只发验证码", "仅提供密码", "仅Token", "cookie_only", "credential_only",
+	} {
+		item := listing
+		item.SourceTitle += " " + conflict
+		require.False(t, item.isAccount(source), "title: %s", conflict)
+		item = listing
+		item.FilterTags = []string{"delivery_account", conflict}
+		require.False(t, item.isAccount(source), "filterTags: %s", conflict)
+		item = listing
+		item.Tags = []string{conflict}
+		require.False(t, item.isAccount(source), "tags: %s", conflict)
+	}
+	for _, other := range []string{"", geminiProKey, "gemini-pro-recharge", "gemini-ultra", "gemini-ultra-5x"} {
+		item := listing
+		item.Product = other
+		require.False(t, item.isAccount(source), other)
+	}
+}
 
 func TestProcurementGeminiEligibility(t *testing.T) {
 	for _, tier := range []struct{ source, label, other string }{
@@ -96,6 +150,78 @@ func mixedGeminiPage(t *testing.T, source string, next any, titles ...string) *h
 	body, err := json.Marshal(map[string]any{"offers": items, "total": 320, "limited": true, "nextOffset": next})
 	require.NoError(t, err)
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(body)))}
+}
+
+func TestProcurementGeminiProOffersAndHistory(t *testing.T) {
+	t.Setenv("LITE_PRICEAI_PROXY", "")
+	store := &historyStub{}
+	h := NewWorkspaceHandler(nil, store, nil, nil)
+	journal := &liteAuthJournalStub{}
+	h.offers.journal = journal
+	router := gin.New()
+	router.GET("/offers", h.ProcurementOffers)
+	router.GET("/history", h.ProcurementHistory)
+	get := func(path string, status int) string {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, status, w.Code)
+		return w.Body.String()
+	}
+	for _, external := range []string{"gemini-pro", "gemini-pro-year", "gemini-pro-recharge"} {
+		get("/offers?product="+external, 400)
+		get("/history?product="+external, 400)
+	}
+
+	var requests []string
+	h.offers.client.Transport = offerTransport(func(req *http.Request) (*http.Response, error) {
+		requests = append(requests, req.URL.Path)
+		switch req.URL.Path {
+		case "/api/products/gemini-ultra-5x/offers":
+			return mixedGeminiPage(t, "gemini-ultra-5x", nil, "Gemini Ultra 5× 成品号"), nil
+		case "/api/products/gemini-ultra/offers":
+			return mixedGeminiPage(t, "gemini-ultra", nil, "Gemini Ultra 20× 成品号"), nil
+		default:
+			require.Equal(t, "https://priceai.cc/api/products/gemini-pro-year/offers?limit=30&offset=0&q=%E6%88%90%E5%93%81&collector=third_party", req.URL.String())
+			return mixedGeminiPage(t, "gemini-pro-year", 30, "Gemini Pro 家庭组成品号", "Gemini Pro 成品号 31天",
+				"Gemini Pro Ultra 成品号", "Gemini Pro 成品号 仅凭证", "Gemini Pro 成品号 代充"), nil
+		}
+	})
+	five := get("/offers?product="+geminiFiveKey, 200)
+	pro := get("/offers?product="+geminiProKey+"&q=all&tags=other&collector=all", 200)
+	twenty := get("/offers?product="+geminiTwentyKey, 200)
+	require.Contains(t, five, "Gemini Ultra 5×")
+	require.Contains(t, twenty, "Gemini Ultra 20×")
+	var result struct{ Data procurementOffersResponse }
+	require.NoError(t, json.Unmarshal([]byte(pro), &result))
+	require.Equal(t, 1, result.Data.Total)
+	require.Equal(t, 30, *result.Data.NextOffset)
+	require.Len(t, result.Data.Offers, 1)
+	require.Equal(t, "Gemini Pro 成品号 31天", result.Data.Offers[0].SourceTitle)
+	require.Equal(t, []string{geminiFiveKey, geminiProKey, geminiTwentyKey}, store.products)
+	require.Len(t, store.quotes, 3)
+	require.Equal(t, "shop-1", store.quotes[1].Merchant)
+	require.Equal(t, 101.0, *store.quotes[1].Price)
+	require.Equal(t, 4, *store.quotes[1].Stock)
+	require.Len(t, journal.events, 3)
+	require.Equal(t, geminiProKey, journal.events[1].Info.Source)
+	require.Equal(t, pro, get("/offers?product="+geminiProKey, 200))
+	require.Equal(t, five, get("/offers?product="+geminiFiveKey, 200))
+	require.Equal(t, twenty, get("/offers?product="+geminiTwentyKey, 200))
+	require.Len(t, requests, 3)
+	for _, link := range []string{"", "https://example.invalid/item/1"} {
+		get("/history?product="+geminiProKey+"&url="+link, 200)
+		require.Equal(t, geminiProKey, store.product)
+		require.Equal(t, link, store.link)
+	}
+	h.offers.client.Transport = offerTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: 429, Body: http.NoBody}, nil
+	})
+	stale := get("/offers?product="+geminiProKey+"&refresh=1", 200)
+	require.Contains(t, stale, `"degraded":true`)
+	require.Contains(t, stale, "Gemini Pro 成品号 31天")
+	require.NotContains(t, stale, "Ultra")
+	get("/offers?product="+geminiProKey+"&offset=30", 429)
+	require.Len(t, store.quotes, 3)
 }
 
 func TestProcurementGeminiFirstMarketSample(t *testing.T) {
@@ -244,8 +370,9 @@ func TestProcurementGeminiAutomaticSampling(t *testing.T) {
 		got = append(got, item.slug)
 	}
 	require.Equal(t, []string{"chatgpt-plus", "chatgpt-plus-recharge", "chatgpt-pro-5x", "chatgpt-pro-20x",
-		"chatgpt-pro-5x-account", "chatgpt-pro-20x-account", geminiFiveKey, geminiTwentyKey, "openai-phone-verification"}, got)
+		"chatgpt-pro-5x-account", "chatgpt-pro-20x-account", geminiProKey, geminiFiveKey, geminiTwentyKey, "openai-phone-verification"}, got)
 	feed := newProcurementFeed(nil)
+	feed.pages.Set("viewed:"+procurementKey(geminiProKey, 60), true, time.Hour)
 	feed.pages.Set("viewed:"+procurementKey(geminiTwentyKey, 60), true, time.Hour)
 	feed.pages.Set("viewed:"+procurementKey("chatgpt-plus", 30), true, time.Hour)
 	var pages []string
@@ -259,7 +386,8 @@ func TestProcurementGeminiAutomaticSampling(t *testing.T) {
 	for _, slug := range expectedProcurementSlugs {
 		want = append(want, slug+":0")
 	}
-	want = append(want, "chatgpt-plus:30", "gemini-ultra-5x:0", "gemini-ultra-5x:30", "gemini-ultra:0", "gemini-ultra:30")
+	want = append(want, "chatgpt-plus:30", "gemini-pro-year:0", "gemini-pro-year:30",
+		"gemini-ultra-5x:0", "gemini-ultra-5x:30", "gemini-ultra:0", "gemini-ultra:30")
 	require.Equal(t, want, pages)
 }
 

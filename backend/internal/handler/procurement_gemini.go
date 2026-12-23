@@ -11,6 +11,7 @@ import (
 )
 
 const (
+	geminiPro      = "gemini-pro-year" // PriceAI's Pro account catalog includes shorter terms too.
 	geminiUltra5X  = "gemini-ultra-5x"
 	geminiUltra20X = "gemini-ultra"
 )
@@ -41,6 +42,18 @@ var geminiIncompatible = regexp.MustCompile(
 
 var geminiMultiplier = regexp.MustCompile(`([0-9]+)(?:x|倍)|(?:^|[^0-9])x([0-9]+)`)
 
+// Match before removing separators so “Pro AI” and “Profile” stay distinct.
+var geminiProMarker = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:gemini|google|googleai|ai)?pro(?:$|[^a-z])`)
+
+// The Pro feed also contains other subscriptions and standalone credentials.
+// An account delivery tag cannot override a conflicting title or another tag.
+var geminiProIncompatible = regexp.MustCompile(
+	`ultra|plus|gpt|openai|claude|anthropic|perplexity|grok|` +
+		`普通|[普白空裸][号號]|免[费費]|未[开開升]|[非无無]pro|[无無][会會][员員]|不含pro|` +
+		`(?:gemini|account)(?:free|normal|basic)|(?:free|normal|basic)account|nonpro|notpro|` +
+		`[凭憑][证證]|卡密|[验驗][证證][码碼]|[仅僅只](?:提供|发|發|含)?(?:密[码碼钥鑰]|口令|[账帳賬]密|rt|at)|` +
+		`deliverycode|codeonly|credential|passwordonly|token|cookie|session|apikey|voucher`)
+
 // Fold full-width forms and separators used in titles such as 家 庭 / ２０ ×.
 // Preserve the original listing text for display.
 func geminiText(raw string) string {
@@ -57,7 +70,7 @@ func geminiText(raw string) string {
 }
 
 func geminiConflict(text, tier string) bool {
-	if geminiIncompatible.MatchString(text) {
+	if geminiIncompatible.MatchString(text) || (tier == "pro" && geminiProIncompatible.MatchString(text)) {
 		return true
 	}
 	for _, match := range geminiMultiplier.FindAllStringSubmatch(text, -1) {
@@ -72,8 +85,14 @@ func (o geminiListing) isAccount(source string) bool {
 	if o.Hidden || o.Product != source || o.SourceTitle == "" || len(o.SourceTitle) > 2048 || len(o.FilterTags)+len(o.Tags) > 128 {
 		return false
 	}
+	title := geminiText(o.SourceTitle)
 	var tier string
 	switch source {
+	case geminiPro:
+		if !geminiProMarker.MatchString(norm.NFKC.String(o.SourceTitle)) {
+			return false
+		}
+		tier = "pro" // Any numeric Ultra multiplier conflicts with this tier.
 	case geminiUltra5X:
 		tier = "5"
 	case geminiUltra20X:
@@ -81,7 +100,6 @@ func (o geminiListing) isAccount(source string) bool {
 	default:
 		return false
 	}
-	title := geminiText(o.SourceTitle)
 	if geminiConflict(title, tier) {
 		return false
 	}

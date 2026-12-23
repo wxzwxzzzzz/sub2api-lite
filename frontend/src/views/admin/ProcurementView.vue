@@ -48,13 +48,16 @@ watch(() => route.fullPath, () => { selected.value = undefined })
     <PurchaseBooks v-if="section !== 'market'" :key="section" :section="section" />
     <template v-else>
       <div role="group" :aria-label="t('procurement.products')"
-        class="mb-4 grid grid-cols-2 gap-1 rounded-xl border border-gray-200 bg-white p-1 dark:border-dark-700 dark:bg-dark-800 sm:grid-cols-4 xl:flex">
+        class="mb-4 grid grid-cols-2 gap-1 rounded-xl border border-gray-200 bg-white p-1 dark:border-dark-700 dark:bg-dark-800 sm:grid-cols-3 xl:flex">
         <button v-for="item in products" :key="item.id" type="button" :aria-pressed="active.id === item.id"
           :data-product="item.id"
-          class="min-h-10 rounded-lg px-2 py-2 text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary-500 last:col-span-2 sm:last:col-span-4 xl:flex-auto xl:px-1 xl:text-[13px] 2xl:px-2 2xl:text-sm"
-          :class="active.id === item.id
-            ? 'bg-primary-700 text-white shadow-sm'
-            : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-dark-700'"
+          class="min-h-10 rounded-lg px-2 py-2 text-balance text-sm font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary-500 last:col-span-full xl:flex-auto xl:px-0.5 xl:text-[13px] xl:tracking-tight min-[1600px]:px-1.5 min-[1600px]:text-sm"
+          :class="[
+            { 'max-sm:col-span-full': item.id === 'gemini-pro-account' },
+            active.id === item.id
+              ? 'bg-primary-700 text-white shadow-sm'
+              : 'text-gray-700 hover:bg-gray-100 dark:text-gray-200 dark:hover:bg-dark-700'
+          ]"
           @click="selectProduct(item.id)">
           {{ t(item.label) }}
         </button>
