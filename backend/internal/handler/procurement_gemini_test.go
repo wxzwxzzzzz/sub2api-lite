@@ -151,6 +151,15 @@ func TestProcurementGeminiRentalTerms(t *testing.T) {
 				"lease only (30 days)", "leased", "ＬＥＡＳＩＮＧ", "lease-only", "account_lease", "sublease",
 				"borrow for 30 days then return", "BORROWED", "borrowing", "lend", "lending only",
 				"lent", "account on loan", "loaned", "rent", "rented", "renting", "rental_only",
+				"accountRental", "accountrental", "account_rental", "account-rental", "ａｃｃｏｕｎｔＲｅｎｔａｌ",
+				"rentalOnly", "rentalonly", "rental-only", "ＲＥＮＴＡＬＯＮＬＹ",
+				"forRent, 30 days", "forrent", "for_rent", "for-rent", "ｆｏｒＲｅｎｔ", "r-e_n t",
+				"accountLease", "accountlease", "account-lease", "ａｃｃｏｕｎｔＬｅａｓｅ",
+				"leaseOnly", "leaseonly", "lease_only", "ＬｅａｓｅＯｎｌｙ", "leasingOnly",
+				"loanOnly", "loanonly", "loan_only", "loan-only", "ＬＯＡＮＯＮＬＹ",
+				"accountBorrow", "accountborrow", "account_borrow", "account-borrow", "ａｃｃｏｕｎｔＢｏｒｒｏｗ",
+				"accountLending", "current rentalOnly", "please lease", "release_forRent", "blend loanOnly",
+				"current_forRent", "cur-rent", "p_lease", "b-lend", "forRent", "rentOnly",
 			} {
 				item := listing
 				item.SourceTitle += " | " + term
@@ -164,6 +173,7 @@ func TestProcurementGeminiRentalTerms(t *testing.T) {
 			}
 			for _, term := range []string{
 				"月卡", "年卡", "21 天", "31天", "current subscription period", "ＲＥＬＥＡＳＥ", "please", "different", "blend",
+				"new release", "current_different", "please release", "ＢＬＥＮＤ", "CURRENT", "excellent",
 			} {
 				item := listing
 				item.SourceTitle += " " + term
@@ -182,6 +192,9 @@ func TestProcurementGeminiRentalExcludedFromMarketSample(t *testing.T) {
 		{"sourceId": "loan", "price": 2, "sourceTitle": "Gemini Pro 成品账号 | 按月借用，到期归还"},
 		{"sourceId": "filtered", "price": 3, "sourceTitle": "Gemini Pro 成品号", "filterTags": []string{"LEASING"}},
 		{"sourceId": "tagged", "price": 4, "sourceTitle": "Gemini Pro 成品号", "tags": []string{"delivery_account", "lease-only"}},
+		{"sourceId": "account", "price": 5, "sourceTitle": "Gemini Pro 成品号", "tags": []string{"delivery_account", "accountRental"}},
+		{"sourceId": "only", "price": 6, "sourceTitle": "Gemini Pro 成品号", "filterTags": []string{"rentalOnly"}},
+		{"sourceId": "for-rent", "price": 7, "sourceTitle": "Gemini Pro 成品号 | forRent, 30 days"},
 		{"sourceId": "valid", "price": 31, "sourceTitle": "Gemini Pro 31 天成品号"},
 	}
 	for i, item := range items {

@@ -41,11 +41,11 @@ var geminiIncompatible = regexp.MustCompile(
 		`非.{0,4}成品|非独|非獨|非账号|非帳號|非整号|不.{0,3}成品|无成品|無成品|无账号|無帳號|教程|代购|代購|排队|排隊|` +
 		`family|parent|child|subaccount|masteraccount|mainaccount|group|team|invite|invitation|shar(e|ing)|seat|slot|trial|daypass|disposable|temporary|recharge|topup|renew|activation|redeem|noaccount|notanaccount|nonaccount|notpremade|freewithrt`)
 
-// Match before stripping separators. Underscores delimit tag words, while
-// "current", "please" and "release" must not count as rental terms.
-var geminiRentalTerm = regexp.MustCompile(
-	`(?i)(?:^|[^a-z])(?:rent(?:s|ed|ing|als?|ers?)?|(?:sub)?leas(?:e[ds]?|ing)|` +
-		`borrow(?:s|ed|ing|ers?)?|lend(?:s|ing|ers?)?|lent|loan(?:s|ed|ing|ers?)?)(?:$|[^a-z])`)
+// Search compacted text so accountRental, for-rent and r_e_n_t are equivalent.
+// Keep the irregular past tense separate to avoid matching e.g. "excellent".
+var geminiRentalTerm = regexp.MustCompile(`rent|lease|leasing|borrow|lend|loan`)
+var geminiLent = regexp.MustCompile(`(?i)(?:^|[^a-z])lent(?:$|[^a-z])`)
+var geminiNonRentalWord = regexp.MustCompile(`(?i)\b(?:current|different|release|please|blend)\b`)
 
 var geminiMultiplier = regexp.MustCompile(`([0-9]+)(?:x|倍)|(?:^|[^0-9])x([0-9]+)`)
 
@@ -76,9 +76,23 @@ func geminiText(normalized string) string {
 	}, normalized)
 }
 
+func geminiHasRentalTerm(normalized, text string) bool {
+	if geminiLent.MatchString(normalized) {
+		return true
+	}
+	if !geminiRentalTerm.MatchString(text) {
+		return false
+	}
+	// Mask only complete benign words before folding, treating underscores
+	// as tag separators. A second term in "current_forRent" still blocks it.
+	words := strings.ReplaceAll(normalized, "_", " ")
+	masked := geminiNonRentalWord.ReplaceAllString(words, "0")
+	return geminiRentalTerm.MatchString(geminiText(masked))
+}
+
 func geminiEligibleText(normalized, tier string) (string, bool) {
 	text := geminiText(normalized)
-	if geminiRentalTerm.MatchString(normalized) || geminiIncompatible.MatchString(text) ||
+	if geminiHasRentalTerm(normalized, text) || geminiIncompatible.MatchString(text) ||
 		(tier == "pro" && geminiProIncompatible.MatchString(text)) {
 		return "", false
 	}
